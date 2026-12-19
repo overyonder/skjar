@@ -477,8 +477,9 @@ read_gamepads :: proc(
 	p: ^Gamepads,
 	win: ^Window,
 	enabled: bool,
+	background := false,
 ) -> Pad_Input {
-	active := enabled && win.focused && win.native.can_wake
+	active := enabled && (win.focused || background) && win.native.can_wake
 	if p.thread == nil {
 		if !active || p.closing do return {}
 		fd, err := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})

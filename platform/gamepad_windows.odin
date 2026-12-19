@@ -13,6 +13,7 @@ Gamepads :: struct {
 	using stream:    Pad_Stream,
 	raw:             [dynamic]HID_Pad, // window thread only
 	raw_enabled:     bool,             // opt in to gamepad WM_INPUT
+	background:      bool,             // gamepad only, while a child holds focus
 	active, closing: bool,
 	generation:      u64,
 }
@@ -143,18 +144,25 @@ read_gamepads :: proc(
 	p: ^Gamepads,
 	win: ^Window,
 	enabled: bool,
+	background := false,
 ) -> Pad_Input {
-	active := enabled && win.focused
+	active := enabled && (win.focused || background)
 	if p.thread == nil {
 		if !active || p.closing do return {}
 		p.changed = w.CreateEventW(nil, false, false, nil)
 		if p.changed == nil do return {}
 		p.window, p.active, p.generation = win, true, 1
+		p.background = background
 		if p.raw_enabled do register_hid_pads(p, true)
 		p.thread = thread.create_and_start_with_poly_data(
 			p,
 			pad_thread,
 		)
+	}
+	if p.raw_enabled &&
+	   p.background != (enabled && background) {
+		p.background = enabled && background
+		register_hid_pads(p, true)
 	}
 	sync.mutex_lock(&p.lock)
 	if active != p.active {
