@@ -209,9 +209,20 @@ badge :: proc(
 	label: string,
 	fg_hex: u32,
 	bg_hex: u32,
+	font: ^Font = nil,
+	alpha := u8(255),
 ) {
-	push_rect(ctx, x, y, w, h, bg_hex, radius = 3)
-	caption(ctx, nil, x, y, w, h, label, fg_hex)
+	push_rect(
+		ctx,
+		x,
+		y,
+		w,
+		h,
+		bg_hex,
+		radius = 3,
+		alpha = alpha,
+	)
+	caption(ctx, font, x, y, w, h, label, fg_hex)
 }
 
 toggle_knob :: proc(

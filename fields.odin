@@ -14,6 +14,7 @@ entry_letter :: #force_inline proc(
 	code := mask ? rune('*') : ch
 	if font != nil do return letter_of(font, code)
 	mono := ctx.font
+	if code == '\t' do return {advance = 4 * mono.cell_w}
 	id: u16
 	if int(code) < len(mono.index) do id = mono.index[code]
 	return {

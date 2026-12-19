@@ -30,6 +30,8 @@ We ship the compiled shaders and the font. To reproduce the table without openin
 
 Run `odin run skjar/example -- --widgets` to open [the gallery](example/widgets.odin). Drag the dial and the range handles to change the plot. In **Table**, sort the 641 themes, resize a column or select a cell and press **Enter** to edit it. **Editor** opens a copy of the theme browser's source. Your edits stay in memory.
 
+![Skjár's waveform controls, calendar and time picker](.github/widgets.png)
+
 In [**Palettes**](.github/palettes.png), drag either scrollbar, use **Shift** with the wheel to move sideways or press **End** to reach the last palette. Click a card to change the gallery's theme.
 
 The [example](example/widgets.odin) keeps a `headless.Scroll_Pane` and passes the sheet's width and height to `skjar.scroll_pane`. It returns the viewport and two pixel offsets. The gallery clips to that viewport and calls `headless.visible_rows` on each axis to find the cards to draw. Both scrollbars together use four quads.
