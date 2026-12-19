@@ -1,6 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
-#import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/QuartzCore.h>
 #import <GameController/GameController.h>
 int main(void) {
     @autoreleasepool {
