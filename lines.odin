@@ -117,6 +117,9 @@ push_line :: proc(
 	max_w: f32 = 0,
 	align: Align = .Left,
 	more := false,
+) -> (
+	advance: f32,
+	clipped: bool,
 ) {
 	pen := x
 	if align != .Left {
@@ -126,6 +129,7 @@ push_line :: proc(
 	}
 	clip := headless.current_clip_idx(&ctx.frame)
 	tint := gpu.pack_hex(color)
+	start := pen
 	bound := pen + max_w
 	suffix: Letter
 	if max_w > 0 do suffix = letter_of(font, '…')
@@ -140,7 +144,7 @@ push_line :: proc(
 			if pen + g.advance > bound {
 				resize(&ctx.quads, cut)
 				if at + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, at, y, tint, clip)
-				return
+				return max_w, true
 			}
 		}
 		if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
@@ -152,7 +156,9 @@ push_line :: proc(
 			pen = at
 		}
 		if pen + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, pen, y, tint, clip)
+		return max_w, true
 	}
+	return pen - start, false
 }
 
 // Fit a suffix in one backward walk. A nil face uses the fixed cell.

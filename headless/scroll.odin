@@ -260,3 +260,29 @@ scroll_keys :: proc(
 ) {
 	for key in input_keys(input) do move(list, key, n, stride, height)
 }
+
+// Selection work is paid only on a change. The caller can
+// instead store sparse selections and handle row presses.
+select_range :: proc(
+	input: ^Input,
+	selected: []bool,
+	index: int,
+	anchor: ^int,
+) {
+	if index < 0 || index >= len(selected) do return
+	ctrl :=
+		input.ctrl_down ||
+		input.mouse_pressed && input.press_ctrl
+	if input.shift_down &&
+	   anchor != nil &&
+	   anchor^ >= 0 &&
+	   anchor^ < len(selected) {
+		lo, hi := min(index, anchor^), max(index, anchor^)
+		if !ctrl do for &v in selected do v = false
+		for &v in selected[lo:hi + 1] do v = true
+	} else {
+		if !ctrl do for &v in selected do v = false
+		selected[index] = !selected[index]
+		if anchor != nil do anchor^ = index
+	}
+}

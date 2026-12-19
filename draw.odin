@@ -249,17 +249,17 @@ push_text :: proc(
 	color_hex: u32,
 	max_w: f32 = 0,
 	more := false,
-) {
+) -> bool {
 	font := ctx.font
 	if font == nil || len(text) == 0 && !more {
-		return
+		return false
 	}
 
 	cw := font.cell_w
 	fit := max(int)
 	if max_w > 0 {
 		fit = int(max_w / cw)
-		if fit <= 0 do return
+		if fit <= 0 do return true
 	}
 
 	col := gpu.pack_hex(color_hex)
@@ -300,6 +300,7 @@ push_text :: proc(
 			pen_x += cw
 		}
 	}
+	return truncated
 }
 
 @(private = "file")
