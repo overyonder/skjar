@@ -54,7 +54,10 @@ destroy_font :: proc(font: ^Font) {
 	font^ = {}
 }
 
-letter_of :: proc(font: ^Font, ch: rune) -> Letter {
+letter_of :: #force_inline proc(
+	font: ^Font,
+	ch: rune,
+) -> Letter {
 	if ch < 32 do return font.latin[' ']
 	fallback := font.fallback
 	if ch < 256 && (ch < 127 || ch >= 160) {
@@ -62,6 +65,12 @@ letter_of :: proc(font: ^Font, ch: rune) -> Letter {
 		if letter.advance != 0 do return letter
 		if fallback != nil do return fallback.latin[ch]
 	}
+	return extended_letter(font, ch)
+}
+
+@(private = "file")
+extended_letter :: proc(font: ^Font, ch: rune) -> Letter {
+	fallback := font.fallback
 	if g, found := font.extended[ch]; found do return g
 	if fallback != nil {
 		if g, found := fallback.extended[ch]; found {

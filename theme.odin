@@ -139,7 +139,9 @@ mix_colour :: #force_inline proc(
 	a, b: u32,
 	amount: f32,
 ) -> u32 {
-	t := u32(clamp(amount, 0, 1) * 256 + 0.5)
+	if amount <= 0 do return a & 0xffffff
+	if amount >= 1 do return b & 0xffffff
+	t := u32(amount * 256 + 0.5)
 	rb :=
 		((a & 0xff00ff) * (256 - t) +
 			(b & 0xff00ff) * t +

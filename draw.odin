@@ -8,6 +8,8 @@ package skjar
 
 import "core:fmt"
 import "core:math"
+import "core:simd"
+import "core:slice"
 import "core:strconv"
 import "core:time"
 import "gpu"
@@ -51,6 +53,7 @@ Context :: struct {
 	theme:       Theme,
 	glyph_scale: f32,
 	quads:       [dynamic]gpu.UI_Quad,
+	scratch:     [dynamic]gpu.UI_Quad,
 	font:        ^Mono_Font,
 	lines:       [dynamic]string,
 	density:     [2]f32, // device pixels per unit
@@ -96,13 +99,32 @@ init_context :: proc(ctx: ^Context, font: ^Mono_Font) {
 Frees the reusable quad and clip buffers.
 */
 destroy_context :: proc(ctx: ^Context) {
+	restore_quads(ctx)
 	delete(ctx.quads)
 	delete(ctx.lines)
 	headless.destroy_frame(&ctx.frame)
 	ctx^ = {}
 }
 
+// Detach the borrowed slice before submission, an abandoned frame
+// or destruction. Only the CPU allocation belongs to this context.
+@(private = "file")
+restore_quads :: #force_inline proc(ctx: ^Context) {
+	if raw_data(ctx.scratch) != nil do ctx.quads, ctx.scratch = ctx.scratch, nil
+}
+
+@(private)
+borrow_quads :: #force_inline proc(
+	ctx: ^Context,
+	dst: []gpu.UI_Quad,
+) {
+	ctx.scratch = ctx.quads
+	ctx.quads = slice.into_dynamic(dst)
+}
+
 /*
+Pass the renderer to emit directly into an idle frame slot. Omit it
+for offscreen measurement or if CPU code needs to read the geometry.
 Use the exact buffer dimensions after fractional-scale rounding.
 Layout, clipping and pointer input stay in surface coordinates.
 */
@@ -110,9 +132,14 @@ begin_frame :: proc(
 	ctx: ^Context,
 	win: ^platform.Window,
 	input: ^headless.Input,
+	r: ^gpu.Renderer = nil,
 ) {
 	set_palette(&ctx.theme, win.appearance.scheme == .Light)
+	restore_quads(ctx)
 	clear(&ctx.quads)
+	if r != nil && raw_data(ctx.quads) != nil {
+		if dst := gpu.map_quads(r); dst != nil do borrow_quads(ctx, dst)
+	}
 	clear(&ctx.lines)
 	headless.begin_frame(
 		&ctx.frame,
@@ -133,7 +160,8 @@ begin_frame :: proc(
 }
 
 /*
-Returns the emitted quad and clip slices for `gpu.draw_frame`.
+Return the slices for immediate submission to gpu.draw_frame. A mapped
+quad slice belongs to the renderer and expires on submission.
 */
 end_frame :: proc(
 	ctx: ^Context,
@@ -143,7 +171,9 @@ end_frame :: proc(
 	clips: []headless.Rect,
 ) {
 	renderer.clear_color = ctx.theme.clear
-	return ctx.quads[:], ctx.clips[:]
+	quads = ctx.quads[:]
+	restore_quads(ctx)
+	return quads, ctx.clips[:]
 }
 
 // ==============================================================
@@ -273,7 +303,7 @@ push_text :: proc(
 }
 
 @(private = "file")
-emit_glyph :: proc(
+emit_glyph :: #force_inline proc(
 	ctx: ^Context,
 	font: ^Mono_Font,
 	ch: rune,
@@ -297,7 +327,7 @@ emit_glyph :: proc(
 	)
 }
 
-push_glyph :: proc(
+push_glyph :: #force_inline proc(
 	ctx: ^Context,
 	g: Glyph,
 	pen_x, base_y: f32,
@@ -309,14 +339,20 @@ push_glyph :: proc(
 	// Snap only the final glyph origin to the device grid.
 	// Fractional advances accumulate without per-letter drift.
 	k := ctx.glyph_scale
-	x := math.round(pen_x * ctx.density.x + g.off_x * k)
-	y := math.round(base_y * ctx.density.y + g.off_y * k)
+	V :: #simd[2]f32
+	p :=
+		V{pen_x, base_y} * transmute(V)ctx.density +
+		V{g.off_x, g.off_y} * k
+	// Bias by the f32 just below 0.5. At a tie the sum rounds to
+	// the next integer, but the value just below a tie stays below.
+	bias := simd.copysign(V(0.49999997), p)
+	origin := transmute([2]f32)simd.trunc(p + bias)
 	append(
 		&ctx.quads,
 		gpu.UI_Quad {
 			rect = {
-				x * ctx.pixel.x,
-				y * ctx.pixel.y,
+				origin.x * ctx.pixel.x,
+				origin.y * ctx.pixel.y,
 				g.w * k * ctx.pixel.x,
 				g.h * k * ctx.pixel.y,
 			},

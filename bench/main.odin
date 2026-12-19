@@ -85,8 +85,9 @@ report :: proc(name: string, times: []time.Duration) -> int {
 	for t in times do if t > BUDGET do misses += 1
 	n := len(times)
 	fmt.printf(
-		"%s p99 %v  max %v  late %d/%d\n",
+		"%s p50 %v  p99 %v  max %v  late %d/%d\n",
 		name,
+		times[(n - 1) / 2],
 		times[(n - 1) * 99 / 100],
 		times[n - 1],
 		misses,
@@ -144,7 +145,7 @@ measure :: proc() -> bool {
 			mouse_x      = f32(i % 16 * 90 + 44),
 			mouse_y      = f32(i / 16 % 36 * 25 + 12),
 		}
-		ui.begin_frame(&ctx, &win, &input)
+		ui.begin_frame(&ctx, &win, &input, &r)
 		draw(&ctx, i)
 		quads, clips := ui.end_frame(&ctx, &r)
 		cpu[i] = time.tick_since(start)

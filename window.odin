@@ -90,7 +90,7 @@ run :: proc(
 		}
 		if win.needs_redraw && win.timing.callback == 0 {
 			win.needs_redraw = false
-			begin_frame(&ctx, &win, &input)
+			begin_frame(&ctx, &win, &input, &r)
 			draw(&ctx, state)
 			quads, clips := end_frame(&ctx, &r)
 			result := gpu.draw_frame(&r, quads, clips)

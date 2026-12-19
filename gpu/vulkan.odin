@@ -11,6 +11,7 @@ import "base:runtime"
 import "core:dynlib"
 import "core:fmt"
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import vk "vendor:vulkan"
 
@@ -22,8 +23,8 @@ MAX_FRAMES_IN_FLIGHT :: 2
 MAX_UI_QUADS         :: 65536
 MAX_CLIP_RECTS       :: 256
 
-QUAD_FLAG_GLYPH :: u32(1)
-QUAD_FLAG_IMAGE :: u32(2)
+QUAD_FLAG_GLYPH  :: u32(1)
+QUAD_FLAG_IMAGE  :: u32(2)
 QUAD_FLAG_STROKE :: u32(32) // bits 3 and 4 hold picture orientation
 
 @(private = "file")
@@ -360,6 +361,19 @@ resize_renderer :: proc(r: ^Renderer, pixels: []u8) -> bool {
 	return create_present_ring(r, width, height)
 }
 
+// Borrow the mapped quad buffer only if the previous submission is done.
+// A busy slot can keep rendering while the CPU builds its next frame.
+map_quads :: proc(r: ^Renderer) -> []UI_Quad {
+	i := r.frame_index
+	if !r.ring_ready do return nil
+	if vk.WaitForFences(r.device, 1, &r.in_flight_fences[i], true, 0) != .SUCCESS do return nil
+	// Keep one overflow slot so draw_frame can reject an oversized frame.
+	return slice.from_ptr(
+		cast(^UI_Quad)r.quad_bufs[i].mapped,
+		MAX_UI_QUADS + 1,
+	)
+}
+
 // Frame fences protect command buffers, streamed images and acquisition
 // semaphores. Each present semaphore follows its image until reacquired.
 draw_frame :: proc(
@@ -382,15 +396,18 @@ draw_frame :: proc(
 
 	fi := r.frame_index
 	fence := r.in_flight_fences[fi]
-	if res := vk.WaitForFences(
-		r.device,
-		1,
-		&fence,
-		true,
-		max(u64),
-	); res != .SUCCESS {
-		fmt.eprintf("vulkan: WaitForFences: %v\n", res)
-		return .Error
+	direct := raw_data(quads) == r.quad_bufs[fi].mapped
+	if !direct {
+		if res := vk.WaitForFences(
+			r.device,
+			1,
+			&fence,
+			true,
+			max(u64),
+		); res != .SUCCESS {
+			fmt.eprintf("vulkan: WaitForFences: %v\n", res)
+			return .Error
+		}
 	}
 
 	slot_idx, slot_ok := acquire_present_slot(r)
@@ -408,7 +425,7 @@ draw_frame :: proc(
 	}
 
 	quad_count := len(quads)
-	if quad_count > 0 {
+	if quad_count > 0 && !direct {
 		mem.copy(
 			r.quad_bufs[fi].mapped,
 			raw_data(quads),
@@ -1029,7 +1046,9 @@ destroy_host_buffer :: proc(dev: vk.Device, hb: ^Host_Buffer) {
 create_ui_buffers_and_descriptors :: proc(
 	r: ^Renderer,
 ) -> bool {
-	quad_bytes := vk.DeviceSize(MAX_UI_QUADS * size_of(UI_Quad))
+	quad_bytes := vk.DeviceSize(
+		(MAX_UI_QUADS + 1) * size_of(UI_Quad),
+	)
 	clip_bytes := vk.DeviceSize(
 		MAX_CLIP_RECTS * size_of(headless.Rect),
 	)
