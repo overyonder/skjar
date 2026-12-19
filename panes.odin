@@ -162,6 +162,7 @@ navigation_item :: proc(
 	mark: Icon = .None,
 	flash := false,
 	id: u64 = 0,
+	notify := false,
 ) -> (
 	a: Action,
 ) {
@@ -169,11 +170,12 @@ navigation_item :: proc(
 	a.state = headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
 	hot := a.hovered || a.focused
 	a.ink =
-		on || flash ? p[.Accent] : hot ? p[.Text] : p[.Secondary]
+		on || flash || notify ? p[.Accent] : hot ? p[.Text] : p[.Secondary]
 	a.fill =
 		flash ? p[.Selection] : control_fill(ctx, r.x, r.y, p[.Sidebar], hot, on, p[.Chip], id)
 	push_rect(ctx, r.x, r.y, r.w, r.h, a.fill, 6)
 	icon(ctx, mark, r.x + 22, r.y + r.h / 2, a.ink, a.fill)
+	if notify do circle(ctx, r.x + 30, r.y + r.h / 2 - 10, 6.5, p[.Accent], 2, a.fill)
 	if title != "" do label(ctx, {r.x + 46, r.y, r.w - 50, r.h}, title, a.ink, font)
 	return
 }

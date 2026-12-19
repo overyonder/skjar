@@ -118,7 +118,7 @@ draw_gallery :: proc(ctx: ^ui.Context, g: ^Gallery) {
 		hint = "Drag the dial and range handles. Use the arrow keys to move the date."
 	case 1:
 		draw_table(ctx, g, body)
-		hint = "Click a heading to sort. Select a cell and press Enter to edit. Esc cancels."
+		hint = "Click a heading to sort. Enter edits the selected cell. Esc cancels."
 	case 2:
 		ui.code_editor(
 			ctx,
@@ -128,7 +128,7 @@ draw_gallery :: proc(ctx: ^ui.Context, g: ^Gallery) {
 			&g.text,
 			token,
 		)
-		hint = "Edit this copy of the theme browser. Tab indents. Ctrl+Enter leaves the editor."
+		hint = "Edit the theme browser copy. Tab indents. Ctrl+Enter ends editing."
 	}
 	ui.label(
 		ctx,

@@ -28,6 +28,7 @@ Icon :: enum {
 	Verified,
 	Photo,
 	Trophy,
+	Download,
 }
 
 icon :: proc(
@@ -103,6 +104,11 @@ icon :: proc(
 		push_rect(ctx, x - 9, y - 9, 18, 18, fill, 5, 1.6, ink)
 		stroke(ctx, x - 5, y, x - 1, y + 4, ink, 1.8)
 		stroke(ctx, x - 1, y + 4, x + 5, y - 4, ink, 1.8)
+	case .Download:
+		stroke(ctx, x, y - 9, x, y + 3, ink)
+		stroke(ctx, x - 5, y - 2, x, y + 3, ink)
+		stroke(ctx, x, y + 3, x + 5, y - 2, ink)
+		push_rect(ctx, x - 9, y + 7, 18, 1.7, ink)
 	case .Trophy:
 		push_rect(ctx, x - 9, y - 6, 18, 8, fill, 4, 1.5, ink)
 		push_rect(ctx, x - 6, y - 8, 12, 13, fill, 5, 1.5, ink)
@@ -266,6 +272,9 @@ hyperlink :: proc(
 	value: string,
 	font: ^Font = nil,
 	id: u64 = 0,
+	enabled := true,
+	tone: Tag = .Accent,
+	more := false,
 ) -> headless.Interaction {
 	p := &ctx.theme.palette
 	state := headless.pressable(
@@ -274,12 +283,23 @@ hyperlink :: proc(
 		r.y,
 		r.w + 10,
 		r.h,
-		id,
+		enabled ? id : 0,
 	)
-	on := state.hovered || state.focused
-	ink := on ? p[.Text] : p[.Accent]
-	label(ctx, r, value, ink, font)
-	if on do push_rect(ctx, r.x, r.y + r.h / 2 + 8, min(r.w, text_width(ctx, value, font)), 1, ink)
+	state.pressed &= enabled
+	on := enabled && (state.hovered || state.focused)
+	ink := !enabled ? p[.Muted] : on ? p[.Text] : p[tone]
+	area := r
+	if more {
+		area.w -= 19
+		chevron(
+			ctx,
+			r.x + r.w - 9,
+			r.y + r.h / 2 - 5,
+			on ? p[.Accent] : p[.Secondary],
+		)
+	}
+	label(ctx, area, value, ink, font)
+	if on && value != "" do push_rect(ctx, r.x, r.y + r.h / 2 + 8, min(area.w, text_width(ctx, value, font)), 1, ink)
 	return state
 }
 
@@ -475,11 +495,16 @@ group_item :: proc(
 	align: Align = style == .Navigation ? .Left : .Center
 	if style == .Navigation do cell = headless.inset(cell, 12, 0)
 	if mark != .None {
+		if name == "" {
+			x := cell.x + (align == .Left ? 9 : cell.w / 2)
+			icon(ctx, mark, x, cell.y + cell.h / 2, ink, bg)
+			return s
+		}
 		tw := text_width(ctx, name, face)
-		if name == "" || cell.w >= tw + 34 {
+		if cell.w >= tw + 34 {
 			x :=
 				cell.x +
-				(align == .Left ? 9 : (cell.w - tw) / 2 - (name == "" ? 0 : 5))
+				(align == .Left ? 9 : (cell.w - tw) / 2 - 5)
 			icon(ctx, mark, x, cell.y + cell.h / 2, ink, bg)
 			cell.x += 25
 			cell.w -= 25

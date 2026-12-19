@@ -68,6 +68,57 @@ replay_entrances :: proc(t: ^testing.T) {
 	}
 }
 
+// Applications that bake all of their own faces can omit the default
+// font. An icon-only strip must emit the same geometry with either atlas.
+@(test)
+icon_atlas_independence :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	icons: [len(Icon)]Icon
+	for mark in Icon do icons[int(mark)] = mark
+	win := platform.Window {
+		width  = 1280,
+		height = 240,
+		scale  = 120,
+	}
+	renderer: gpu.Renderer
+	contexts: [2]Context
+	init_context(&contexts[0], &font)
+	init_context(&contexts[1], nil)
+	defer for &ctx in contexts do destroy_context(&ctx)
+	for index in 0 ..< len(icons) {
+		reference: []gpu.UI_Quad
+		for &ctx, i in contexts {
+			ctx.reduced_motion = true
+			input := headless.Input {
+				mouse_inside = true,
+				mouse_x      = f32(index * 45 + 20),
+				mouse_y      = 15,
+			}
+			begin_frame(&ctx, &win, &input)
+			for style, at in ([?]Group{.Segments, .Navigation, .Tabs, .Toolbar}) {
+				button_group(
+					&ctx,
+					{0, f32(46 * at), 1200, 38},
+					nil,
+					index,
+					style,
+					icons = icons[:],
+				)
+			}
+			quads, _ := end_frame(&ctx, &renderer)
+			if i == 0 {
+				reference = quads
+				continue
+			}
+			if !testing.expect(t, len(quads) == len(reference) && len(quads) > 0) do return
+			for q, j in quads do if !testing.expect(t, q == reference[j]) do return
+		}
+	}
+}
+
 // Resizing and interleaving paragraphs must leave earlier breaks intact.
 // Replay the entire composition without either allocator once warmed.
 @(test)
