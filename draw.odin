@@ -10,7 +10,6 @@ import "core:fmt"
 import "core:math"
 import "core:strconv"
 import "core:time"
-import "core:unicode/utf8"
 import "gpu"
 import "headless"
 import "platform"
@@ -53,6 +52,7 @@ Context :: struct {
 	glyph_scale: f32,
 	quads:       [dynamic]gpu.UI_Quad,
 	font:        ^Mono_Font,
+	lines:       [dynamic]string,
 	density:     [2]f32, // device pixels per unit
 	pixel:       [2]f32, // logical size of one pixel
 }
@@ -97,6 +97,7 @@ Frees the reusable quad and clip buffers.
 */
 destroy_context :: proc(ctx: ^Context) {
 	delete(ctx.quads)
+	delete(ctx.lines)
 	headless.destroy_frame(&ctx.frame)
 	ctx^ = {}
 }
@@ -112,6 +113,7 @@ begin_frame :: proc(
 ) {
 	set_palette(&ctx.theme, win.appearance.scheme == .Light)
 	clear(&ctx.quads)
+	clear(&ctx.lines)
 	headless.begin_frame(
 		&ctx.frame,
 		input,
@@ -179,24 +181,30 @@ stroke :: proc(
 	color: u32,
 	width: f32 = 1.7,
 ) {
-	count := max(
-		1,
-		int(math.ceil(max(abs(end_x - x), abs(end_y - y)))),
+	// Rotate one capsule in the vertex shader. The same rounded-box
+	// distance used by buttons gives both ends their round caps.
+	if width <= 0 do return
+	dx, dy := end_x - x, end_y - y
+	length := math.sqrt(dx * dx + dy * dy)
+	c, s := f32(1), f32(0)
+	if length > 0 do c, s = dx / length, dy / length
+	w := length + width
+	append(
+		&ctx.quads,
+		gpu.UI_Quad {
+			rect = {
+				(x + end_x - w) * 0.5,
+				(y + end_y - width) * 0.5,
+				w,
+				width,
+			},
+			uv = {c, s, 0, 0},
+			color = gpu.pack_hex(color),
+			corner_radius = width * 0.5,
+			clip_index = headless.current_clip_idx(&ctx.frame),
+			flags = gpu.QUAD_FLAG_STROKE,
+		},
 	)
-	for i in 0 ..= count {
-		t := f32(i) / f32(count)
-		left := x + (end_x - x) * t - width / 2
-		top := y + (end_y - y) * t - width / 2
-		push_rect(
-			ctx,
-			left,
-			top,
-			width,
-			width,
-			color,
-			width / 2,
-		)
-	}
 }
 
 /*
@@ -217,21 +225,10 @@ push_text :: proc(
 	}
 
 	cw := font.cell_w
-	max_chars := utf8.rune_count_in_string(text)
-	add_ellipsis := false
+	fit := max(int)
 	if max_w > 0 {
-		fit := int(math.floor(max_w / cw))
-		if fit <= 0 {
-			return
-		}
-		if fit < max_chars {
-			if fit >= 4 {
-				max_chars = fit - 3
-				add_ellipsis = true
-			} else {
-				max_chars = fit
-			}
-		}
+		fit = int(max_w / cw)
+		if fit <= 0 do return
 	}
 
 	col := gpu.pack_hex(color_hex)
@@ -239,25 +236,32 @@ push_text :: proc(
 	pen_x := x
 	base_y := y + font.ascent
 
+	// Only a clipped label needs an ellipsis. Stop decoding at
+	// the first rune outside the box, even for a very long path.
+	cut, cut_x := 0, x
 	for ch in text {
-		if max_chars == 0 do break
+		if fit == 0 {
+			if max_w >= 4 * cw {
+				resize(&ctx.quads, cut)
+				for _ in 0 ..< 3 {
+					emit_glyph(
+						ctx,
+						font,
+						'.',
+						cut_x,
+						base_y,
+						col,
+						clip_idx,
+					)
+					cut_x += cw
+				}
+			}
+			return
+		}
+		if fit == 3 do cut, cut_x = len(ctx.quads), pen_x
 		emit_glyph(ctx, font, ch, pen_x, base_y, col, clip_idx)
 		pen_x += cw
-		max_chars -= 1
-	}
-	if add_ellipsis {
-		for _ in 0 ..< 3 {
-			emit_glyph(
-				ctx,
-				font,
-				'.',
-				pen_x,
-				base_y,
-				col,
-				clip_idx,
-			)
-			pen_x += cw
-		}
+		fit -= 1
 	}
 }
 

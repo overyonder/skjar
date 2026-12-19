@@ -193,3 +193,42 @@ visible_rows :: proc(
 	top = -f32(offset)
 	return
 }
+
+// List positions are integral pixels, including during a seek
+// through millions of files. Convert only on-screen offsets to f32.
+List :: struct {
+	selected: int,
+	scroll:   int,
+	motion:   Scroll,
+}
+
+scroll_keys :: proc(
+	input: ^Input,
+	list: ^List,
+	n, stride: int,
+	height: f32,
+) {
+	if n == 0 do return
+	visible := max(1, int(height) / stride)
+	for key in input_keys(input) {
+		#partial switch key {
+		case .Home:
+			list.selected = 0
+		case .End:
+			list.selected = n - 1
+		case .Up:
+			list.selected -= 1
+		case .Down:
+			list.selected += 1
+		case .Page_Up:
+			list.selected -= visible
+		case .Page_Down:
+			list.selected += visible
+		case:
+			continue
+		}
+		list.selected = clamp(list.selected, 0, n - 1)
+		if list.selected * stride < list.scroll do list.scroll = list.selected * stride
+		if (list.selected + 1) * stride > list.scroll + int(height) do list.scroll = (list.selected + 1) * stride - int(height)
+	}
+}
