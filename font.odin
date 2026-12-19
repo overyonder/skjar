@@ -56,21 +56,21 @@ Face :: struct {
 // Borrow a trusted TrueType face with long loca offsets and a
 // format 12 Unicode map. Keep the bytes alive until close_typeface.
 open_typeface :: proc(bytes: []u8, height: f32) -> Typeface {
-	head := table(bytes, "head")
-	metrics := table(bytes, "hhea")
-	limits := table(bytes, "maxp")
+	head := font_table(bytes, "head")
+	metrics := font_table(bytes, "hhea")
+	limits := font_table(bytes, "maxp")
 	assert(signed(head[50:]) == 1)
 	assert(word(limits[6:]) <= MAX_POINTS)
 
 	units := height / f32(word(head[18:]))
 	return {
 		outline = {
-			table(bytes, "loca"),
-			table(bytes, "glyf"),
+			font_table(bytes, "loca"),
+			font_table(bytes, "glyf"),
 			units,
 		},
-		index = unicode_index(table(bytes, "cmap")),
-		advances = table(bytes, "hmtx"),
+		index = unicode_index(font_table(bytes, "cmap")),
+		advances = font_table(bytes, "hmtx"),
 		last_metric = word(metrics[34:]) - 1,
 		count = word(limits[4:]),
 		ascent = f32(signed(metrics[4:])) * units,
@@ -138,7 +138,7 @@ long_word :: proc(bytes: []u8) -> int {
 }
 
 @(private)
-table :: proc(face_bytes: []u8, name: string) -> []u8 {
+font_table :: proc(face_bytes: []u8, name: string) -> []u8 {
 	for i in 0 ..< word(face_bytes[4:]) {
 		row := face_bytes[12 + i * 16:]
 		if string(row[:4]) == name {

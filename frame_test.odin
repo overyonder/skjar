@@ -542,3 +542,118 @@ picker_replay :: proc(t: ^testing.T) {
 	)
 	for i in states[1].indices do testing.expect(t, i != 0)
 }
+
+// The same cell must survive hiding columns, resizing and scrolling.
+// Edits borrow one draft regardless of the number of records.
+@(test)
+table_replay :: proc(t: ^testing.T) {
+	Col :: enum {
+		Name,
+		Hidden,
+		Value,
+	}
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+	ctx.reduced_motion = true
+	win := platform.Window {
+		width  = 680,
+		height = 480,
+		scale  = 120,
+	}
+	titles := [Col]string {
+		.Name   = "Key",
+		.Hidden = "Note",
+		.Value  = "Value",
+	}
+	data := make([][Col]string, 10000)
+	defer delete(data)
+	for &item in data do item = titles
+	for pass in 0 ..< 2 {
+		draft: [32]u8
+		edit := headless.Cell_Editor {
+			draft = draft[:],
+		}
+		list := headless.List {
+			scroll = 9997 * 32,
+		}
+		drag: headless.Column_Drag
+		offsets := [2]i16{11, 19}
+		order := Sort {
+			column = -1,
+		}
+		start: int
+		for step in 0 ..< 9 {
+			input: headless.Input
+			switch step {
+			case 0:
+				input.mouse_pressed, input.press_x, input.press_y =
+					true, 30, 78
+			case 1:
+				input.keys[0], input.key_count = .Enter, 1
+			case 2:
+				input.text_len = u8(
+					copy(input.text_buf[:], "Skjár"),
+				)
+			case 3:
+				input.keys[0], input.key_count = .Tab, 1
+			case 4:
+				input.keys[0], input.key_count = .Enter, 1
+			case 5:
+				input.text_len = u8(
+					copy(input.text_buf[:], "new"),
+				)
+			case 6:
+				input.keys[0], input.key_count = .Escape, 1
+			case 7, 8:
+				input.mouse_pressed, input.press_x, input.press_y =
+					true, 400, 15
+			}
+			change: headless.Cell_Edit
+			sorted: bool
+			edge: f32
+			{
+				if pass == 1 {
+					context.allocator = mem.panic_allocator()
+					context.temp_allocator =
+						mem.panic_allocator()
+				}
+				begin_frame(&ctx, &win, &input)
+				cols, _, _ := columns(
+					&ctx,
+					&drag,
+					offsets[:],
+					0,
+					0,
+					600,
+					bit_set[Col]{.Name, .Value},
+					&start,
+					{.Name = 100, .Hidden = 1, .Value = 100},
+					{.Name = 1, .Hidden = 1, .Value = 1},
+					{.Name = 70, .Hidden = 1, .Value = 70},
+					0,
+					right_offsets = true,
+				)
+				edge = cols.x[.Value]
+				change, sorted = table(
+					&ctx,
+					{0, 0, 617, 136},
+					&list,
+					&cols,
+					data,
+					&titles,
+					&order,
+					&edit,
+				)
+			}
+			if !testing.expect(t, edge == 319 && len(ctx.clip_stack) == 0 && len(ctx.quads) < 160 && list.selected == 9998) do return
+			if !testing.expect(t, change.changed == (step == 3) && sorted == (step >= 7)) do return
+			if step == 3 && !testing.expect(t, change.row == 9998 && change.column == int(Col.Name) && change.value == "Skjár" && edit.column == int(Col.Value)) do return
+			if step >= 7 && !testing.expect(t, order.column == int(Col.Value) && order.descending == (step == 8)) do return
+		}
+	}
+}

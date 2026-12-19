@@ -480,6 +480,7 @@ columns :: proc(
 	minimum, weight, floor: [C]f32,
 	pager: f32,
 	base: int = 0,
+	right_offsets := false,
 ) -> (
 	cols: headless.Columns(C),
 	over, changed: bool,
@@ -504,7 +505,7 @@ columns :: proc(
 		}
 		if first < 0 do first = int(col)
 		else if second < 0 do second = int(col)
-		if minimum[col] > room && last != pin {
+		if minimum[col] > room && last != pin && pager > 0 {
 			cols.next = second
 			break
 		}
@@ -514,34 +515,45 @@ columns :: proc(
 		room -= minimum[col]
 		sum += weight[col]
 	}
-	cols.width[pin] = minimum[pin]
-	natural, left := x, x
-	for col in C {
+	// Resolve a shared edge as each new column starts. Offsets
+	// can belong to either neighbour when a column disappears.
+	previous := pin
+	cols.x[pin] = x
+	unit := sum > 0 ? room / sum : 0
+	floor_sum := reserve + floor[pin]
+	scale :=
+		floor_sum > 0 ? clamp((end - x) / floor_sum, 0, 1) : 1
+	natural := x + minimum[pin] + weight[pin] * unit
+	for col in visible {
 		if cols.width[col] == 0 do continue
-		cols.x[col] = left
-		natural +=
-			cols.width[col] +
-			(sum > 0 ? weight[col] * room / sum : 0)
-		if col != pin do reserve -= floor[col]
-		if col == last {
-			left = end
-		} else {
+		index := right_offsets ? int(col) - 1 : int(previous)
+		left := cols.x[previous]
+		want := math.round(natural)
+		lo := min(end, left + scale * floor[previous])
+		hi := end - scale * reserve
+		edge := clamp(want, lo, max(lo, hi))
+		if drag != nil {
 			hot, moved: bool
-			left, hot, moved = column_edge(
+			edge, hot, moved = column_edge(
 				ctx,
 				drag,
-				base + int(col),
-				&offsets[int(col)],
-				math.round(natural),
-				left + floor[col],
-				end - reserve,
+				base + index,
+				&offsets[index],
+				want,
+				lo,
+				hi,
 				y,
 			)
 			over |= hot
 			changed |= moved
 		}
-		cols.width[col] = max(1, left - cols.x[col])
+		cols.width[previous] = max(0, edge - left)
+		cols.x[col] = edge
+		natural += minimum[col] + weight[col] * unit
+		reserve -= floor[col]
+		previous = col
 	}
+	cols.width[previous] = max(0, end - cols.x[previous])
 	return
 }
 
