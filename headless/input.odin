@@ -1,0 +1,92 @@
+package headless
+
+/*
+Logical navigation, editing, and shortcut keys emitted into
+`Input.keys`. Printable ASCII arrives separately in
+`Input.text_buf`.
+*/
+Key :: enum u8 {
+	None,
+	Escape,
+	Enter,
+	Space,
+	Backspace,
+	Delete,
+	Tab,
+	Up,
+	Down,
+	Left,
+	Right,
+	Home,
+	End,
+	Page_Up,
+	Page_Down,
+	A,
+	F,
+	F5,
+}
+
+/*
+Pass one snapshot per frame. Call `reset_input` before
+collecting more events to clear edge triggers while keeping
+the pointer position and held buttons.
+*/
+Input :: struct {
+	mouse_x:        f32,
+	mouse_y:        f32,
+	press_x:        f32, // motion may follow a press before the next frame
+	press_y:        f32,
+	press_ctrl:     bool,
+	release_x:      f32,
+	release_y:      f32,
+	scroll_y:       f32,     // vertical scroll delta (+down)
+	direct_scroll:  bool,    // Finger and continuous axis events already carry precise movement
+	keys:           [16]Key,
+	text_buf:       [64]u8,  // typed ASCII bytes this wake
+	key_pressed:    bool,    // Includes keys with no navigation or text mapping
+	key_count:      u8,
+	text_len:       u8,
+	mouse_down:     bool,
+	mouse_pressed:  bool,
+	mouse_released: bool,
+	mouse_inside:   bool,    // pointer currently over surface
+	zoom_steps:     int,     // Ctrl shortcuts captured before modifier release
+	zoom_reset:     bool,
+	ctrl_down:      bool,
+	shift_down:     bool,
+}
+
+/*
+Resets one-shot edge fields on `input` before pumping the next
+batch of OS events, keeping held coordinates and button states.
+
+*Does not allocate*
+*/
+reset_input :: proc "contextless" (input: ^Input) {
+	input.scroll_y = 0
+	input.zoom_steps, input.zoom_reset = 0, false
+	input.direct_scroll = false
+	input.key_pressed = false
+	input.key_count = 0
+	input.text_len = 0
+	input.mouse_pressed = false
+	input.mouse_released = false
+}
+
+/*
+Returns the typed text slice accumulated during this wake.
+
+*Does not allocate*
+*/
+input_text :: proc "contextless" (input: ^Input) -> string {
+	return string(input.text_buf[:input.text_len])
+}
+
+/*
+Returns the slice of logical key presses received this wake.
+
+*Does not allocate*
+*/
+input_keys :: proc "contextless" (input: ^Input) -> []Key {
+	return input.keys[:input.key_count]
+}

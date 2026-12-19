@@ -1,0 +1,464 @@
+package skjar
+
+import "core:encoding/endian"
+import "core:math"
+import "core:mem"
+import "core:unicode/utf8"
+
+// --- Embedded face --------------------------------------------
+
+// DejaVu Sans Mono uses long loca offsets and a format 12
+// Unicode map. The face is embedded with the package.
+mono_bytes := #load("fonts/DejaVuSansMono.ttf")
+
+ATLAS_WIDTH :: 4096
+@(private)
+MAX_POINTS :: 852 // Maximum outline points per glyph
+
+Glyph :: struct {
+	u0, v0:       f32, // Top left in texels
+	u1, v1:       f32, // Bottom right in texels
+	off_x, off_y: f32, // Physical pixels from the baseline
+	w, h:         f32, // Physical pixel extent
+}
+
+Letter :: struct {
+	using glyph: Glyph,
+	advance:     f32, // Logical distance to the next origin
+}
+
+Typeface :: struct {
+	outline:            Face,
+	index:              []u16, // Unicode scalar to glyph ID
+	advances:           []u8,
+	last_metric, count: int,
+	ascent, descent:    f32,
+}
+
+Mono_Font :: struct {
+	using typeface: Typeface,
+	scale:          f32, // Raster density
+	glyphs:         []Glyph,
+	cell_w, cell_h: f32,
+}
+
+@(private)
+Face :: struct {
+	offsets: []u8, // loca
+	shapes:  []u8, // glyf
+	scale:   f32,  // Pixels per design unit
+}
+
+// Borrow a trusted TrueType face with long loca offsets and a
+// format 12 Unicode map. Keep the bytes alive until close_typeface.
+open_typeface :: proc(bytes: []u8, height: f32) -> Typeface {
+	head := table(bytes, "head")
+	metrics := table(bytes, "hhea")
+	limits := table(bytes, "maxp")
+	assert(signed(head[50:]) == 1)
+	assert(word(limits[6:]) <= MAX_POINTS)
+
+	units := height / f32(word(head[18:]))
+	return {
+		outline = {
+			table(bytes, "loca"),
+			table(bytes, "glyf"),
+			units,
+		},
+		index = unicode_index(table(bytes, "cmap")),
+		advances = table(bytes, "hmtx"),
+		last_metric = word(metrics[34:]) - 1,
+		count = word(limits[4:]),
+		ascent = f32(signed(metrics[4:])) * units,
+		descent = f32(signed(metrics[6:])) * units,
+	}
+}
+
+close_typeface :: proc(f: ^Typeface) {
+	delete(f.index)
+	f^ = {}
+}
+
+// Place just the requested glyphs of a proportional face in
+// the atlas. Logical advances stay fixed across scale changes.
+bake_letter :: proc(
+	atlas: ^Atlas,
+	f: ^Typeface,
+	id: u16,
+	scale: f32,
+) -> Letter {
+	face := f.outline
+	face.scale *= scale
+	advance := word(
+		f.advances[4 * min(int(id), f.last_metric):],
+	)
+	return {
+		bake_shape(atlas, face, int(id)),
+		f32(advance) * f.outline.scale,
+	}
+}
+
+build_mono_font :: proc() -> (font: Mono_Font) {
+	font.typeface = open_typeface(mono_bytes, 16)
+	font.cell_w = f32(word(font.advances)) * font.outline.scale
+	font.cell_h = font.ascent - font.descent
+	font.glyphs = make([]Glyph, font.count)
+	return
+}
+
+destroy_mono_font :: proc(font: ^Mono_Font) {
+	delete(font.glyphs)
+	close_typeface(&font.typeface)
+	font^ = {}
+}
+
+measure_text :: proc(font: ^Mono_Font, text: string) -> f32 {
+	return f32(utf8.rune_count_in_string(text)) * font.cell_w
+}
+
+// --- TrueType tables ------------------------------------------
+
+@(private)
+word :: proc(bytes: []u8) -> int {
+	return int(endian.unchecked_get_u16be(bytes[:2]))
+}
+
+@(private)
+signed :: proc(bytes: []u8) -> int {
+	return int(i16(word(bytes)))
+}
+
+@(private)
+long_word :: proc(bytes: []u8) -> int {
+	return int(endian.unchecked_get_u32be(bytes[:4]))
+}
+
+@(private)
+table :: proc(face_bytes: []u8, name: string) -> []u8 {
+	for i in 0 ..< word(face_bytes[4:]) {
+		row := face_bytes[12 + i * 16:]
+		if string(row[:4]) == name {
+			return(
+				face_bytes[long_word(row[8:]):][:long_word(
+					row[12:],
+				)] \
+			)
+		}
+	}
+	panic("Missing TrueType table")
+}
+
+@(private)
+unicode_index :: proc(cmap: []u8) -> []u16 {
+	for i in 0 ..< word(cmap[2:]) {
+		record := cmap[4 + 8 * i:]
+		if word(record) != 0 do continue
+		subtable := cmap[long_word(record[4:]):]
+		if word(subtable) != 12 do continue
+
+		groups := subtable[16:][:12 * long_word(subtable[12:])]
+		last := long_word(groups[len(groups) - 8:])
+		ids := make([]u16, last + 1)
+		for offset := 0; offset < len(groups); offset += 12 {
+			group := groups[offset:]
+			first := long_word(group)
+			glyph := long_word(group[8:])
+			for code in first ..= long_word(group[4:]) {
+				ids[code] = u16(glyph + code - first)
+			}
+		}
+		return ids
+	}
+	panic("Missing Unicode map")
+}
+
+@(private)
+shape :: proc(face: Face, id: int) -> []u8 {
+	offsets := face.offsets[4 * id:]
+	return(
+		face.shapes[long_word(offsets):long_word(offsets[4:])] \
+	)
+}
+
+// --- Atlas packing --------------------------------------------
+
+Atlas :: struct {
+	pixels: [dynamic]u8,
+	mask:   Coverage, // Reused by every outline in the sheet
+	x, y:   int,      // Next free pixel
+	row:    int,      // Tallest item on this line
+}
+
+bake_mono :: proc(font: ^Mono_Font, scale: f32) -> [dynamic]u8 {
+	font.scale = scale
+	face := font.outline
+	face.scale *= scale
+	atlas: Atlas
+	defer delete(atlas.mask.values)
+	for &glyph, id in font.glyphs do glyph = bake_shape(&atlas, face, id)
+	return atlas.pixels
+}
+
+@(private)
+bake_shape :: proc(
+	atlas: ^Atlas,
+	face: Face,
+	id: int,
+) -> Glyph {
+	data := shape(face, id)
+	if len(data) == 0 do return {}
+	left := math.floor(f32(signed(data[2:])) * face.scale)
+	bottom := math.floor(f32(signed(data[4:])) * face.scale)
+	right := math.ceil(f32(signed(data[6:])) * face.scale)
+	top := math.ceil(f32(signed(data[8:])) * face.scale)
+	w, h := int(right - left), int(top - bottom)
+	if w == 0 || h == 0 do return {}
+	glyph, at := place_glyph(atlas, w, h, left, -top)
+	mask := &atlas.mask
+	mask.stride, mask.height = w + 1, h
+	n := mask.stride * h
+	if n > len(mask.values) do resize(&mask.values, 2 * n)
+	mem.zero_slice(mask.values[:n])
+	trace_shape(mask, face, data, {-left, top})
+	write_coverage(mask, atlas.pixels[at:], w, h)
+	return glyph
+}
+
+place_glyph :: proc(
+	atlas: ^Atlas,
+	w, h: int,
+	left, top: f32,
+) -> (
+	Glyph,
+	int,
+) {
+	assert(w <= ATLAS_WIDTH)
+	if atlas.x + w > ATLAS_WIDTH {
+		atlas.x = 0
+		atlas.y += atlas.row + 1
+		atlas.row = 0
+	}
+	x, y := atlas.x, atlas.y
+	// Store texel coordinates so that growing a row never moves
+	// earlier glyphs or invalidates their texture coordinates.
+	needed := (y + h) * ATLAS_WIDTH
+	if needed > len(atlas.pixels) {
+		if needed > cap(atlas.pixels) {
+			reserve(
+				&atlas.pixels,
+				max(needed, 2 * cap(atlas.pixels)),
+			)
+		}
+		resize(&atlas.pixels, needed)
+	}
+	glyph := Glyph {
+		f32(x),
+		f32(y),
+		f32(x + w),
+		f32(y + h),
+		left,
+		top,
+		f32(w),
+		f32(h),
+	}
+	atlas.x += w + 1
+	atlas.row = max(atlas.row, h)
+	return glyph, y * ATLAS_WIDTH + x
+}
+
+// --- Outline decoding -----------------------------------------
+
+@(private)
+Point :: [2]f32
+
+@(private)
+trace_shape :: proc(
+	mask: ^Coverage,
+	face: Face,
+	data: []u8,
+	origin: Point,
+) {
+	if len(data) == 0 do return
+	count := signed(data)
+	if count > 0 {
+		trace_contours(
+			mask,
+			face.scale,
+			data[10:],
+			origin,
+			count,
+		)
+		return
+	}
+	if count == 0 do return
+
+	parts := data[10:]
+	for {
+		flags, id := word(parts), word(parts[2:])
+		assert(flags & 2 != 0 && flags & (8 | 64 | 128) == 0)
+		parts = parts[4:]
+		delta: Point
+		if flags & 1 != 0 {
+			delta = {
+				f32(signed(parts)),
+				-f32(signed(parts[2:])),
+			}
+			parts = parts[4:]
+		} else {
+			delta = {f32(i8(parts[0])), -f32(i8(parts[1]))}
+			parts = parts[2:]
+		}
+		trace_shape(
+			mask,
+			face,
+			shape(face, id),
+			origin + delta * face.scale,
+		)
+		if flags & 32 == 0 do break
+	}
+}
+
+@(private)
+trace_contours :: proc(
+	mask: ^Coverage,
+	scale: f32,
+	data: []u8,
+	origin: Point,
+	count: int,
+) {
+	ends := data[:count * 2]
+	total := word(ends[len(ends) - 2:]) + 1
+	rest := data[len(ends):]
+	rest = rest[2 + word(rest):] // Skip hint instructions
+	flags: [MAX_POINTS]u8
+	points: [MAX_POINTS]Point
+	for i := 0; i < total; {
+		flag := rest[0]
+		rest = rest[1:]
+		n := 1
+		if flag & 8 != 0 {
+			n += int(rest[0])
+			rest = rest[1:]
+		}
+		for j in i ..< i + n do flags[j] = flag
+		i += n
+	}
+
+	// Coordinates are delta-coded across all contours, X then Y.
+	for axis in 0 ..< 2 {
+		short := u8(2 << uint(axis))
+		positive := u8(16 << uint(axis))
+		position := 0
+		for flag, i in flags[:total] {
+			if flag & short != 0 {
+				d := int(rest[0])
+				rest = rest[1:]
+				position += flag & positive != 0 ? d : -d
+			} else if flag & positive == 0 {
+				position += signed(rest)
+				rest = rest[2:]
+			}
+			step := axis == 0 ? scale : -scale
+			points[i][axis] =
+				origin[axis] + f32(position) * step
+		}
+	}
+
+	first := 0
+	for i in 0 ..< count {
+		end := word(ends[2 * i:]) + 1
+		trace_loop(mask, points[first:end], flags[first:end])
+		first = end
+	}
+}
+
+// Consecutive control points imply an on-curve midpoint,
+// including across the seam of a closed contour.
+@(private)
+trace_loop :: proc(
+	mask: ^Coverage,
+	points: []Point,
+	flags: []u8,
+) {
+	last := len(points) - 1
+	start := points[last]
+	if flags[last] & 1 == 0 {
+		start = points[0]
+		if flags[0] & 1 == 0 do start = (start + points[last]) * 0.5
+	}
+	pen := start
+	for p, i in points {
+		if flags[i] & 1 != 0 {
+			trace_line(mask, pen, p)
+			pen = p
+		} else {
+			next := (i + 1) % len(points)
+			end := points[next]
+			if flags[next] & 1 == 0 do end = (p + end) * 0.5
+			trace_curve(mask, pen, p, end)
+			pen = end
+		}
+	}
+	trace_line(mask, pen, start)
+}
+
+// --- Signed scanline coverage ---------------------------------
+
+@(private)
+SAMPLES  :: 8
+Coverage :: struct {
+	values:         [dynamic]f32,
+	stride, height: int,
+}
+
+@(private)
+trace_curve :: proc(mask: ^Coverage, a, b, c: Point) {
+	bend := a - 2 * b + c
+	if max(abs(bend.x), abs(bend.y)) < 0.25 {
+		trace_line(mask, a, c)
+		return
+	}
+	left, right := (a + b) * 0.5, (b + c) * 0.5
+	middle := (left + right) * 0.5
+	trace_curve(mask, a, left, middle)
+	trace_curve(mask, middle, right, c)
+}
+
+// Each crossing changes the winding of all pixels to its right.
+// Split the change between adjacent columns for fractional X.
+@(private)
+trace_line :: proc(mask: ^Coverage, a, b: Point) {
+	if a.y == b.y do return
+	slope := (b.x - a.x) / (b.y - a.y)
+	direction := f32(1) if b.y > a.y else f32(-1)
+	first := int(math.ceil(min(a.y, b.y) * SAMPLES - 0.5))
+	end := int(math.ceil(max(a.y, b.y) * SAMPLES - 0.5))
+	width := mask.stride - 1
+	for i in max(first, 0) ..< min(end, SAMPLES * mask.height) {
+		y := (f32(i) + 0.5) / SAMPLES
+		x := clamp(a.x + (y - a.y) * slope, 0, f32(width))
+		col := int(x)
+		if col == width do continue
+		fraction := x - f32(col)
+		at := (i / SAMPLES) * mask.stride + col
+		mask.values[at] += direction * (1 - fraction)
+		mask.values[at + 1] += direction * fraction
+	}
+}
+
+@(private)
+write_coverage :: proc(
+	mask: ^Coverage,
+	pixels: []u8,
+	w, h: int,
+) {
+	for y in 0 ..< h {
+		winding: f32
+		for x in 0 ..< w {
+			winding += mask.values[y * mask.stride + x]
+			pixels[y * ATLAS_WIDTH + x] = u8(
+				min(abs(winding) * (255.0 / SAMPLES), 255),
+			)
+		}
+	}
+}
