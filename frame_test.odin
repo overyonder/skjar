@@ -2,10 +2,78 @@
 package skjar
 
 import "core:fmt"
+import "core:mem"
 import "core:testing"
 import "gpu"
 import "headless"
 import "platform"
+
+// Resizing and interleaving paragraphs must leave earlier breaks intact.
+// Replay the entire composition without either allocator once warmed.
+@(test)
+paragraph_replay :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+	win := platform.Window {
+		width  = 640,
+		height = 480,
+		scale  = 120,
+	}
+	input: headless.Input
+	baseline: [dynamic]gpu.UI_Quad
+	defer delete(baseline)
+	for pass in 0 ..< 2 {
+		{
+			context.allocator =
+				pass == 1 ? mem.panic_allocator() : context.allocator
+			context.temp_allocator =
+				pass == 1 ? mem.panic_allocator() : context.temp_allocator
+			begin_frame(&ctx, &win, &input)
+			for width in 12 ..< 220 {
+				row := headless.strip(
+					{0, 0, f32(width), 64},
+					.Horizontal,
+					2,
+					gap = 4,
+					weight = 3,
+				)
+				a := headless.take(&row, 2)
+				b := headless.take(&row)
+				label := wrap(
+					&ctx,
+					"Skjár  •  Ægir\nWindows and Linux",
+					a.w,
+				)
+				value := wrap(&ctx, "123456789", b.w)
+				y := f32(16)
+				paragraph(
+					&ctx,
+					a.x,
+					&y,
+					label,
+					0xffffff,
+					limit = 2,
+				)
+				paragraph(
+					&ctx,
+					b.x,
+					&y,
+					value,
+					0xffffff,
+					limit = 1,
+				)
+			}
+		}
+		if pass == 0 do append(&baseline, ..ctx.quads[:])
+		if !testing.expect(t, len(ctx.quads) == len(baseline) && len(baseline) > 0) do return
+		for q, i in ctx.quads do if !testing.expect(t, q == baseline[i]) do return
+	}
+}
 
 // Resolve every imported scheme through the public selection
 // path and check the least contrasting pair on each surface.
