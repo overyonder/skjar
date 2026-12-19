@@ -10,7 +10,9 @@ Gamepads :: struct {
 	thread:          ^thread.Thread,
 	changed:         w.HANDLE,
 	lock:            sync.Mutex,
-	input:           Pad_Input,
+	using stream:    Pad_Stream,
+	raw:             [dynamic]HID_Pad, // window thread only
+	raw_enabled:     bool,             // opt in to gamepad WM_INPUT
 	active, closing: bool,
 	generation:      u64,
 }
@@ -50,16 +52,44 @@ pad_buttons :: proc(
 	if .BACK in b do held += {.Select}
 	if .LEFT_THUMB in b do held += {.Left_Stick}
 	if .RIGHT_THUMB in b do held += {.Right_Stick}
-	if state.bLeftTrigger > w.BYTE(w.XINPUT_GAMEPAD_TRIGGER_THRESHOLD) do held += {.Left_Trigger}
-	if state.bRightTrigger > w.BYTE(w.XINPUT_GAMEPAD_TRIGGER_THRESHOLD) do held += {.Right_Trigger}
+	triggers := [2]w.BYTE {
+		state.bLeftTrigger,
+		state.bRightTrigger,
+	}
+	for value, i in triggers {
+		btn: Pad_Button =
+			i == 0 ? .Left_Trigger : .Right_Trigger
+		if value > (btn in previous ? 102 : 153) do held += {btn}
+	}
 	return
+}
+
+// XInput reports up as positive. All UI axes grow down.
+xinput_report :: proc(
+	state: w.XINPUT_GAMEPAD,
+	prev: Pad_Input,
+	centre: ^bool,
+) -> Pad_Input {
+	next := Pad_Input {
+		layout    = .Xbox,
+		connected = true,
+		held      = pad_buttons(state, prev.held),
+		scroll    = {
+			pad_scroll(i64(state.sThumbRX), 32768),
+			pad_scroll(-i64(state.sThumbRY), 32768),
+		},
+	}
+	if prev.connected do next.pressed = next.held - prev.held
+	centre^ = (!prev.connected || centre^) && next.scroll != {}
+	if centre^ do next.scroll = {}
+	return next
 }
 
 // Queries for disconnected XInput slots may block. Probe for hotplug
 // independently of the frame loop and rearm without an edge on focus.
 pad_thread :: proc(p: ^Gamepads) {
-	slots: [w.XUSER_MAX_COUNT]Pad_Buttons
-	connected: [w.XUSER_MAX_COUNT]bool
+	slots: [w.XUSER_MAX_COUNT]Pad_Input
+	centre: [w.XUSER_MAX_COUNT]bool
 	probe: time.Tick
 	generation: u64
 	for {
@@ -75,38 +105,35 @@ pad_thread :: proc(p: ^Gamepads) {
 				time.tick_since(probe) >=
 					1800 * time.Millisecond
 			if scan do probe = time.tick_now()
-			next: Pad_Input
-			for &buttons, i in slots {
-				if !connected[i] && !scan do continue
-				state: w.XINPUT_STATE
-				had := connected[i]
-				connected[i] =
-					w.XInputGetState(w.XUSER(i), &state) ==
-					.SUCCESS
-				if !connected[i] {
-					buttons = {}
-					continue
-				}
-				held := pad_buttons(state.Gamepad, buttons)
-				if generation == current && had do next.pressed += held - buttons
-				next.connected = true
-				next.held += held
-				buttons = held
-			}
+			if generation != current do slots = {}
 			generation = current
-			delay = next.connected ? 8 : 1800
-			sync.mutex_lock(&p.lock)
-			changed :=
-				p.generation == current &&
-				(next.held != p.input.held ||
-						next.connected != p.input.connected ||
-						next.pressed != {})
-			if changed {
-				next.pressed += p.input.pressed
-				p.input = next
+			delay = 1800
+			for &prev, i in slots {
+				if !prev.connected && !scan do continue
+				state: w.XINPUT_STATE
+				next: Pad_Input
+				if w.XInputGetState(w.XUSER(i), &state) ==
+				   .SUCCESS {
+					delay = 8
+					next = xinput_report(
+						state.Gamepad,
+						prev,
+						&centre[i],
+					)
+				}
+				claim :=
+					next.pressed != {} ||
+					next.scroll != {} &&
+						next.scroll != prev.scroll
+				prev = next
+				prev.pressed = {}
+				sync.mutex_lock(&p.lock)
+				changed :=
+					p.generation == current &&
+					publish_report(&p.stream, i, next, claim)
+				sync.mutex_unlock(&p.lock)
+				if changed do wake_window(p.window)
 			}
-			sync.mutex_unlock(&p.lock)
-			if changed do wake_window(p.window)
 		}
 		if w.WaitForSingleObject(p.changed, delay) == w.WAIT_FAILED do return
 	}
@@ -123,6 +150,7 @@ read_gamepads :: proc(
 		p.changed = w.CreateEventW(nil, false, false, nil)
 		if p.changed == nil do return {}
 		p.window, p.active, p.generation = win, true, 1
+		if p.raw_enabled do register_hid_pads(p, true)
 		p.thread = thread.create_and_start_with_poly_data(
 			p,
 			pad_thread,
@@ -131,6 +159,7 @@ read_gamepads :: proc(
 	sync.mutex_lock(&p.lock)
 	if active != p.active {
 		p.active, p.input = active, {}
+		for &pad in p.raw do pad.last = {}
 		p.generation += 1
 		w.SetEvent(p.changed)
 	}
@@ -141,6 +170,10 @@ read_gamepads :: proc(
 }
 
 close_gamepads :: proc(p: ^Gamepads) {
+	if p.raw_enabled && p.window != nil {
+		register_hid_pads(p, false)
+		delete(p.raw)
+	}
 	if p.thread == nil do return
 	sync.mutex_lock(&p.lock)
 	p.closing = true

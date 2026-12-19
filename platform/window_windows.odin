@@ -29,6 +29,7 @@ Native_Window :: struct {
 	minimized: bool,
 	outputs:   [dynamic]Display,
 	marquee:   Marquee_Output,
+	pads:      ^Gamepads,
 }
 
 read_appearance :: proc(win: ^Window) {
@@ -150,6 +151,11 @@ window_proc :: proc "system" (
 
 	input := win.input
 	switch msg {
+	case w.WM_INPUT, w.WM_INPUT_DEVICE_CHANGE:
+		if win.native.pads != nil {
+			read_hid_pad(win.native.pads, msg, wp, lp)
+		}
+		// WM_INPUT cleanup belongs to DefWindowProc.
 	case w.WM_CLOSE:
 		win.should_close = true
 		return 0

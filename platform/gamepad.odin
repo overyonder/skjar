@@ -19,9 +19,189 @@ Pad_Button  :: enum u8 {
 	Right_Trigger,
 }
 Pad_Buttons :: bit_set[Pad_Button;u16]
-Pad_Input   :: struct {
+
+// Positions are physical. Only the displayed labels and the
+// accept/cancel convention depend on the reporting device.
+Pad_Layout :: enum u8 {
+	Generic,
+	Xbox,
+	DualShock,
+	DualSense,
+	Switch,
+}
+
+Pad_Input :: struct {
 	held, pressed: Pad_Buttons,
 	connected:     bool,
+	layout:        Pad_Layout,
+	scroll:        [2]f32, // right stick, positive right/down
+}
+
+pad_accept :: proc(layout: Pad_Layout) -> Pad_Button {
+	return layout == .Switch ? .East : .South
+}
+
+pad_cancel :: proc(layout: Pad_Layout) -> Pad_Button {
+	return layout == .Switch ? .South : .East
+}
+
+// Same order as Pad_Button. The switchable labels also cover
+// the two centre buttons and both pairs of shoulders.
+@(private)
+PAD_LABELS := [Pad_Layout][len(Pad_Button)]string {
+	.Generic   = {
+		"↑",
+		"↓",
+		"←",
+		"→",
+		"South",
+		"East",
+		"North",
+		"West",
+		"LB",
+		"RB",
+		"Select",
+		"Start",
+		"L3",
+		"R3",
+		"LT",
+		"RT",
+	},
+	.Xbox      = {
+		"↑",
+		"↓",
+		"←",
+		"→",
+		"A",
+		"B",
+		"Y",
+		"X",
+		"LB",
+		"RB",
+		"View",
+		"Menu",
+		"LS",
+		"RS",
+		"LT",
+		"RT",
+	},
+	.DualShock = {
+		"↑",
+		"↓",
+		"←",
+		"→",
+		"×",
+		"○",
+		"△",
+		"□",
+		"L1",
+		"R1",
+		"Share",
+		"Options",
+		"L3",
+		"R3",
+		"L2",
+		"R2",
+	},
+	.DualSense = {
+		"↑",
+		"↓",
+		"←",
+		"→",
+		"×",
+		"○",
+		"△",
+		"□",
+		"L1",
+		"R1",
+		"Create",
+		"Options",
+		"L3",
+		"R3",
+		"L2",
+		"R2",
+	},
+	.Switch    = {
+		"↑",
+		"↓",
+		"←",
+		"→",
+		"B",
+		"A",
+		"X",
+		"Y",
+		"L",
+		"R",
+		"−",
+		"+",
+		"L3",
+		"R3",
+		"ZL",
+		"ZR",
+	},
+}
+
+pad_label :: proc(
+	layout: Pad_Layout,
+	btn: Pad_Button,
+) -> string {
+	return PAD_LABELS[layout][int(btn)]
+}
+
+// USB IDs are also exposed by the Bluetooth input drivers.
+pad_layout :: proc(vendor, product: u16) -> Pad_Layout {
+	switch vendor {
+	case 0x045e:
+		return .Xbox
+	case 0x054c:
+		switch product {
+		case 0x05c4, 0x09cc, 0x0ba0:
+			return .DualShock
+		case 0x0ce6, 0x0df2:
+			return .DualSense
+		}
+	case 0x057e:
+		if product == 0x2009 || product == 0x200e do return .Switch
+	}
+	return .Generic
+}
+
+// Rescale outside the dead zone. Quantising to 32 speeds
+// keeps small ADC fluctuations from waking an idle window.
+pad_scroll :: proc(pos, width: i64) -> f32 {
+	if width <= 0 do return 0
+	zone := width * 27 / 100
+	speed := clamp(
+		(abs(pos) - zone) * 32 / (width - zone),
+		0,
+		32,
+	)
+	return f32(pos < 0 ? -speed : speed) / 32
+}
+
+// Keep the last active device, never the union of held
+// buttons across players. Accumulate taps between frames.
+Pad_Stream :: struct {
+	input: Pad_Input,
+	owner: int,
+}
+
+publish_report :: proc(
+	s: ^Pad_Stream,
+	slot: int,
+	report: Pad_Input,
+	take_over: bool,
+) -> bool {
+	next := report
+	if slot != s.owner {
+		if s.input.connected && !take_over do return false
+		s.owner = slot
+	} else if next.connected {
+		next.pressed += s.input.pressed
+	}
+	if s.input == next do return false
+	s.input = next
+	return true
 }
 
 // Engage at 60% and release below 40%. A stick hovering near the
