@@ -80,6 +80,7 @@ direction_replay :: proc(t: ^testing.T) {
 			testing.expect(t, ring == Rect{60, 70, 150, 40})
 		case 7, 8:
 			testing.expect(t, ring == {})
+			testing.expect(t, d.marker == Rect{0, 0, 5, 5})
 		case 9:
 			testing.expect(t, ring.w == 70 && ring.h == 45)
 		}

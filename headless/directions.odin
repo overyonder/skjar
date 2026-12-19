@@ -26,6 +26,9 @@ Directions :: struct {
 	// The focused editor supplies a borrowed value for an
 	// on-screen keyboard. Valid only during this frame.
 	field:        Field,
+	// When scrolling has moved the selection offscreen, draw an
+	// edge marker here instead of highlighting an unrelated item.
+	marker:       Rect,
 }
 
 Field :: struct {
@@ -51,7 +54,11 @@ Candidate :: struct {
 begin_directions :: proc(ctx: ^Frame, d: ^Directions) {
 	assert(ctx.directions == nil && d.focus != nil)
 	ctx.directions = d
-	d.preferred, d.field = -1, {}
+	d.preferred, d.field, d.marker = -1, {}, {}
+	// Some widgets use a temporary allocator while laying out their
+	// contents. The frame retains both buffers across calls.
+	if cap(ctx.candidates) == 0 do reserve(&ctx.candidates, 32)
+	if cap(ctx.surfaces) == 0 do reserve(&ctx.surfaces, 4)
 	clear(&ctx.candidates)
 	clear(&ctx.surfaces)
 }
@@ -123,12 +130,11 @@ add_control :: proc(ctx: ^Frame, rect: Rect, id: u64) -> bool {
 			int(math.round(rect.y)),
 		},
 	}
-	for s in ctx.surfaces {
-		if !contains(s.rect, x, y) do continue
+	// The innermost scroll pane owns each axis.
+	#reverse for s in ctx.surfaces {
+		if next.pane[s.axis] != 0 || !contains(s.rect, x, y) do continue
 		next.pane[s.axis] = s.key
-	}
-	for s in ctx.surfaces {
-		if next.pane[s.axis] == s.key do next.origin[s.axis] += s.offset
+		next.origin[s.axis] += s.offset
 	}
 	if d.prefer {
 		d.preferred, d.prefer = len(ctx.candidates), false
@@ -219,12 +225,14 @@ end_directions :: proc(ctx: ^Frame) -> (ring: Rect) {
 	area: [2]f32
 	f.active, f.reveal = {}, {}
 	hidden := false
+	viewport := ctx.clips[current_clip_idx(ctx)]
 	for s in ctx.surfaces {
 		j := s.axis
 		if s.rect.w * s.rect.h > area[j] {
 			area[j], f.active[j] = s.rect.w * s.rect.h, s.key
 		}
 		if f.pane[j] != s.key do continue
+		viewport = intersect_rect(viewport, s.rect)
 		start := j == 0 ? s.rect.x : s.rect.y
 		end := start + (j == 0 ? s.rect.w : s.rect.h)
 		pos := f32(f.origin[j] - s.offset)
@@ -284,6 +292,25 @@ end_directions :: proc(ctx: ^Frame) -> (ring: Rect) {
 			ctx.animating = true
 		}
 		at = next
+	}
+	if at < 0 && hidden && viewport.w > 0 && viewport.h > 0 {
+		w, h := min(old.w, viewport.w), min(old.h, viewport.h)
+		if old.x + old.w <= viewport.x || old.x >= viewport.x + viewport.w do w = min(w, 5)
+		if old.y + old.h <= viewport.y || old.y >= viewport.y + viewport.h do h = min(h, 5)
+		d.marker = {
+			clamp(
+				old.x,
+				viewport.x,
+				viewport.x + viewport.w - w,
+			),
+			clamp(
+				old.y,
+				viewport.y,
+				viewport.y + viewport.h - h,
+			),
+			w,
+			h,
+		}
 	}
 	if at >= 0 {
 		item := items[at]

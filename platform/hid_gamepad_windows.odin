@@ -23,6 +23,7 @@ register_hid_pads :: proc(p: ^Gamepads, enable: bool) {
 		dwFlags     = w.RIDEV_DEVNOTIFY,
 		hwndTarget  = win.native.hwnd,
 	}
+	if enable && p.background do d.dwFlags |= w.RIDEV_INPUTSINK
 	if !enable {
 		if win.native.pads != p do return
 		d.dwFlags, d.hwndTarget = w.RIDEV_REMOVE, nil
