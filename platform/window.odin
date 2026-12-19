@@ -1,0 +1,182 @@
+// Logical coordinates and input are shared. Each backend owns its event
+// loop, native window, and presentation protocol.
+package platform
+
+import "../headless"
+
+// ==============================================================
+// Platform constants and error types
+// ==============================================================
+
+// Vulkan loader dynamic library name for the target OS.
+VULKAN_LOADER_LIB :: _VULKAN_LOADER_LIB
+
+/*
+Failure reason returned by `open_window`.
+*/
+Window_Error :: enum u8 {
+	None,              // window opened and configured cleanly
+	No_Display_Server, // no display specified or available
+	Connect_Failed,    // display server connection failed
+	Missing_Protocol,  // required compositor global missing
+	Surface_Failed,    // window surface or shell setup failed
+	Configure_Failed,  // initial configure handshake failed
+}
+
+/*
+Returns a human-readable message for a `Window_Error`.
+
+*Does not allocate*
+*/
+window_error_string :: proc(err: Window_Error) -> string {
+	switch err {
+	case .None:
+		return "ok"
+	case .No_Display_Server:
+		return "no Wayland or X11 display found"
+	case .Connect_Failed:
+		return "failed to connect to display server"
+	case .Missing_Protocol:
+		return(
+			"compositor missing Wayland or linux-dmabuf globals" \
+		)
+	case .Surface_Failed:
+		return "failed to create window surface"
+	case .Configure_Failed:
+		return "initial window configure handshake failed"
+	}
+	return "unknown platform error"
+}
+
+// ==============================================================
+// Window state
+// ==============================================================
+
+PROFILE_UI :: #config(PROFILE_UI, false)
+
+// A frame callback grants the next redraw. Presentation
+// feedback tells us when this particular commit was shown.
+Presentation :: struct {
+	manager:     u32,
+	callback:    u32,
+	pending:     [8]u32,
+	clock_id:    u32,
+	clock_known: bool,
+	input_ns:    u64,
+	inputs:      [8]u64,
+	submitted:   []u64,
+	timestamps:  []u64,
+	sent:        int,
+	received:    int,
+	discarded:   int,
+}
+
+/*
+OS-agnostic window state owning private native protocol state.
+*/
+Window :: struct {
+	app_id:       cstring,         // Borrowed until close_window
+	focused:      bool,            // Compositor keyboard focus
+	appearance:   Appearance,      // Desktop theme preference
+	timing:       Presentation,    // Wayland feedback in frame measurements
+	native:       Native_Window,   // OS-specific private state
+	input:        ^headless.Input, // active input sink during pump
+	width:        u32,             // logical surface dimensions
+	height:       u32,
+	scale:        u32,  // pixels per SCALE_UNIT logical units
+	resized:      bool, // dimensions or scale changed
+	needs_redraw: bool, // compositor needs a frame
+	should_close: bool, // close requested by WM
+}
+
+// Signal after publishing work. The owner joins all producers before
+// closing its window. Multiple completions share a single wakeup.
+wake_window :: proc(win: ^Window) {
+	_wake_window(win)
+}
+
+// Represent scale in 120ths. Round the extent once,
+// halfway up, and keep layout and pointer coordinates logical.
+SCALE_UNIT :: 120
+
+// Physical dimensions of the display containing the window.
+output_size :: proc(
+	win: ^Window = nil,
+) -> (
+	width, height: int,
+) {
+	return _output_size(win)
+}
+
+pixel_scale :: proc(win: ^Window) -> f32 {
+	return f32(win.scale) / SCALE_UNIT
+}
+
+buffer_size :: proc(win: ^Window) -> (width, height: u32) {
+	if win.native.pixels != {} do return win.native.pixels[0], win.native.pixels[1]
+	pixels :: proc(size, scale: u32) -> u32 {
+		n := u64(size) * u64(scale) + SCALE_UNIT / 2
+		return max(1, u32(n / SCALE_UNIT))
+	}
+	return pixels(
+		win.width,
+		win.scale,
+	), pixels(win.height, win.scale)
+}
+
+// ==============================================================
+// Lifecycle and events
+// ==============================================================
+
+/*
+Opens a native toplevel window and determines its initial size.
+Keep app_id alive until close_window.
+*/
+open_window :: proc(
+	win: ^Window,
+	title: cstring,
+	app_id: cstring,
+	width: u32,
+	height: u32,
+) -> Window_Error {
+	err := _open_window(win, title, app_id, width, height)
+	if err == .None do win.app_id = app_id
+	return err
+}
+
+/*
+Releases the native window resources. Must run after `gpu.destroy_renderer`.
+*/
+close_window :: proc(win: ^Window) {
+	_close_window(win)
+}
+
+/*
+Drains pending OS events without blocking, writing pointer and
+keyboard activity into `input` if non-nil. Returns `false` if
+the display connection errored or closed.
+*/
+poll_events :: proc(
+	win: ^Window,
+	input: ^headless.Input = nil,
+) -> bool {
+	win.input = input
+	defer win.input = nil
+	return _poll_events(win)
+}
+
+/*
+Blocks until at least one OS event arrives or `timeout_ms`
+elapses (`-1` waits indefinitely), writing pointer and keyboard
+activity into `input` if non-nil. Returns `false` if the
+display connection errored or closed.
+*/
+wait_events :: proc(
+	win: ^Window,
+	input: ^headless.Input = nil,
+	timeout_ms: i32 = -1,
+) -> bool {
+	win.input = input
+	defer win.input = nil
+	return _wait_events(win, timeout_ms)
+}

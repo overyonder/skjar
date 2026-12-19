@@ -1,0 +1,408 @@
+package platform
+
+import "../headless"
+
+import "base:runtime"
+import "core:sync"
+import w "core:sys/windows"
+
+_VULKAN_LOADER_LIB :: "vulkan-1.dll"
+
+foreign import user32 "system:User32.lib"
+foreign user32 {
+	MsgWaitForMultipleObjectsEx :: proc(count: u32, handles: [^]w.HANDLE, ms, mask, flags: u32) -> u32 ---
+}
+
+Appearance :: struct {
+	scheme: enum u32 {
+		Default,
+		Dark,
+		Light,
+	},
+}
+
+Native_Window :: struct {
+	hwnd:      w.HWND,
+	instance:  w.HINSTANCE,
+	pixels:    [2]u32,
+	wake:      u32,
+	minimized: bool,
+	outputs:   [dynamic]Display,
+	marquee:   Marquee_Output,
+}
+
+read_appearance :: proc(win: ^Window) {
+	value: u32
+	size := u32(size_of(value))
+	status := w.RegGetValueW(
+		w.HKEY_CURRENT_USER,
+		w.L(
+			"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+		),
+		w.L("AppsUseLightTheme"),
+		w.RRF_RT_REG_DWORD,
+		nil,
+		&value,
+		&size,
+	)
+	if status == 0 {
+		win.appearance.scheme = value == 0 ? .Dark : .Light
+	}
+}
+
+client_size :: proc(win: ^Window) {
+	rect: w.RECT
+	if !w.GetClientRect(win.native.hwnd, &rect) || rect.right <= 0 || rect.bottom <= 0 do return
+	dpi := max(1, w.GetDpiForWindow(win.native.hwnd))
+	win.scale = (dpi * SCALE_UNIT + 48) / 96
+	win.native.pixels = {u32(rect.right), u32(rect.bottom)}
+	win.width = max(
+		1,
+		(u32(rect.right) * SCALE_UNIT + win.scale / 2) /
+		win.scale,
+	)
+	win.height = max(
+		1,
+		(u32(rect.bottom) * SCALE_UNIT + win.scale / 2) /
+		win.scale,
+	)
+	win.resized, win.needs_redraw = true, true
+}
+
+_output_size :: proc(win: ^Window) -> (width, height: int) {
+	hwnd: w.HWND
+	if win != nil do hwnd = win.native.hwnd
+	monitor := w.MonitorFromWindow(
+		hwnd,
+		.MONITOR_DEFAULTTONEAREST,
+	)
+	info := w.MONITORINFO {
+		cbSize = size_of(w.MONITORINFO),
+	}
+	if w.GetMonitorInfoW(monitor, &info) {
+		r := info.rcMonitor
+		return int(r.right - r.left), int(r.bottom - r.top)
+	}
+	return
+}
+
+virtual_key :: proc(key: w.WPARAM) -> headless.Key {
+	switch key {
+	case w.VK_ESCAPE:
+		return .Escape
+	case w.VK_RETURN:
+		return .Enter
+	case w.VK_SPACE:
+		return .Space
+	case w.VK_BACK:
+		return .Backspace
+	case w.VK_DELETE:
+		return .Delete
+	case w.VK_TAB:
+		return .Tab
+	case w.VK_UP:
+		return .Up
+	case w.VK_DOWN:
+		return .Down
+	case w.VK_LEFT:
+		return .Left
+	case w.VK_RIGHT:
+		return .Right
+	case w.VK_HOME:
+		return .Home
+	case w.VK_END:
+		return .End
+	case w.VK_PRIOR:
+		return .Page_Up
+	case w.VK_NEXT:
+		return .Page_Down
+	case w.VK_A:
+		return .A
+	case w.VK_F:
+		return .F
+	case w.VK_F5:
+		return .F5
+	}
+	return .None
+}
+
+window_proc :: proc "system" (
+	hwnd: w.HWND,
+	msg: u32,
+	wp: w.WPARAM,
+	lp: w.LPARAM,
+) -> w.LRESULT {
+	context = runtime.default_context()
+	win := (^Window)(
+		uintptr(w.GetWindowLongPtrW(hwnd, w.GWLP_USERDATA)),
+	)
+	if msg == w.WM_NCCREATE {
+		create := (^w.CREATESTRUCTW)(uintptr(lp))
+		win = (^Window)(create.lpCreateParams)
+		win.native.hwnd = hwnd
+		w.SetWindowLongPtrW(
+			hwnd,
+			w.GWLP_USERDATA,
+			w.LONG_PTR(uintptr(win)),
+		)
+	}
+	if win == nil do return w.DefWindowProcW(hwnd, msg, wp, lp)
+
+	input := win.input
+	switch msg {
+	case w.WM_CLOSE:
+		win.should_close = true
+		return 0
+	case w.WM_NCDESTROY:
+		w.SetWindowLongPtrW(hwnd, w.GWLP_USERDATA, 0)
+	case w.WM_APP:
+		if wp != 0 do win.needs_redraw = true
+		sync.atomic_store(&win.native.wake, 0)
+		return 0
+	case w.WM_PAINT:
+		w.ValidateRect(hwnd, nil)
+		win.needs_redraw = true
+		return 0
+	case w.WM_ERASEBKGND:
+		return 1
+	case w.WM_SETFOCUS, w.WM_KILLFOCUS:
+		win.focused = msg == w.WM_SETFOCUS
+		if input != nil {
+			input.ctrl_down =
+				win.focused && w.GetKeyState(w.VK_CONTROL) < 0
+			input.shift_down =
+				win.focused && w.GetKeyState(w.VK_SHIFT) < 0
+			if !win.focused do input.mouse_down = false
+		}
+		win.needs_redraw = true
+	case w.WM_SIZE:
+		win.native.minimized = wp == w.SIZE_MINIMIZED
+		if !win.native.minimized do client_size(win)
+		return 0
+	case w.WM_DPICHANGED:
+		r := (^w.RECT)(uintptr(lp))
+		w.SetWindowPos(
+			hwnd,
+			nil,
+			r.left,
+			r.top,
+			r.right - r.left,
+			r.bottom - r.top,
+			w.SWP_NOZORDER | w.SWP_NOACTIVATE,
+		)
+		client_size(win)
+		return 0
+	case w.WM_DISPLAYCHANGE:
+		refresh_displays(win)
+		win.needs_redraw = true
+	case w.WM_MOVE:
+		win.needs_redraw = true
+	case w.WM_SETTINGCHANGE, w.WM_THEMECHANGED:
+		read_appearance(win)
+		win.needs_redraw = true
+	case w.WM_MOUSEMOVE, w.WM_LBUTTONDOWN, w.WM_LBUTTONUP:
+		if input == nil do return 0
+		scale := pixel_scale(win)
+		x := f32(i16(u16(lp))) / scale
+		y := f32(i16(u16(lp >> 16))) / scale
+		input.mouse_x, input.mouse_y = x, y
+		if !input.mouse_inside {
+			track := w.TRACKMOUSEEVENT {
+				cbSize    = size_of(w.TRACKMOUSEEVENT),
+				dwFlags   = w.TME_LEAVE,
+				hwndTrack = hwnd,
+			}
+			w.TrackMouseEvent(&track)
+			input.mouse_inside = true
+		}
+		if msg == w.WM_LBUTTONDOWN {
+			w.SetCapture(hwnd)
+			input.press_x, input.press_y = x, y
+			input.press_ctrl = wp & w.MK_CONTROL != 0
+			input.mouse_down, input.mouse_pressed = true, true
+		} else if msg == w.WM_LBUTTONUP {
+			input.release_x, input.release_y = x, y
+			input.mouse_down, input.mouse_released = false, true
+			w.ReleaseCapture()
+		}
+		win.needs_redraw = true
+		return 0
+	case w.WM_MOUSELEAVE:
+		if input != nil do input.mouse_inside = false
+		win.needs_redraw = true
+	case w.WM_CAPTURECHANGED:
+		if input != nil do input.mouse_down = false
+	case w.WM_MOUSEWHEEL:
+		if input != nil {
+			delta := i16(u16(wp >> 16))
+			input.scroll_y -= f32(delta) * 10 / w.WHEEL_DELTA
+			input.direct_scroll =
+				abs(i32(delta)) < w.WHEEL_DELTA
+			input.ctrl_down = wp & w.MK_CONTROL != 0
+			win.needs_redraw = true
+		}
+		return 0
+	case w.WM_CHAR:
+		if input != nil &&
+		   !input.ctrl_down &&
+		   wp >= 32 &&
+		   wp < 127 &&
+		   int(input.text_len) < len(input.text_buf) {
+			input.text_buf[input.text_len] = u8(wp)
+			input.text_len += 1
+			win.needs_redraw = true
+		}
+		return 0
+	case w.WM_KEYDOWN, w.WM_KEYUP:
+		if input == nil do return 0
+		input.ctrl_down = w.GetKeyState(w.VK_CONTROL) < 0
+		input.shift_down = w.GetKeyState(w.VK_SHIFT) < 0
+		if msg == w.WM_KEYUP do return 0
+		input.key_pressed, win.needs_redraw = true, true
+		if input.ctrl_down {
+			switch wp {
+			case w.VK_OEM_PLUS, w.VK_ADD:
+				input.zoom_steps += 1
+			case w.VK_OEM_MINUS, w.VK_SUBTRACT:
+				input.zoom_steps -= 1
+			case '0', w.VK_NUMPAD0:
+				input.zoom_reset, input.zoom_steps = true, 0
+			}
+		}
+		if k := virtual_key(wp);
+		   k != .None &&
+		   int(input.key_count) < len(input.keys) {
+			input.keys[input.key_count] = k
+			input.key_count += 1
+		}
+		return 0
+	}
+	return w.DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+_open_window :: proc(
+	win: ^Window,
+	title, app_id: cstring,
+	width, height: u32,
+) -> Window_Error {
+	w.SetProcessDpiAwarenessContext(
+		w.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+	)
+	win.native.instance = w.HINSTANCE(w.GetModuleHandleW(nil))
+	class := w.WNDCLASSEXW {
+		cbSize        = size_of(w.WNDCLASSEXW),
+		lpfnWndProc   = window_proc,
+		hInstance     = win.native.instance,
+		hCursor       = w.LoadCursorA(nil, w.IDC_ARROW),
+		lpszClassName = w.utf8_to_wstring(string(app_id)),
+	}
+	if w.RegisterClassExW(&class) == 0 &&
+	   !w.GetClassInfoExW(
+			   class.hInstance,
+			   class.lpszClassName,
+			   &class,
+		   ) {
+		return .Surface_Failed
+	}
+	style := w.WS_OVERLAPPEDWINDOW
+	hwnd := w.CreateWindowExW(
+		0,
+		class.lpszClassName,
+		w.utf8_to_wstring(string(title)),
+		style,
+		w.CW_USEDEFAULT,
+		w.CW_USEDEFAULT,
+		w.CW_USEDEFAULT,
+		w.CW_USEDEFAULT,
+		nil,
+		nil,
+		class.hInstance,
+		win,
+	)
+	if hwnd == nil do return .Surface_Failed
+
+	// Windows picks the display and cascade offset. Fit the whole frame,
+	// including that offset and this display's title bar, before the first show.
+	work := w.MONITORINFO {
+		cbSize = size_of(w.MONITORINFO),
+	}
+	position: w.RECT
+	if w.GetWindowRect(hwnd, &position) &&
+	   w.GetMonitorInfoW(
+		   w.MonitorFromWindow(hwnd, .MONITOR_DEFAULTTONEAREST),
+		   &work,
+	   ) {
+		dpi := w.GetDpiForWindow(hwnd)
+		frame := w.RECT {
+			right  = i32(width * dpi / 96),
+			bottom = i32(height * dpi / 96),
+		}
+		w.AdjustWindowRectExForDpi(&frame, style, false, 0, dpi)
+		area := work.rcWork
+		cx := min(
+			frame.right - frame.left,
+			area.right - area.left,
+		)
+		cy := min(
+			frame.bottom - frame.top,
+			area.bottom - area.top,
+		)
+		x := clamp(position.left, area.left, area.right - cx)
+		y := clamp(position.top, area.top, area.bottom - cy)
+		w.SetWindowPos(
+			hwnd,
+			nil,
+			x,
+			y,
+			cx,
+			cy,
+			w.SWP_NOZORDER | w.SWP_NOACTIVATE,
+		)
+	}
+	read_appearance(win)
+	refresh_displays(win)
+	client_size(win)
+	w.ShowWindow(hwnd, w.SW_SHOW)
+	return .None
+}
+
+_close_window :: proc(win: ^Window) {
+	stop_marquee(win)
+	release_marquee(&win.native)
+	delete(win.native.outputs)
+	if win.native.hwnd != nil do w.DestroyWindow(win.native.hwnd)
+	win.native = {}
+}
+
+_wake_window :: proc(win: ^Window) {
+	if win == nil || win.native.hwnd == nil do return
+	if sync.atomic_exchange(&win.native.wake, 1) == 0 &&
+	   !w.PostMessageW(win.native.hwnd, w.WM_APP, 0, 0) {
+		sync.atomic_store(&win.native.wake, 0)
+	}
+}
+
+_poll_events :: proc(win: ^Window) -> bool {
+	msg: w.MSG
+	for w.PeekMessageW(&msg, nil, 0, 0, w.PM_REMOVE) {
+		if msg.message == w.WM_QUIT {
+			win.should_close = true
+			break
+		}
+		w.TranslateMessage(&msg)
+		w.DispatchMessageW(&msg)
+	}
+	return true
+}
+
+// A FIFO swapchain paces animation. Do not block waiting for a message
+// when the last frame requested another one.
+_wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
+	if timeout_ms != 0 &&
+	   !win.should_close &&
+	   (!win.needs_redraw || win.native.minimized) {
+		MWMO_INPUTAVAILABLE :: 4
+		if MsgWaitForMultipleObjectsEx(0, nil, u32(timeout_ms), w.QS_ALLINPUT, MWMO_INPUTAVAILABLE) == w.WAIT_FAILED do return false
+	}
+	return _poll_events(win)
+}

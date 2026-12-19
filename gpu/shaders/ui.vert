@@ -1,0 +1,81 @@
+#version 450
+
+struct UIQuad {
+	vec4  rect;
+	vec4  uv;
+	uint  color;
+	uint  border_color;
+	float corner_radius;
+	float border_width;
+	uint  clip_index;
+	uint  flags;
+	uint  _pad0;
+	uint  _pad1;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer QuadBuf {
+	UIQuad quads[];
+};
+
+layout(push_constant) uniform Push {
+	vec2 screen_size;
+	vec2 atlas_texel;
+} pc;
+
+layout(location = 0) out vec2      out_pixel_pos;
+layout(location = 1) out vec2      out_local_pos;
+layout(location = 2) out vec2      out_half_size;
+layout(location = 3) out vec2      out_uv;
+layout(location = 4) out vec4      out_color;
+layout(location = 5) out vec4      out_border_color;
+layout(location = 6) out vec2      out_shape;
+layout(location = 7) flat out uint out_clip_index;
+layout(location = 8) flat out uint out_flags;
+
+// Two clockwise triangles covering [0, 1] x [0, 1].
+const vec2 CORNERS[6] = vec2[](
+	vec2(0.0, 0.0),
+	vec2(1.0, 0.0),
+	vec2(1.0, 1.0),
+	vec2(0.0, 0.0),
+	vec2(1.0, 1.0),
+	vec2(0.0, 1.0)
+);
+
+vec4 unpack_srgb_rgba(uint packed) {
+	vec4 c = unpackUnorm4x8(packed);
+	bvec3 lo = lessThanEqual(c.rgb, vec3(0.04045));
+	vec3 hi_lin = pow((c.rgb + 0.055) / 1.055, vec3(2.4));
+	vec3 lo_lin = c.rgb / 12.92;
+	return vec4(mix(hi_lin, lo_lin, lo), c.a);
+}
+
+void main() {
+	UIQuad q = quads[gl_InstanceIndex];
+	vec2 corner = CORNERS[gl_VertexIndex];
+
+	vec2 pos = q.rect.xy + corner * q.rect.zw;
+	vec2 ndc = (pos / pc.screen_size) * 2.0 - 1.0;
+	gl_Position = vec4(ndc, 0.0, 1.0);
+
+	out_pixel_pos    = pos;
+	out_half_size    = q.rect.zw * 0.5;
+	out_local_pos    = (corner - 0.5) * q.rect.zw;
+	vec2 tap = corner;
+	if ((q.flags & 4u) != 0u) {
+		uint turns = (q.flags >> 3) & 3u;
+		if (turns == 1u) tap = vec2(corner.y, 1.0 - corner.x);
+		if (turns == 2u) tap = vec2(1.0) - corner;
+		if (turns == 3u) tap = vec2(1.0 - corner.y, corner.x);
+	}
+	out_uv = mix(q.uv.xy, q.uv.zw, tap);
+	if ((q.flags & 4u) == 0u) out_uv *= pc.atlas_texel;
+	out_color        = unpack_srgb_rgba(q.color);
+	out_border_color = unpack_srgb_rgba(q.border_color);
+	out_shape        = vec2(q.corner_radius, q.border_width);
+	if ((q.flags & 2u) != 0u) {
+		out_shape.x = (q.uv.w - q.uv.y) * pc.atlas_texel.y;
+	}
+	out_clip_index   = q.clip_index;
+	out_flags        = q.flags;
+}

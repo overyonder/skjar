@@ -1,0 +1,213 @@
+/*
+Interaction and layout in logical coordinates. Supply an input
+snapshot and a timestamp to drive a frame without a window.
+*/
+package headless
+
+import "core:time"
+
+Rect :: struct #align (16) {
+	x, y, w, h: f32,
+}
+
+Frame :: struct {
+	now:                       time.Tick,
+	// Request another frame while scrolling or animating.
+	animating, reduced_motion: bool,
+	width, height:             f32,
+	zoom:                      Zoom,
+	input:                     ^Input,
+	logical_input:             Input,
+
+	// The root clip is always at index zero. A drawing command
+	// can retain its clip index until the next frame.
+	clips:                     [dynamic]Rect,
+	clip_stack:                [dynamic]u32,
+
+	// Only controls with an explicit ID join the tab order.
+	focus, activated:          u64,
+	tab_order:                 [dynamic]u64,
+}
+
+// Reuse storage until destroy_frame. Input coordinates refer to
+// surface units, before the user interface zoom is applied.
+begin_frame :: proc(
+	ctx: ^Frame,
+	input: ^Input,
+	width, height: f32,
+	now: time.Tick,
+) {
+	ctx.now, ctx.animating = now, false
+	if ctx.zoom.scale == 0 {
+		ctx.zoom = {
+			percent = 100,
+			scale   = 1,
+		}
+	}
+	factor := ctx.zoom.scale
+	ctx.width = width / factor
+	ctx.height = height / factor
+	ctx.input = input
+	if input == nil {
+		ctx.logical_input = {}
+		ctx.input = &ctx.logical_input
+	} else if factor != 1 {
+		ctx.logical_input = input^
+		ctx.input = &ctx.logical_input
+		ctx.input.mouse_x /= factor
+		ctx.input.mouse_y /= factor
+		ctx.input.press_x /= factor
+		ctx.input.press_y /= factor
+		ctx.input.release_x /= factor
+		ctx.input.release_y /= factor
+		if ctx.input.direct_scroll do ctx.input.scroll_y /= factor
+	}
+	clear(&ctx.clips)
+	clear(&ctx.clip_stack)
+	append(&ctx.clips, Rect{w = ctx.width, h = ctx.height})
+	navigate(ctx)
+}
+
+destroy_frame :: proc(ctx: ^Frame) {
+	delete(ctx.clips)
+	delete(ctx.clip_stack)
+	delete(ctx.tab_order)
+	ctx^ = {}
+}
+
+// --- Clipping -------------------------------------------------
+
+push_clip :: proc(ctx: ^Frame, x, y, w, h: f32) {
+	parent := ctx.clips[current_clip_idx(ctx)]
+	x0 := max(x, parent.x)
+	y0 := max(y, parent.y)
+	x1 := min(x + w, parent.x + parent.w)
+	y1 := min(y + h, parent.y + parent.h)
+	clipped := Rect {
+		x = x0,
+		y = y0,
+		w = max(x1 - x0, 0),
+		h = max(y1 - y0, 0),
+	}
+
+	append(&ctx.clip_stack, u32(len(ctx.clips)))
+	append(&ctx.clips, clipped)
+}
+
+pop_clip :: proc(ctx: ^Frame) {
+	pop(&ctx.clip_stack)
+}
+
+current_clip_idx :: proc "contextless" (ctx: ^Frame) -> u32 {
+	n := len(ctx.clip_stack)
+	return n == 0 ? 0 : ctx.clip_stack[n - 1]
+}
+
+// Use the same intersection for media requests as for painting and input.
+visible_rect :: #force_inline proc(
+	ctx: ^Frame,
+	x, y, w, h: f32,
+) -> bool {
+	if w <= 0 || h <= 0 do return false
+	if len(ctx.clips) == 0 do return true
+	c := ctx.clips[current_clip_idx(ctx)]
+	return(
+		max(c.x, x) < min(c.x + c.w, x + w) &&
+		max(c.y, y) < min(c.y + c.h, y + h) \
+	)
+}
+
+/*
+Tests whether the pointer hovers or clicked inside `(x, y, w, h)`,
+respecting the active clip rectangle so clipped rows cannot steal
+clicks from surrounding bars.
+*/
+hit_rect :: proc(
+	ctx: ^Frame,
+	x, y, w, h: f32,
+) -> (
+	hovered: bool,
+	clicked: bool,
+) {
+	inp := ctx.input
+	if inp == nil {
+		return false, false
+	}
+	c := ctx.clips[current_clip_idx(ctx)]
+	l, t := max(c.x, x), max(c.y, y)
+	r, b := min(c.x + c.w, x + w), min(c.y + c.h, y + h)
+	hovered =
+		inp.mouse_inside &&
+		inp.mouse_x >= l &&
+		inp.mouse_x < r &&
+		inp.mouse_y >= t &&
+		inp.mouse_y < b
+	clicked =
+		inp.mouse_pressed &&
+		inp.press_x >= l &&
+		inp.press_x < r &&
+		inp.press_y >= t &&
+		inp.press_y < b
+	return hovered, clicked
+}
+
+// --- Activation -----------------------------------------------
+
+Interaction :: struct {
+	hovered, focused, pressed: bool,
+}
+
+// Use the controls from the last frame to wrap in both
+// directions without needing a second layout pass.
+@(private = "file")
+navigate :: proc(ctx: ^Frame) {
+	ctx.activated = 0
+	order := ctx.tab_order[:]
+	defer clear(&ctx.tab_order)
+	if ctx.input.mouse_pressed || len(order) == 0 {
+		ctx.focus = 0
+		return
+	}
+	current := -1
+	for id, i in order {
+		if id == ctx.focus {
+			current = i
+			break
+		}
+	}
+	if current < 0 do ctx.focus = 0
+	for key in input_keys(ctx.input) {
+		if key == .Tab {
+			if ctx.input.shift_down {
+				if current < 1 do current = len(order)
+				current -= 1
+			} else {
+				current = (current + 1) % len(order)
+			}
+			ctx.focus = order[current]
+		} else if key == .Enter || key == .Space {
+			ctx.activated = ctx.focus
+		}
+	}
+}
+
+// Give a control a stable, nonzero ID to include it in keyboard
+// navigation. ID zero leaves keyboard handling to the caller.
+pressable :: proc(
+	ctx: ^Frame,
+	x, y, w, h: f32,
+	id: u64 = 0,
+) -> (
+	state: Interaction,
+) {
+	state.hovered, state.pressed = hit_rect(ctx, x, y, w, h)
+	if id != 0 && visible_rect(ctx, x, y, w, h) {
+		append(&ctx.tab_order, id)
+		if state.pressed do ctx.focus = id
+		state.focused = ctx.focus == id
+		state.pressed |= ctx.activated == id
+	}
+	// A press can change content already drawn this frame.
+	ctx.animating |= state.pressed
+	return
+}

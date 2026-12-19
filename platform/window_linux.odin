@@ -1,0 +1,1819 @@
+#+build linux
+#+private
+/*
+Linux event loop and native Wayland backend. The Xlib backend in
+x11_linux.odin shares eventfd wakeups and desktop integration.
+
+Speaks Wayland (`wl_compositor`, `xdg-shell`, `xdg-decoration`,
+`wl_seat`, `zwp_linux_dmabuf_v1`, `wp_linux_drm_syncobj_v1`)
+directly over a Unix domain socket with zero `libwayland-client`,
+`libffi`, or `libxkbcommon` dependencies.
+*/
+package platform
+
+import "../headless"
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:sys/linux"
+
+// ==============================================================
+// Linux Vulkan loader and window state
+// ==============================================================
+
+_VULKAN_LOADER_LIB :: "libvulkan.so.1"
+
+MAX_DMABUF_MODIFIERS :: 64
+MAX_TRACKED_BUFFERS  :: 16
+
+Buffer_Track :: struct {
+	id:       u32,
+	released: bool,
+}
+
+Native_Window :: struct {
+	wire:            Wl_Wire,
+	x11:             X11_Window,
+	pixels:          [2]u32,
+	minimized:       bool,
+	wake_fd:         linux.Fd,
+	can_wake:        bool,
+	scaling:         Surface_Scale,
+	marquee:         Marquee_Output,
+	xrgb_mods:       [MAX_DMABUF_MODIFIERS]u64,
+	argb_mods:       [MAX_DMABUF_MODIFIERS]u64,
+	fb_table:        []Dmabuf_Format_Entry,
+	buffers:         [MAX_TRACKED_BUFFERS]Buffer_Track,
+	registry_id:     u32,
+	compositor_id:   u32,
+	compositor_ver:  u32,
+	surface_id:      u32,
+	wm_base_id:      u32,
+	xdg_surface_id:  u32,
+	xdg_toplevel_id: u32,
+	deco_mgr_id:     u32,
+	decoration_id:   u32,
+	dmabuf_id:       u32,
+	dmabuf_ver:      u32,
+	dmabuf_fb_id:    u32,
+	syncobj_mgr_id:  u32,
+	syncobj_surf_id: u32,
+	seat_id:         u32,
+	seat_ver:        u32,
+	pointer_id:      u32,
+	keyboard_id:     u32,
+	sync_cb_id:      u32,
+	pending_w:       u32,
+	pending_h:       u32,
+	xrgb_mod_count:  u32,
+	argb_mod_count:  u32,
+	sync_done:       bool,
+	configured:      bool,
+	dmabuf_fb_done:  bool,
+	mod_shift:       bool,
+	mod_caps:        bool,
+	mod_ctrl:        bool,
+}
+
+// ==============================================================
+// Platform backend procedures
+// ==============================================================
+
+connect_display :: proc(win: ^Window) -> Window_Error {
+	win.native.wire.sock = linux.Fd(-1)
+
+	wl_buf, x11_buf: [256]u8
+	wl_disp := os.get_env(wl_buf[:], "WAYLAND_DISPLAY")
+	has_x11 := os.get_env(x11_buf[:], "DISPLAY") != ""
+	// A Wayland session often advertises both. An explicit X11
+	// display takes precedence over probing a default Wayland socket.
+	if wl_disp != "" || !has_x11 {
+		issue := connect_wayland(win, wl_disp)
+		if issue == .None || !has_x11 || win.native.wire.sock >= 0 do return issue
+	}
+	return connect_x11(win)
+}
+
+connect_wayland :: proc(
+	win: ^Window,
+	display: string,
+) -> Window_Error {
+	wl_disp := display if display != "" else "wayland-0"
+	rt_buf: [256]u8
+	path_buf: [256]u8
+	sock_path: string
+	if len(wl_disp) > 0 && wl_disp[0] == '/' {
+		sock_path = wl_disp
+	} else {
+		rt := os.get_env(rt_buf[:], "XDG_RUNTIME_DIR")
+		if len(rt) == 0 {
+			return .No_Display_Server
+		}
+		sock_path = fmt.bprintf(
+			path_buf[:],
+			"%s/%s",
+			rt,
+			wl_disp,
+		)
+	}
+
+	if !wl_wire_connect(&win.native.wire, sock_path) {
+		return(
+			.Connect_Failed if display != "" else .No_Display_Server \
+		)
+	}
+
+	n := &win.native
+	w := &n.wire
+
+	n.registry_id = wl_alloc_id(w)
+	reg_args := [1]u32{n.registry_id}
+	if !wl_send_words(
+		w,
+		WL_DISPLAY_ID,
+		WL_DISPLAY_REQ_GET_REGISTRY,
+		reg_args[:],
+	) {
+		return .Connect_Failed
+	}
+	if !wayland_roundtrip(win) {
+		return .Connect_Failed
+	}
+	return .None
+}
+
+// A command line launch reads output geometry without creating a
+// window, getting input or watching the theme.
+default_output_size :: proc() -> (int, int) {
+	win: Window
+	win.native.scaling.only_outputs = true
+	defer _close_window(&win)
+	if connect_display(&win) != .None do return 0, 0
+	if win.native.x11.display == nil && !wayland_roundtrip(&win) do return 0, 0
+	return output_size(&win)
+}
+
+_open_window :: proc(
+	win: ^Window,
+	title: cstring,
+	app_id: cstring,
+	width: u32,
+	height: u32,
+) -> (
+	err: Window_Error,
+) {
+	win^ = Window {
+		width  = max(width, 1),
+		height = max(height, 1),
+		scale  = SCALE_UNIT,
+	}
+	defer if err != .None {
+		_close_window(win)
+	}
+	if failure := connect_display(win); failure != .None do return failure
+	watch_appearance(win)
+	n := &win.native
+	fd, issue := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
+	if issue != .NONE {
+		fmt.eprintln("Cannot create window wake event", issue)
+		return .Connect_Failed
+	}
+	n.wake_fd, n.can_wake = fd, true
+	if n.x11.display != nil do return open_x11(win, title, app_id)
+	w := &n.wire
+
+	if n.compositor_id == 0 ||
+	   n.wm_base_id == 0 ||
+	   n.dmabuf_id == 0 {
+		return .Missing_Protocol
+	}
+
+	// Second roundtrip collects seat capabilities and v3 dmabuf
+	// modifier events emitted right after binding globals.
+	if !wayland_roundtrip(win) {
+		return .Connect_Failed
+	}
+
+	n.surface_id = wl_alloc_id(w)
+	surf_args := [1]u32{n.surface_id}
+	if !wl_send_words(
+		w,
+		n.compositor_id,
+		WL_COMPOSITOR_REQ_CREATE_SURFACE,
+		surf_args[:],
+	) {
+		return .Surface_Failed
+	}
+
+	if !request_surface_scale(n) do return .Surface_Failed
+
+	n.xdg_surface_id = wl_alloc_id(w)
+	xs_args := [2]u32{n.xdg_surface_id, n.surface_id}
+	if !wl_send_words(
+		w,
+		n.wm_base_id,
+		XDG_WM_BASE_REQ_GET_XDG_SURFACE,
+		xs_args[:],
+	) {
+		return .Surface_Failed
+	}
+
+	n.xdg_toplevel_id = wl_alloc_id(w)
+	tl_args := [1]u32{n.xdg_toplevel_id}
+	if !wl_send_words(
+		w,
+		n.xdg_surface_id,
+		XDG_SURFACE_REQ_GET_TOPLEVEL,
+		tl_args[:],
+	) {
+		return .Surface_Failed
+	}
+
+	if !wl_send_string(
+		w,
+		n.xdg_toplevel_id,
+		XDG_TOPLEVEL_REQ_SET_TITLE,
+		string(title),
+	) {
+		return .Surface_Failed
+	}
+	if !wl_send_string(
+		w,
+		n.xdg_toplevel_id,
+		XDG_TOPLEVEL_REQ_SET_APPID,
+		string(app_id),
+	) {
+		return .Surface_Failed
+	}
+
+	if n.deco_mgr_id != 0 {
+		n.decoration_id = wl_alloc_id(w)
+		deco_args := [2]u32{n.decoration_id, n.xdg_toplevel_id}
+		wl_send_words(
+			w,
+			n.deco_mgr_id,
+			ZXDG_DECO_MGR_REQ_GET_DECORATION,
+			deco_args[:],
+		)
+		mode_args := [1]u32{ZXDG_DECO_MODE_SERVER}
+		wl_send_words(
+			w,
+			n.decoration_id,
+			ZXDG_DECO_REQ_SET_MODE,
+			mode_args[:],
+		)
+	}
+
+	if n.dmabuf_ver >= 4 {
+		n.dmabuf_fb_id = wl_alloc_id(w)
+		fb_args := [2]u32{n.dmabuf_fb_id, n.surface_id}
+		wl_send_words(
+			w,
+			n.dmabuf_id,
+			ZWP_DMABUF_REQ_GET_SURFACE_FEEDBACK,
+			fb_args[:],
+		)
+	} else {
+		n.dmabuf_fb_done = true
+	}
+
+	// Empty commit triggers initial xdg_surface.configure.
+	wl_send_words(w, n.surface_id, WL_SURFACE_REQ_COMMIT, nil)
+
+	for (!n.configured || !n.dmabuf_fb_done) &&
+	    !win.should_close {
+		if !wayland_roundtrip(win) {
+			return .Configure_Failed
+		}
+	}
+
+	if n.dmabuf_fb_id != 0 {
+		wl_send_words(
+			w,
+			n.dmabuf_fb_id,
+			ZWP_FEEDBACK_REQ_DESTROY,
+			nil,
+		)
+		n.dmabuf_fb_id = 0
+	}
+	delete(n.fb_table)
+	n.fb_table = nil
+
+	// Initial configure establishes starting size, not a resize.
+	win.resized = false
+	win.needs_redraw = true
+	return .None
+}
+
+_close_window :: proc(win: ^Window) {
+	stop_appearance(win)
+	n := &win.native
+	w := &n.wire
+
+	release_marquee(n)
+	if n.x11.display != nil do close_x11(n)
+	if w.sock >= 0 && !w.errored {
+		if n.pointer_id != 0 && n.seat_ver >= 3 {
+			wl_send_words(
+				w,
+				n.pointer_id,
+				WL_POINTER_REQ_RELEASE,
+				nil,
+			)
+		}
+		if n.keyboard_id != 0 && n.seat_ver >= 3 {
+			wl_send_words(
+				w,
+				n.keyboard_id,
+				WL_KEYBOARD_REQ_RELEASE,
+				nil,
+			)
+		}
+		if n.seat_id != 0 && n.seat_ver >= 5 {
+			wl_send_words(
+				w,
+				n.seat_id,
+				WL_SEAT_REQ_RELEASE,
+				nil,
+			)
+		}
+		if n.dmabuf_fb_id != 0 {
+			wl_send_words(
+				w,
+				n.dmabuf_fb_id,
+				ZWP_FEEDBACK_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.syncobj_surf_id != 0 {
+			wl_send_words(
+				w,
+				n.syncobj_surf_id,
+				WP_SYNCOBJ_SURF_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.syncobj_mgr_id != 0 {
+			wl_send_words(
+				w,
+				n.syncobj_mgr_id,
+				WP_SYNCOBJ_MGR_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.dmabuf_id != 0 {
+			wl_send_words(
+				w,
+				n.dmabuf_id,
+				ZWP_DMABUF_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.decoration_id != 0 {
+			wl_send_words(
+				w,
+				n.decoration_id,
+				ZXDG_DECO_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.deco_mgr_id != 0 {
+			wl_send_words(
+				w,
+				n.deco_mgr_id,
+				ZXDG_DECO_MGR_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.xdg_toplevel_id != 0 {
+			wl_send_words(
+				w,
+				n.xdg_toplevel_id,
+				XDG_TOPLEVEL_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.xdg_surface_id != 0 {
+			wl_send_words(
+				w,
+				n.xdg_surface_id,
+				XDG_SURFACE_REQ_DESTROY,
+				nil,
+			)
+		}
+		release_surface_scale(n)
+		if n.surface_id != 0 {
+			wl_send_words(
+				w,
+				n.surface_id,
+				WL_SURFACE_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.wm_base_id != 0 {
+			wl_send_words(
+				w,
+				n.wm_base_id,
+				XDG_WM_BASE_REQ_DESTROY,
+				nil,
+			)
+		}
+		wl_wire_flush(w)
+	}
+
+	if n.can_wake {
+		if err := linux.close(n.wake_fd); err != .NONE do fmt.eprintln("Cannot close window wake event", err)
+	}
+	delete(n.fb_table)
+	n.fb_table = nil
+	delete(n.scaling.outputs)
+	wl_wire_close(w)
+	win.native = {}
+	win.native.wire.sock = linux.Fd(-1)
+}
+
+_wake_window :: proc(win: ^Window) {
+	if win == nil || !win.native.can_wake do return
+	value := u64(1)
+	for {
+		_, issue := linux.write(
+			win.native.wake_fd,
+			mem.byte_slice(&value, size_of(value)),
+		)
+		if issue == .EINTR do continue
+		if issue != .NONE && issue != .EAGAIN do fmt.eprintln("Window wake event", issue)
+		break
+	}
+}
+
+_poll_events :: proc(win: ^Window) -> bool {
+	return _wait_events(win, 0)
+}
+
+_wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
+	if win.native.x11.display != nil do return pump_x11(win, timeout_ms)
+	return pump_wayland_socket(win, timeout_ms = timeout_ms)
+}
+
+_window_dmabuf_modifiers :: proc(
+	win: ^Window,
+) -> (
+	drm_format: u32,
+	modifiers: []u64,
+) {
+	n := &win.native
+	if n.xrgb_mod_count > 0 {
+		return DRM_FORMAT_XRGB8888,
+			n.xrgb_mods[:n.xrgb_mod_count]
+	}
+	if n.argb_mod_count > 0 {
+		return DRM_FORMAT_ARGB8888,
+			n.argb_mods[:n.argb_mod_count]
+	}
+	return DRM_FORMAT_XRGB8888, nil
+}
+
+_window_has_explicit_sync :: proc(win: ^Window) -> bool {
+	return win.native.syncobj_mgr_id != 0
+}
+
+_create_dmabuf_buffer :: proc(
+	win: ^Window,
+	fd: i32,
+	width: u32,
+	height: u32,
+	drm_format: u32,
+	modifier: u64,
+	planes: []Dmabuf_Plane,
+) -> (
+	buf_id: u32,
+	ok: bool,
+) {
+	n := &win.native
+	w := &n.wire
+	if n.dmabuf_id == 0 || len(planes) == 0 || fd < 0 {
+		return 0, false
+	}
+
+	params_id := wl_alloc_id(w)
+	cp_args := [1]u32{params_id}
+	if !wl_send_words(
+		w,
+		n.dmabuf_id,
+		ZWP_DMABUF_REQ_CREATE_PARAMS,
+		cp_args[:],
+	) {
+		return 0, false
+	}
+
+	mod_hi := u32(modifier >> 32)
+	mod_lo := u32(modifier & 0xffff_ffff)
+	fd_arr := [1]i32{fd}
+
+	for plane, idx in planes {
+		add_args := [5]u32 {
+			u32(idx),
+			plane.offset,
+			plane.stride,
+			mod_hi,
+			mod_lo,
+		}
+		if !wl_send_words(
+			w,
+			params_id,
+			ZWP_PARAMS_REQ_ADD,
+			add_args[:],
+			fd_arr[:],
+		) {
+			return 0, false
+		}
+	}
+
+	buf_id = wl_alloc_id(w)
+	im_args := [5]u32 {
+		buf_id,
+		width,
+		height,
+		drm_format,
+		0, // flags = 0
+	}
+	if !wl_send_words(
+		w,
+		params_id,
+		ZWP_PARAMS_REQ_CREATE_IMMED,
+		im_args[:],
+	) {
+		return 0, false
+	}
+
+	wl_send_words(w, params_id, ZWP_PARAMS_REQ_DESTROY, nil)
+	if !wl_wire_flush(w) {
+		return 0, false
+	}
+
+	for &b in n.buffers {
+		if b.id == 0 {
+			b = Buffer_Track {
+				id       = buf_id,
+				released = true,
+			}
+			break
+		}
+	}
+	return buf_id, true
+}
+
+_destroy_dmabuf_buffer :: proc(win: ^Window, buf_id: u32) {
+	if buf_id == 0 {
+		return
+	}
+	n := &win.native
+	for &b in n.buffers {
+		if b.id == buf_id {
+			b = {}
+			break
+		}
+	}
+	if n.wire.sock >= 0 && !n.wire.errored {
+		wl_send_words(
+			&n.wire,
+			buf_id,
+			WL_BUFFER_REQ_DESTROY,
+			nil,
+		)
+		wl_wire_flush(&n.wire)
+	}
+}
+
+_import_syncobj_timeline :: proc(
+	win: ^Window,
+	fd: i32,
+) -> (
+	timeline_id: u32,
+	ok: bool,
+) {
+	n := &win.native
+	if n.syncobj_mgr_id == 0 || fd < 0 {
+		return 0, false
+	}
+	timeline_id = wl_alloc_id(&n.wire)
+	args := [1]u32{timeline_id}
+	fds := [1]i32{fd}
+	if !wl_send_words(
+		&n.wire,
+		n.syncobj_mgr_id,
+		WP_SYNCOBJ_MGR_REQ_IMPORT_TIMELINE,
+		args[:],
+		fds[:],
+	) {
+		return 0, false
+	}
+	return timeline_id, true
+}
+
+_destroy_syncobj_timeline :: proc(
+	win: ^Window,
+	timeline_id: u32,
+) {
+	if timeline_id == 0 {
+		return
+	}
+	n := &win.native
+	if n.wire.sock >= 0 && !n.wire.errored {
+		wl_send_words(
+			&n.wire,
+			timeline_id,
+			WP_SYNCOBJ_TIMELINE_REQ_DESTROY,
+			nil,
+		)
+		wl_wire_flush(&n.wire)
+	}
+}
+
+_present_dmabuf :: proc(
+	win: ^Window,
+	buf_id: u32,
+	width: u32,
+	height: u32,
+	acquire_tl: u32,
+	acquire_pt: u64,
+	release_tl: u32,
+	release_pt: u64,
+) -> bool {
+	n := &win.native
+	w := &n.wire
+	if w.sock < 0 || w.errored || n.surface_id == 0 {
+		return false
+	}
+
+	if !set_buffer_scale(win) do return false
+	attach_args := [3]u32{buf_id, 0, 0}
+	if !wl_send_words(
+		w,
+		n.surface_id,
+		WL_SURFACE_REQ_ATTACH,
+		attach_args[:],
+	) {
+		return false
+	}
+
+	dmg_op := WL_SURFACE_REQ_DAMAGE
+	dmg_args := [4]u32{0, 0, width, height}
+	if n.compositor_ver >= 4 {
+		dmg_op = WL_SURFACE_REQ_DAMAGE_BUFFER
+	} else {
+		dmg_args[2], dmg_args[3] = win.width, win.height
+	}
+	if !wl_send_words(w, n.surface_id, dmg_op, dmg_args[:]) {
+		return false
+	}
+
+	if n.syncobj_mgr_id != 0 &&
+	   acquire_tl != 0 &&
+	   release_tl != 0 {
+		if n.syncobj_surf_id == 0 {
+			n.syncobj_surf_id = wl_alloc_id(w)
+			so_args := [2]u32{n.syncobj_surf_id, n.surface_id}
+			if !wl_send_words(
+				w,
+				n.syncobj_mgr_id,
+				WP_SYNCOBJ_MGR_REQ_GET_SURFACE,
+				so_args[:],
+			) {
+				return false
+			}
+		}
+		acq_args := [3]u32 {
+			acquire_tl,
+			u32(acquire_pt >> 32),
+			u32(acquire_pt & 0xffff_ffff),
+		}
+		if !wl_send_words(
+			w,
+			n.syncobj_surf_id,
+			WP_SYNCOBJ_SURF_REQ_SET_ACQUIRE,
+			acq_args[:],
+		) {
+			return false
+		}
+		rel_args := [3]u32 {
+			release_tl,
+			u32(release_pt >> 32),
+			u32(release_pt & 0xffff_ffff),
+		}
+		if !wl_send_words(
+			w,
+			n.syncobj_surf_id,
+			WP_SYNCOBJ_SURF_REQ_SET_RELEASE,
+			rel_args[:],
+		) {
+			return false
+		}
+	} else {
+		for &b in n.buffers {
+			if b.id == buf_id {
+				b.released = false
+				break
+			}
+		}
+	}
+
+	if !request_frame(win) do return false
+	if !wl_send_words(
+		w,
+		n.surface_id,
+		WL_SURFACE_REQ_COMMIT,
+		nil,
+	) {
+		return false
+	}
+	return wl_wire_flush(w)
+}
+
+_buffer_is_released :: proc(win: ^Window, buf_id: u32) -> bool {
+	for b in win.native.buffers {
+		if b.id == buf_id {
+			return b.released
+		}
+	}
+	return true
+}
+
+// ==============================================================
+// Roundtrip, socket pump, and incoming wire dispatcher
+// ==============================================================
+
+@(private = "file")
+wayland_roundtrip :: proc(win: ^Window) -> bool {
+	n := &win.native
+	w := &n.wire
+
+	n.sync_cb_id = wl_alloc_id(w)
+	n.sync_done = false
+	args := [1]u32{n.sync_cb_id}
+	if !wl_send_words(
+		w,
+		WL_DISPLAY_ID,
+		WL_DISPLAY_REQ_SYNC,
+		args[:],
+	) {
+		return false
+	}
+	if !wl_wire_flush(w) {
+		return false
+	}
+
+	for !n.sync_done && !w.errored {
+		_, ok := wl_wire_recv(w, nonblock = false)
+		if !ok {
+			return false
+		}
+		dispatch_buffered_messages(win)
+	}
+	return !w.errored
+}
+
+@(private = "file")
+pump_wayland_socket :: proc(
+	win: ^Window,
+	timeout_ms: i32,
+) -> bool {
+	w := &win.native.wire
+	if w.sock < 0 || w.errored {
+		return false
+	}
+
+	waiting := win.timing.callback != 0
+	dispatch_buffered_messages(win)
+	if !wl_wire_flush(w) {
+		win.should_close = true
+		return false
+	}
+
+	if timeout_ms != 0 &&
+	   (win.should_close ||
+			   win.resized ||
+			   ((win.needs_redraw || waiting) &&
+					   win.timing.callback == 0)) {
+		return true
+	}
+
+	readable, ok := poll_display(win, w.sock, timeout_ms)
+	if !ok {
+		w.errored = true
+		return false
+	}
+	if !readable do return true
+	for {
+		got, received := wl_wire_recv(w, nonblock = true)
+		if !received {
+			win.should_close = true
+			return false
+		}
+		if !got do break
+		dispatch_buffered_messages(win)
+		if w.errored do break
+	}
+	wl_wire_flush(w)
+	return !w.errored
+}
+
+// Native events, desktop portal replies and worker completions all
+// wake the same poll. Only the relevant backend reads its socket.
+poll_display :: proc(
+	win: ^Window,
+	fd: linux.Fd,
+	timeout_ms: i32,
+) -> (
+	readable, ok: bool,
+) {
+	pfd: [3]linux.Poll_Fd
+	pfd[0] = {
+		fd     = fd,
+		events = {.IN},
+	}
+	count := 1
+	if win.appearance.bus != nil {
+		pfd[1] = win.appearance.fd
+		count += 1
+	}
+	wake := count
+	if win.native.can_wake {
+		pfd[count] = {
+			fd     = win.native.wake_fd,
+			events = {.IN},
+		}
+		count += 1
+	}
+	n, perr := linux.poll(pfd[:count], timeout_ms)
+	if perr == .EINTR || n <= 0 {
+		return false, perr == .NONE || perr == .EINTR
+	}
+
+	if win.appearance.bus != nil && pfd[1].revents != {} do process_appearance(win)
+	if win.native.can_wake && .IN in pfd[wake].revents {
+		value: u64
+		_, problem := linux.read(
+			win.native.wake_fd,
+			mem.byte_slice(&value, size_of(value)),
+		)
+		if problem != .NONE && problem != .EAGAIN && problem != .EINTR do return false, false
+	}
+	revents := pfd[0].revents
+	if (.ERR in revents) ||
+	   (.HUP in revents) ||
+	   (.NVAL in revents) {
+		win.should_close = true
+		return false, false
+	}
+	return .IN in revents, true
+}
+
+@(private = "file")
+dispatch_buffered_messages :: proc(win: ^Window) {
+	w := &win.native.wire
+	consumed := 0
+
+	for consumed + 8 <= w.in_len {
+		obj_id := (cast(^u32)&w.in_buf[consumed])^
+		size_op := (cast(^u32)&w.in_buf[consumed + 4])^
+		msg_size := int(size_op >> 16)
+		opcode := size_op & 0xffff
+
+		if msg_size < 8 || (msg_size & 3) != 0 {
+			fmt.eprintf(
+				"wayland: invalid wire framing size=%d\n",
+				msg_size,
+			)
+			w.errored = true
+			win.should_close = true
+			break
+		}
+		if consumed + msg_size > w.in_len {
+			break
+		}
+
+		payload := w.in_buf[consumed + 8:consumed + msg_size]
+		consumed += msg_size
+		dispatch_event(win, obj_id, opcode, payload)
+		if w.errored {
+			break
+		}
+	}
+
+	if consumed > 0 {
+		rem := w.in_len - consumed
+		if rem > 0 {
+			mem.copy(&w.in_buf[0], &w.in_buf[consumed], rem)
+		}
+		w.in_len = rem
+	}
+}
+
+@(private = "file")
+dispatch_event :: proc(
+	win: ^Window,
+	obj_id: u32,
+	opcode: u32,
+	payload: []u8,
+) {
+	n := &win.native
+	w := &n.wire
+
+	if obj_id == win.timing.callback &&
+	   opcode == WL_CALLBACK_EVT_DONE {
+		win.timing.callback = 0
+		return
+	}
+	when PROFILE_UI {
+		if receive_timing(&win.timing, obj_id, opcode, payload) do return
+	}
+
+	if obj_id == WL_DISPLAY_ID {
+		switch opcode {
+		case WL_DISPLAY_EVT_DELETE_ID:
+			off := 0
+			id, ok := wl_read_u32(payload, &off)
+			if ok && len(w.free_ids) < cap(w.free_ids) do append(&w.free_ids, id)
+		case WL_DISPLAY_EVT_ERROR:
+			off := 0
+			err_obj, _ := wl_read_u32(payload, &off)
+			err_code, _ := wl_read_u32(payload, &off)
+			err_msg, _ := wl_read_string(payload, &off)
+			fmt.eprintf(
+				"wayland protocol error: obj=%d code=%d: %s\n",
+				err_obj,
+				err_code,
+				err_msg,
+			)
+			w.errored = true
+			win.should_close = true
+		}
+		return
+	}
+
+	if obj_id == n.sync_cb_id && n.sync_cb_id != 0 {
+		if opcode == WL_CALLBACK_EVT_DONE {
+			n.sync_done = true
+			n.sync_cb_id = 0
+		}
+		return
+	}
+
+	if obj_id == n.registry_id {
+		handle_registry_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.surface_id ||
+	   obj_id == n.scaling.fractional {
+		surface_scale_event(win, obj_id, opcode, payload)
+		return
+	}
+	if obj_id == n.wm_base_id {
+		if opcode == XDG_WM_BASE_EVT_PING {
+			off := 0
+			if serial, ok := wl_read_u32(payload, &off); ok {
+				pong := [1]u32{serial}
+				wl_send_words(
+					w,
+					n.wm_base_id,
+					XDG_WM_BASE_REQ_PONG,
+					pong[:],
+				)
+			}
+		}
+		return
+	}
+	if obj_id == n.xdg_surface_id {
+		handle_xdg_surface_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.xdg_toplevel_id {
+		handle_xdg_toplevel_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.dmabuf_id {
+		handle_dmabuf_v3_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.dmabuf_fb_id && n.dmabuf_fb_id != 0 {
+		handle_dmabuf_feedback_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.seat_id && n.seat_id != 0 {
+		handle_seat_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.pointer_id && n.pointer_id != 0 {
+		handle_pointer_event(win, opcode, payload)
+		return
+	}
+	if obj_id == n.keyboard_id && n.keyboard_id != 0 {
+		handle_keyboard_event(win, opcode, payload)
+		return
+	}
+	if n.marquee.shell != 0 && marquee_event(win, obj_id, opcode, payload) do return
+	if opcode <= WL_OUTPUT_EVT_NAME &&
+	   len(n.scaling.outputs) > 0 {
+		output_event(win, obj_id, opcode, payload)
+	}
+
+	for &b in n.buffers {
+		if b.id == obj_id && opcode == WL_BUFFER_EVT_RELEASE {
+			b.released = true
+			return
+		}
+	}
+}
+
+@(private = "file")
+handle_registry_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	if opcode == WL_REGISTRY_EVT_GLOBAL_REMOVE {
+		off := 0
+		if name, ok := wl_read_u32(payload, &off); ok {
+			m := &win.native.marquee
+			if name == m.shm_name do m.shm_name, m.shm = 0, 0
+			if name == m.shell_name do m.shell_name, m.shell = 0, 0
+			remove_output(win, name)
+		}
+		return
+	}
+	if opcode != WL_REGISTRY_EVT_GLOBAL {
+		return
+	}
+	off := 0
+	name, ok1 := wl_read_u32(payload, &off)
+	iface, ok2 := wl_read_string(payload, &off)
+	ver, ok3 := wl_read_u32(payload, &off)
+	if !ok1 || !ok2 || !ok3 {
+		return
+	}
+
+	n := &win.native
+	w := &n.wire
+
+	if n.scaling.only_outputs && iface != "wl_output" do return
+	switch iface {
+	case "wp_presentation":
+		when PROFILE_UI {
+			win.timing.manager = wl_alloc_id(w)
+			wl_send_bind(
+				w,
+				n.registry_id,
+				name,
+				iface,
+				min(ver, 2),
+				win.timing.manager,
+			)
+		}
+	case "wl_compositor":
+		v := min(ver, 6)
+		n.compositor_id = wl_alloc_id(w)
+		n.compositor_ver = v
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			v,
+			n.compositor_id,
+		)
+	case "wp_fractional_scale_manager_v1":
+		n.scaling.manager = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			1,
+			n.scaling.manager,
+		)
+	case "wp_viewporter":
+		n.scaling.viewporter = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			1,
+			n.scaling.viewporter,
+		)
+	case "wl_shm":
+		n.marquee.shm_name = name
+	case "zwlr_layer_shell_v1":
+		n.marquee.shell_name = name
+	case "wl_output":
+		if ver >= 2 {
+			id := wl_alloc_id(w)
+			v := min(ver, 4)
+			wl_send_bind(w, n.registry_id, name, iface, v, id)
+			append(
+				&n.scaling.outputs,
+				Scale_Output {
+					name = name,
+					id = id,
+					version = v,
+					scale = 1,
+				},
+			)
+		}
+	case "xdg_wm_base":
+		v := min(ver, 5)
+		n.wm_base_id = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			v,
+			n.wm_base_id,
+		)
+	case "zxdg_decoration_manager_v1":
+		v := min(ver, 1)
+		n.deco_mgr_id = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			v,
+			n.deco_mgr_id,
+		)
+	case "zwp_linux_dmabuf_v1":
+		v := min(ver, 4)
+		n.dmabuf_id = wl_alloc_id(w)
+		n.dmabuf_ver = v
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			v,
+			n.dmabuf_id,
+		)
+	case "wp_linux_drm_syncobj_manager_v1":
+		v := min(ver, 1)
+		n.syncobj_mgr_id = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			v,
+			n.syncobj_mgr_id,
+		)
+	case "wl_seat":
+		if n.seat_id == 0 {
+			v := min(ver, 5)
+			n.seat_id = wl_alloc_id(w)
+			n.seat_ver = v
+			wl_send_bind(
+				w,
+				n.registry_id,
+				name,
+				iface,
+				v,
+				n.seat_id,
+			)
+		}
+	}
+}
+
+@(private = "file")
+handle_xdg_surface_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	if opcode != XDG_SURFACE_EVT_CONFIGURE {
+		return
+	}
+	off := 0
+	serial, ok := wl_read_u32(payload, &off)
+	if !ok {
+		return
+	}
+
+	n := &win.native
+	if n.pending_w > 0 && n.pending_h > 0 {
+		if n.pending_w != win.width ||
+		   n.pending_h != win.height {
+			win.width = n.pending_w
+			win.height = n.pending_h
+			win.resized = true
+		}
+	}
+	n.pending_w = 0
+	n.pending_h = 0
+	n.configured = true
+	win.needs_redraw = true
+
+	ack := [1]u32{serial}
+	wl_send_words(
+		&n.wire,
+		n.xdg_surface_id,
+		XDG_SURFACE_REQ_ACK_CONFIGURE,
+		ack[:],
+	)
+}
+
+@(private = "file")
+handle_xdg_toplevel_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	switch opcode {
+	case XDG_TOPLEVEL_EVT_CONFIGURE:
+		off := 0
+		w, ok1 := wl_read_i32(payload, &off)
+		h, ok2 := wl_read_i32(payload, &off)
+		if ok1 && ok2 && w > 0 && h > 0 {
+			win.native.pending_w = u32(w)
+			win.native.pending_h = u32(h)
+		}
+	case XDG_TOPLEVEL_EVT_CLOSE:
+		win.should_close = true
+	}
+}
+
+@(private = "file")
+add_dmabuf_modifier :: proc(
+	n: ^Native_Window,
+	format: u32,
+	mod: u64,
+) {
+	if mod == DRM_FORMAT_MOD_INVALID {
+		return
+	}
+	if format == DRM_FORMAT_XRGB8888 {
+		for i in 0 ..< n.xrgb_mod_count {
+			if n.xrgb_mods[i] == mod {
+				return
+			}
+		}
+		if n.xrgb_mod_count < MAX_DMABUF_MODIFIERS {
+			n.xrgb_mods[n.xrgb_mod_count] = mod
+			n.xrgb_mod_count += 1
+		}
+	} else if format == DRM_FORMAT_ARGB8888 {
+		for i in 0 ..< n.argb_mod_count {
+			if n.argb_mods[i] == mod {
+				return
+			}
+		}
+		if n.argb_mod_count < MAX_DMABUF_MODIFIERS {
+			n.argb_mods[n.argb_mod_count] = mod
+			n.argb_mod_count += 1
+		}
+	}
+}
+
+@(private = "file")
+handle_dmabuf_v3_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	if opcode != ZWP_DMABUF_EVT_MODIFIER {
+		return
+	}
+	off := 0
+	format, ok1 := wl_read_u32(payload, &off)
+	mod_hi, ok2 := wl_read_u32(payload, &off)
+	mod_lo, ok3 := wl_read_u32(payload, &off)
+	if !ok1 || !ok2 || !ok3 {
+		return
+	}
+	mod := (u64(mod_hi) << 32) | u64(mod_lo)
+	add_dmabuf_modifier(&win.native, format, mod)
+}
+
+@(private = "file")
+handle_dmabuf_feedback_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	n := &win.native
+	switch opcode {
+	case ZWP_FEEDBACK_EVT_FORMAT_TABLE:
+		fd := wl_pop_fd(&n.wire)
+		off := 0
+		size, ok := wl_read_u32(payload, &off)
+		if fd < 0 {
+			return
+		}
+		defer linux.close(linux.Fd(fd))
+		if !ok || size < size_of(Dmabuf_Format_Entry) {
+			return
+		}
+		addr, merr := linux.mmap(
+			0,
+			uint(size),
+			{.READ},
+			{.PRIVATE},
+			linux.Fd(fd),
+			0,
+		)
+		if merr != .NONE || addr == nil {
+			return
+		}
+		defer linux.munmap(addr, uint(size))
+
+		count := int(size) / size_of(Dmabuf_Format_Entry)
+		delete(n.fb_table)
+		n.fb_table = make([]Dmabuf_Format_Entry, count)
+		mem.copy(
+			raw_data(n.fb_table),
+			addr,
+			count * size_of(Dmabuf_Format_Entry),
+		)
+
+	case ZWP_FEEDBACK_EVT_TRANCHE_FORMATS:
+		off := 0
+		raw, ok := wl_read_array(payload, &off)
+		if !ok || len(n.fb_table) == 0 {
+			return
+		}
+		idx_count := len(raw) / 2
+		for i in 0 ..< idx_count {
+			idx := int((cast(^u16)&raw[i * 2])^)
+			if idx >= 0 && idx < len(n.fb_table) {
+				e := n.fb_table[idx]
+				add_dmabuf_modifier(n, e.format, e.modifier)
+			}
+		}
+
+	case ZWP_FEEDBACK_EVT_DONE:
+		n.dmabuf_fb_done = true
+	}
+}
+
+@(private = "file")
+handle_seat_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	if opcode != WL_SEAT_EVT_CAPABILITIES {
+		return
+	}
+	off := 0
+	caps, ok := wl_read_u32(payload, &off)
+	if !ok {
+		return
+	}
+
+	n := &win.native
+	w := &n.wire
+
+	has_ptr := (caps & WL_SEAT_CAPABILITY_POINTER) != 0
+	if has_ptr && n.pointer_id == 0 {
+		n.pointer_id = wl_alloc_id(w)
+		args := [1]u32{n.pointer_id}
+		wl_send_words(
+			w,
+			n.seat_id,
+			WL_SEAT_REQ_GET_POINTER,
+			args[:],
+		)
+	} else if !has_ptr && n.pointer_id != 0 {
+		if n.seat_ver >= 3 {
+			wl_send_words(
+				w,
+				n.pointer_id,
+				WL_POINTER_REQ_RELEASE,
+				nil,
+			)
+		}
+		n.pointer_id = 0
+	}
+
+	has_kbd := (caps & WL_SEAT_CAPABILITY_KEYBOARD) != 0
+	if has_kbd && n.keyboard_id == 0 {
+		n.keyboard_id = wl_alloc_id(w)
+		args := [1]u32{n.keyboard_id}
+		wl_send_words(
+			w,
+			n.seat_id,
+			WL_SEAT_REQ_GET_KEYBOARD,
+			args[:],
+		)
+	} else if !has_kbd && n.keyboard_id != 0 {
+		if n.seat_ver >= 3 {
+			wl_send_words(
+				w,
+				n.keyboard_id,
+				WL_KEYBOARD_REQ_RELEASE,
+				nil,
+			)
+		}
+		n.keyboard_id = 0
+		win.focused = false
+	}
+}
+
+@(private = "file")
+handle_pointer_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	inp := win.input
+	if inp == nil {
+		return
+	}
+	off := 0
+	switch opcode {
+	case WL_POINTER_EVT_ENTER:
+		_, _ = wl_read_u32(payload, &off) // serial
+		_, _ = wl_read_u32(payload, &off) // surface
+		fx, ok1 := wl_read_i32(payload, &off)
+		fy, ok2 := wl_read_i32(payload, &off)
+		if ok1 && ok2 {
+			inp.mouse_inside = true
+			inp.mouse_x = f32(fx) / 256.0
+			inp.mouse_y = f32(fy) / 256.0
+			win.needs_redraw = true
+		}
+	case WL_POINTER_EVT_LEAVE:
+		inp.mouse_inside = false
+		inp.mouse_down = false
+		win.needs_redraw = true
+	case WL_POINTER_EVT_MOTION:
+		_, _ = wl_read_u32(payload, &off) // time
+		fx, ok1 := wl_read_i32(payload, &off)
+		fy, ok2 := wl_read_i32(payload, &off)
+		if ok1 && ok2 {
+			inp.mouse_x = f32(fx) / 256.0
+			inp.mouse_y = f32(fy) / 256.0
+			win.needs_redraw = true
+		}
+	case WL_POINTER_EVT_BUTTON:
+		_, _ = wl_read_u32(payload, &off) // serial
+		_, _ = wl_read_u32(payload, &off) // time
+		btn, ok1 := wl_read_u32(payload, &off)
+		state, ok2 := wl_read_u32(payload, &off)
+		if ok1 && ok2 && btn == EVDEV_BTN_LEFT {
+			pressed := state == WL_POINTER_BUTTON_PRESSED
+			if pressed && !inp.mouse_down {
+				inp.press_x, inp.press_y =
+					inp.mouse_x, inp.mouse_y
+				inp.press_ctrl = inp.ctrl_down
+				inp.mouse_pressed = true
+			} else if !pressed && inp.mouse_down {
+				inp.release_x, inp.release_y =
+					inp.mouse_x, inp.mouse_y
+				inp.mouse_released = true
+			}
+			inp.mouse_down = pressed
+			win.needs_redraw = true
+		}
+	case WL_POINTER_EVT_AXIS_SOURCE:
+		source, ok := wl_read_u32(payload, &off)
+		if ok do inp.direct_scroll = source == WL_POINTER_AXIS_FINGER || source == WL_POINTER_AXIS_CONTINUOUS
+	case WL_POINTER_EVT_AXIS:
+		_, _ = wl_read_u32(payload, &off) // time
+		axis, ok1 := wl_read_u32(payload, &off)
+		val, ok2 := wl_read_i32(payload, &off)
+		if ok1 && ok2 && axis == WL_POINTER_AXIS_VERTICAL {
+			inp.scroll_y += f32(val) / 256.0
+			win.needs_redraw = true
+		}
+	}
+}
+
+@(private = "file")
+handle_keyboard_event :: proc(
+	win: ^Window,
+	opcode: u32,
+	payload: []u8,
+) {
+	n := &win.native
+	off := 0
+
+	switch opcode {
+	case WL_KEYBOARD_EVT_KEYMAP:
+		// Compositor sends an open keymap fd via SCM_RIGHTS;
+		// pop and close it so the fd FIFO stays aligned.
+		fd := wl_pop_fd(&n.wire)
+		if fd >= 0 {
+			linux.close(linux.Fd(fd))
+		}
+
+	case WL_KEYBOARD_EVT_ENTER:
+		win.focused = true
+	case WL_KEYBOARD_EVT_LEAVE:
+		win.focused = false
+		n.mod_shift = false
+		n.mod_ctrl = false
+		if win.input != nil {
+			win.input.shift_down = false
+			win.input.ctrl_down = false
+		}
+
+	case WL_KEYBOARD_EVT_MODIFIERS:
+		_, _ = wl_read_u32(payload, &off) // serial
+		depressed, ok1 := wl_read_u32(payload, &off)
+		_, _ = wl_read_u32(payload, &off) // latched
+		locked, ok2 := wl_read_u32(payload, &off)
+		if ok1 && ok2 {
+			n.mod_shift = (depressed & WL_MOD_MASK_SHIFT) != 0
+			n.mod_caps = (locked & WL_MOD_MASK_CAPS) != 0
+			n.mod_ctrl = (depressed & WL_MOD_MASK_CTRL) != 0
+			if win.input != nil {
+				win.input.shift_down = n.mod_shift
+				win.input.ctrl_down = n.mod_ctrl
+			}
+		}
+
+	case WL_KEYBOARD_EVT_KEY:
+		_, _ = wl_read_u32(payload, &off) // serial
+		_, _ = wl_read_u32(payload, &off) // time
+		evdev_key, ok1 := wl_read_u32(payload, &off)
+		state, ok2 := wl_read_u32(payload, &off)
+		if !ok1 || !ok2 {
+			return
+		}
+		pressed := state == WL_KEYBOARD_KEY_STATE_PRESSED
+
+		switch evdev_key {
+		case 42, 54:
+			// KEY_LEFTSHIFT, KEY_RIGHTSHIFT
+			n.mod_shift = pressed
+		case 29, 97:
+			// KEY_LEFTCTRL, KEY_RIGHTCTRL
+			n.mod_ctrl = pressed
+		}
+
+		inp := win.input
+		if inp == nil {
+			return
+		}
+		inp.shift_down = n.mod_shift
+		inp.ctrl_down = n.mod_ctrl
+		if !pressed {
+			return
+		}
+		inp.key_pressed = true
+		win.needs_redraw = true
+
+		if n.mod_ctrl {
+			switch evdev_key {
+			case 13, 78:
+				inp.zoom_steps += 1 // =, keypad +
+			case 12, 74:
+				inp.zoom_steps -= 1 // -, keypad -
+			case 11, 82:
+				inp.zoom_reset, inp.zoom_steps = true, 0
+			}
+		}
+		if mapped := evdev_to_key(evdev_key); mapped != .None {
+			push_key(inp, mapped)
+		}
+
+		if !n.mod_ctrl {
+			ch := evdev_to_ascii(
+				evdev_key,
+				n.mod_shift,
+				n.mod_caps,
+			)
+			if ch >= 0x20 &&
+			   ch != 0x7f &&
+			   int(inp.text_len) < len(inp.text_buf) {
+				inp.text_buf[inp.text_len] = ch
+				inp.text_len += 1
+			}
+		}
+	}
+}
+
+push_key :: proc "contextless" (
+	inp: ^headless.Input,
+	k: headless.Key,
+) {
+	if int(inp.key_count) < len(inp.keys) {
+		inp.keys[inp.key_count] = k
+		inp.key_count += 1
+	}
+}
+
+@(private = "file")
+evdev_to_key :: proc "contextless" (code: u32) -> headless.Key {
+	switch code {
+	case 1:
+		return .Escape // KEY_ESC
+	case 14:
+		return .Backspace // KEY_BACKSPACE
+	case 15:
+		return .Tab // KEY_TAB
+	case 28, 96:
+		return .Enter // KEY_ENTER, KEY_KPENTER
+	case 30:
+		return .A // KEY_A
+	case 33:
+		return .F // KEY_F
+	case 57:
+		return .Space // KEY_SPACE
+	case 63:
+		return .F5 // KEY_F5
+	case 102:
+		return .Home // KEY_HOME
+	case 103:
+		return .Up // KEY_UP
+	case 104:
+		return .Page_Up // KEY_PAGEUP
+	case 105:
+		return .Left // KEY_LEFT
+	case 106:
+		return .Right // KEY_RIGHT
+	case 107:
+		return .End // KEY_END
+	case 108:
+		return .Down // KEY_DOWN
+	case 109:
+		return .Page_Down // KEY_PAGEDOWN
+	case 111:
+		return .Delete // KEY_DELETE
+	}
+	return .None
+}
+
+@(private = "file")
+EVDEV_US_BASE := [58]u8 {
+	2  = '1',
+	3  = '2',
+	4  = '3',
+	5  = '4',
+	6  = '5',
+	7  = '6',
+	8  = '7',
+	9  = '8',
+	10 = '9',
+	11 = '0',
+	12 = '-',
+	13 = '=',
+	16 = 'q',
+	17 = 'w',
+	18 = 'e',
+	19 = 'r',
+	20 = 't',
+	21 = 'y',
+	22 = 'u',
+	23 = 'i',
+	24 = 'o',
+	25 = 'p',
+	26 = '[',
+	27 = ']',
+	30 = 'a',
+	31 = 's',
+	32 = 'd',
+	33 = 'f',
+	34 = 'g',
+	35 = 'h',
+	36 = 'j',
+	37 = 'k',
+	38 = 'l',
+	39 = ';',
+	40 = '\'',
+	41 = '`',
+	43 = '\\',
+	44 = 'z',
+	45 = 'x',
+	46 = 'c',
+	47 = 'v',
+	48 = 'b',
+	49 = 'n',
+	50 = 'm',
+	51 = ',',
+	52 = '.',
+	53 = '/',
+	55 = '*',
+	57 = ' ',
+}
+
+@(private = "file")
+EVDEV_US_SHIFT := [58]u8 {
+	2  = '!',
+	3  = '@',
+	4  = '#',
+	5  = '$',
+	6  = '%',
+	7  = '^',
+	8  = '&',
+	9  = '*',
+	10 = '(',
+	11 = ')',
+	12 = '_',
+	13 = '+',
+	16 = 'Q',
+	17 = 'W',
+	18 = 'E',
+	19 = 'R',
+	20 = 'T',
+	21 = 'Y',
+	22 = 'U',
+	23 = 'I',
+	24 = 'O',
+	25 = 'P',
+	26 = '{',
+	27 = '}',
+	30 = 'A',
+	31 = 'S',
+	32 = 'D',
+	33 = 'F',
+	34 = 'G',
+	35 = 'H',
+	36 = 'J',
+	37 = 'K',
+	38 = 'L',
+	39 = ':',
+	40 = '"',
+	41 = '~',
+	43 = '|',
+	44 = 'Z',
+	45 = 'X',
+	46 = 'C',
+	47 = 'V',
+	48 = 'B',
+	49 = 'N',
+	50 = 'M',
+	51 = '<',
+	52 = '>',
+	53 = '?',
+	55 = '*',
+	57 = ' ',
+}
+
+@(private = "file")
+evdev_to_ascii :: proc "contextless" (
+	code: u32,
+	shift: bool,
+	caps: bool,
+) -> u8 {
+	if code < len(EVDEV_US_BASE) {
+		base := EVDEV_US_BASE[code]
+		if base >= 'a' && base <= 'z' {
+			return(
+				EVDEV_US_SHIFT[code] if (shift != caps) else base \
+			)
+		}
+		return EVDEV_US_SHIFT[code] if shift else base
+	}
+	switch code {
+	case 71:
+		return '7' // KEY_KP7
+	case 72:
+		return '8' // KEY_KP8
+	case 73:
+		return '9' // KEY_KP9
+	case 74:
+		return '-' // KEY_KPMINUS
+	case 75:
+		return '4' // KEY_KP4
+	case 76:
+		return '5' // KEY_KP5
+	case 77:
+		return '6' // KEY_KP6
+	case 78:
+		return '+' // KEY_KPPLUS
+	case 79:
+		return '1' // KEY_KP1
+	case 80:
+		return '2' // KEY_KP2
+	case 81:
+		return '3' // KEY_KP3
+	case 82:
+		return '0' // KEY_KP0
+	case 83:
+		return '.' // KEY_KPDOT
+	case 98:
+		return '/' // KEY_KPSLASH
+	}
+	return 0
+}
+
+// Fullscreen viewports use physical pixels. Prefer the
+// output containing the main window, including at fractional scale.
+_output_size :: proc(
+	win: ^Window = nil,
+) -> (
+	width, height: int,
+) {
+	if win == nil do return default_output_size()
+	if win.native.x11.display != nil do return x11_output_size(win)
+	for out in win.native.scaling.outputs {
+		if out.width <= 0 || out.height <= 0 do continue
+		if width != 0 && !out.inside do continue
+		width, height = int(out.width), int(out.height)
+		if out.rotated do width, height = height, width
+		if out.inside do break
+	}
+	return
+}
