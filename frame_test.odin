@@ -4,9 +4,68 @@ package skjar
 import "core:fmt"
 import "core:mem"
 import "core:testing"
+import "core:time"
 import "gpu"
 import "headless"
 import "platform"
+
+// Nested entrances may modify only their own range. Replay at fixed
+// times across borrowed and owned buffers, including ellipsis rewinds.
+@(test)
+replay_entrances :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1.25)
+	defer delete(pixels)
+	win := platform.Window {
+		width  = 640,
+		height = 480,
+		scale  = 150,
+	}
+	input: headless.Input
+	renderer: gpu.Renderer
+	contexts: [2]Context
+	for &ctx in contexts do init_context(&ctx, &font)
+	defer for &ctx in contexts do destroy_context(&ctx)
+	storage: [128]gpu.UI_Quad
+	start := time.tick_now()
+	for frame in 0 ..< 16 {
+		reference: []gpu.UI_Quad
+		for &ctx, i in contexts {
+			begin_frame(&ctx, &win, &input)
+			ctx.now = time.tick_add(
+				start,
+				time.Duration(frame) * 30 * time.Millisecond,
+			)
+			if i == 1 && frame % 3 != 0 do borrow_quads(&ctx, storage[:])
+			push_rect(&ctx, 0, 0, 640, 480, 0x111111)
+			page := reveal(&ctx, .Page, u64(frame / 8))
+			push_text(&ctx, -3.5, 12, "Skjár", 0xffffff)
+			popup := reveal(&ctx, .Popup, u64(frame / 3))
+			headless.push_clip(&ctx, 0, 32, 80, 25)
+			push_text(
+				&ctx,
+				0,
+				32,
+				"ABCDEFGHIJKLMNO",
+				0x88ffff,
+				80,
+			)
+			headless.pop_clip(&ctx)
+			finish_reveal(&ctx, popup, 0, -5)
+			push_rect(&ctx, 35, 80, 20, 20, 0x225588)
+			finish_reveal(&ctx, page, 16, 0)
+			push_rect(&ctx, 0, 99, 80, 1, 0x555555)
+			quads, _ := end_frame(&ctx, &renderer)
+			if i == 0 {
+				reference = quads
+				continue
+			}
+			if !testing.expect(t, len(quads) == len(reference)) do return
+			for q, j in quads do if !testing.expect(t, q == reference[j]) do return
+		}
+	}
+}
 
 // Resizing and interleaving paragraphs must leave earlier breaks intact.
 // Replay the entire composition without either allocator once warmed.

@@ -2,6 +2,7 @@ package skjar
 
 import "core:math"
 import "core:time"
+import "gpu"
 
 // A small direct cache follows visible controls. It holds no heap
 // references and never grows with the size of the data set.
@@ -46,8 +47,9 @@ Entrance :: struct {
 }
 
 Reveal :: struct {
-	first: int,
-	rest:  f32,
+	first:  int,
+	rest:   f32,
+	prefix: [dynamic]gpu.UI_Quad,
 }
 
 ease_out :: #force_inline proc(value: f32) -> f32 {
@@ -161,6 +163,14 @@ reveal :: proc(
 		e.start = {}
 		return
 	}
+	// Only an active transition needs to read its quads again. Stage
+	// this range on the CPU so we never read back across the GPU bus.
+	// Nested transitions already share the outer range.
+	if raw_data(ctx.scratch) != nil {
+		r.prefix, ctx.quads, ctx.scratch =
+			ctx.quads, ctx.scratch, nil
+		clear(&ctx.quads)
+	}
 	r.first = len(ctx.quads)
 	r.rest = 1 - ease_out(f32(age) / f32(duration))
 	ctx.animating = true
@@ -173,6 +183,16 @@ finish_reveal :: proc(
 	dx, dy: f32,
 	fade := f32(0.34),
 ) {
+	defer {
+		if raw_data(r.prefix) != nil {
+			ctx.scratch, ctx.quads = ctx.quads, r.prefix
+			n := min(
+				len(ctx.scratch),
+				cap(ctx.quads) - len(ctx.quads),
+			)
+			append(&ctx.quads, ..ctx.scratch[:n])
+		}
+	}
 	if r.rest <= 0 || ctx.reduced_motion do return
 	alpha := u32(256 * (1 - fade * r.rest))
 	x := math.round(dx * r.rest * ctx.density.x) * ctx.pixel.x
