@@ -369,3 +369,83 @@ tree_roundtrip :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A pane's two wheel streams must replay like two isolated lists.
+// Transitions through exact fit and one-pixel overflow exercise bars
+// that become necessary only after the other gutter has appeared.
+@(test)
+pane_wheel_replay :: proc(t: ^testing.T) {
+	f: Frame
+	defer destroy_frame(&f)
+	f.reduced_motion = true
+	for span in ([?]int{28, 70, 257, 567}) {
+		r := Rect{11, 10, f32(span), f32(span + 5)}
+		for dw in ([?]int{-SCROLL_W, -1, 0, 1, 71}) {
+			for dh in ([?]int{-SCROLL_W, -1, 0, 1, 83}) {
+				width, height := int(r.w) + dw, int(r.h) + dh
+				pane: Scroll_Pane
+				sx, sy: Scroll
+				x, y: int
+				for step in 0 ..< 24 {
+					i := Input {
+						mouse_inside  = true,
+						mouse_x       = 12,
+						mouse_y       = 11,
+						direct_scroll = true,
+						scroll_y      = f32(3 - step % 5) / 2,
+					}
+					if step % 3 == 1 do i.shift_down = true
+					if step % 3 == 2 do i.scroll_x = f32(4 - step % 6) / 2
+					begin_frame(&f, &i, 700, 700, {})
+					view, dx, dy, bx, by := scroll_pane(
+						&f,
+						&pane,
+						r,
+						width,
+						height,
+					)
+					wide, tall :=
+						width >
+						int(view.w),
+						height >
+						int(view.h)
+					if !testing.expect(
+						t,
+						(bx.track > 0) == wide &&
+						(by.track > 0) == tall &&
+						(view.w < r.w) == tall &&
+						(view.h < r.h) == wide &&
+						(wide || tall) == (dw > 0 || dh > 0),
+					) {
+						return
+					}
+					if wide && i.scroll_x == 0 && (i.shift_down || !tall) do i.scroll_x, i.scroll_y = i.scroll_y, 0
+					wheel_y := i.scroll_y
+					i.scroll_y = i.scroll_x
+					scroll_area(
+						&f,
+						&sx,
+						&x,
+						r.x,
+						r.y,
+						r.h,
+						view.w,
+						width,
+					)
+					i.scroll_y = wheel_y
+					scroll_area(
+						&f,
+						&sy,
+						&y,
+						r.x,
+						r.y,
+						view.w,
+						view.h,
+						height,
+					)
+					if !testing.expect(t, x == dx && y == dy && pane.x == dx && pane.y == dy) do return
+				}
+			}
+		}
+	}
+}

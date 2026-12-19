@@ -403,6 +403,7 @@ x11_pointer :: proc(
 	case .Button4, .Button5:
 		if down {
 			input.ctrl_down = .ControlMask in e.xbutton.state
+			input.shift_down = .ShiftMask in e.xbutton.state
 			input.scroll_y +=
 				-10 if e.xbutton.button == .Button4 else 10
 		}

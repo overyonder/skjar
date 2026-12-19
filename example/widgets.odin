@@ -26,6 +26,7 @@ Gallery :: struct {
 	clock:              dt.Time,
 	calendar:           headless.Calendar,
 	list:               headless.List,
+	palettes:           headless.Scroll_Pane,
 	drag_column:        headless.Column_Drag,
 	widths:             [2]i16,
 	data:               [COUNT]Record,
@@ -95,7 +96,12 @@ draw_gallery :: proc(ctx: ^ui.Context, g: ^Gallery) {
 		)
 		return
 	}
-	pages := [3]string{"Controls", "Table", "Editor"}
+	pages := [4]string {
+		"Controls",
+		"Table",
+		"Editor",
+		"Palettes",
+	}
 	ui.label(
 		ctx,
 		{r.x, r.y, 195, 48},
@@ -104,7 +110,7 @@ draw_gallery :: proc(ctx: ^ui.Context, g: ^Gallery) {
 	)
 	_, changed := ui.tabs(
 		ctx,
-		{r.x + r.w - 430, r.y, 430, 48},
+		{r.x + r.w - 480, r.y, 480, 48},
 		pages[:],
 		&g.page,
 		height = 48,
@@ -129,6 +135,9 @@ draw_gallery :: proc(ctx: ^ui.Context, g: ^Gallery) {
 			token,
 		)
 		hint = "Edit the theme browser copy. Tab indents. Ctrl+Enter ends editing."
+	case 3:
+		draw_palettes(ctx, &g.palettes, body)
+		hint = "Drag either bar. Shift+wheel scrolls sideways. Click a palette."
 	}
 	ui.label(
 		ctx,
@@ -303,6 +312,96 @@ draw_table :: proc(
 		}
 		slice.sort_by_with_data(g.data[:], less, &g.order)
 		g.list = {}
+	}
+}
+
+// The full sheet has 639 cards. Compute the two visible ranges
+// in pixels, then visit each visible card once.
+draw_palettes :: proc(
+	ctx: ^ui.Context,
+	pane: ^headless.Scroll_Pane,
+	r: headless.Rect,
+) {
+	cols, w, h, gap :: 9, 312, 90, 9
+	rows            :: (len(ui.TINTED) + cols - 1) / cols
+	for key in headless.input_keys(ctx.input) {
+		#partial switch key {
+		case .Left:
+			pane.x -= w
+		case .Right:
+			pane.x += w
+		case .Up:
+			pane.y -= h
+		case .Down:
+			pane.y += h
+		case .Home:
+			pane.x, pane.y = 0, 0
+		case .End:
+			pane.x, pane.y = cols * w, rows * h
+		}
+	}
+	view, x, y := ui.scroll_pane(
+		ctx,
+		pane,
+		r,
+		cols * w - gap,
+		rows * h - gap,
+	)
+	first, end, top := headless.visible_rows(y, view.h, h, rows)
+	left, right, offset := headless.visible_rows(
+		x,
+		view.w,
+		w,
+		cols,
+	)
+	headless.push_clip(ctx, view.x, view.y, view.w, view.h)
+	defer headless.pop_clip(ctx)
+	p := &ctx.theme.palette
+	active := ui.current_choice(&ctx.theme).preset
+	for i in first ..< end {
+		ty := view.y + top + f32((i - first) * h)
+		for j in left ..< right {
+			k := i * cols + j
+			if k >= len(ui.TINTED) do break
+			tx := view.x + offset + f32((j - left) * w)
+			s := &ui.TINTED[k]
+			tile := headless.Rect{tx, ty, w - gap, h - gap}
+			if ui.card(ctx, tile, active == s.key, u64(k + 1)).pressed do ui.use_preset(&ctx.theme, s.key, s.light)
+			ui.label(
+				ctx,
+				{tx + 11, ty + 4, w - 115, 34},
+				s.name,
+				p[.Text],
+			)
+			ui.label(
+				ctx,
+				{tx + w - 100, ty + 4, 80, 34},
+				ui.scheme_family(s.key),
+				p[.Muted],
+				align = .Right,
+			)
+			colours := [?]u32 {
+				s.background,
+				s.surface,
+				s.edge,
+				s.dim,
+				s.foreground,
+				s.accent,
+				s.positive,
+				s.warning,
+				s.negative,
+			}
+			strip := headless.strip(
+				{tx + 11, ty + 41, w - 31, 28},
+				.Horizontal,
+				len(colours),
+				3,
+			)
+			for colour in colours {
+				a := headless.take(&strip)
+				ui.push_rect(ctx, a.x, a.y, a.w, a.h, colour, 3)
+			}
+		}
 	}
 }
 
