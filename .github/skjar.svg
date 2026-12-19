@@ -1,0 +1,813 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 304" width="1000" height="304" role="img" aria-labelledby="title desc">
+  <title id="title">Skjár and the accent colours of 639 Tinted themes</title>
+  <desc id="desc">A window with four panes beside the name Skjár. Each stripe on the right shows the original accent colour of one theme.</desc>
+  <defs>
+    <pattern id="grid" width="100" height="76" patternUnits="userSpaceOnUse">
+      <path d="M100 0H0V76" fill="none" stroke="#29231e" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+  <rect width="1000" height="304" rx="15" fill="#100e0d"/>
+  <rect width="1000" height="304" rx="15" fill="url(#grid)"/>
+  <g fill="#ff9000" transform="translate(48 107)">
+    <rect width="40" height="40" rx="6"/>
+    <rect x="50" width="40" height="40" rx="6"/>
+    <rect y="50" width="40" height="40" rx="6"/>
+    <rect x="50" y="50" width="40" height="40" rx="6" fill="#fff5e8"/>
+  </g>
+  <g fill="#fff5e8" transform="translate(163 113)">
+    <path d="M1 57l16-3c1 8 7 12 17 12 9 0 14-4 14-9 0-6-5-8-13-10l-11-3C9 41 3 34 3 22 3 8 15-1 32-1c16 0 28 8 30 22l-16 3c-1-7-6-11-14-11-8 0-13 3-13 9 0 5 4 7 13 9l11 3c15 4 21 10 21 22 0 15-12 24-31 24C15 80 3 72 1 57Z"/>
+    <path d="M74 0h15v44l20-24h18l-22 25 24 34h-18L95 55l-6 7v17H74Z"/>
+    <path d="M136 20h15v63c0 13-7 19-20 19h-7V89h5c5 0 7-2 7-7Z"/>
+    <circle cx="143.5" cy="3" r="8.5"/>
+    <g transform="translate(87 0)">
+      <path fill-rule="evenodd" d="M74 62c0-12 9-18 24-19l14-1v-3c0-6-4-9-11-9-6 0-11 2-13 8l-13-3c3-11 12-17 27-17 16 0 25 7 25 21v40h-14v-8c-4 6-10 9-19 9C82 80 74 73 74 62Zm38-10-12 1c-7 1-11 3-11 8 0 4 3 7 10 7 7 0 13-5 13-12Z"/>
+      <path d="M94 11l10-17h17l-16 17Z"/>
+    </g>
+    <g transform="translate(-39 0)">
+      <path d="M265 20h14v10c3-7 10-11 18-11h4v15h-6c-10 0-15 6-15 16v29h-15Z"/>
+    </g>
+  </g>
+  <g transform="translate(462 56.5)" stroke-width="5" stroke-linecap="square">
+    <g transform="translate(0 0)">
+      <path stroke="#888888" d="M0 0v15"/>
+      <path stroke="#888888" d="M0 22v15"/>
+      <path stroke="#888888" d="M0 44v15"/>
+      <path stroke="#888888" d="M0 66v15"/>
+      <path stroke="#888888" d="M0 88v15"/>
+      <path stroke="#888888" d="M0 110v15"/>
+      <path stroke="#888888" d="M0 132v15"/>
+      <path stroke="#888888" d="M0 154v15"/>
+      <path stroke="#888888" d="M0 176v15"/>
+    </g>
+    <g transform="translate(7 0)">
+      <path stroke="#BF7979" d="M0 0v15"/>
+      <path stroke="#888888" d="M0 22v15"/>
+      <path stroke="#888888" d="M0 44v15"/>
+      <path stroke="#888888" d="M0 66v15"/>
+      <path stroke="#888888" d="M0 88v15"/>
+      <path stroke="#686868" d="M0 110v15"/>
+      <path stroke="#686868" d="M0 132v15"/>
+      <path stroke="#666666" d="M0 154v15"/>
+      <path stroke="#666666" d="M0 176v15"/>
+    </g>
+    <g transform="translate(14 0)">
+      <path stroke="#FD9353" d="M0 0v15"/>
+      <path stroke="#FD9353" d="M0 22v15"/>
+      <path stroke="#FD9353" d="M0 44v15"/>
+      <path stroke="#FD9353" d="M0 66v15"/>
+      <path stroke="#FD9353" d="M0 88v15"/>
+      <path stroke="#FD9353" d="M0 110v15"/>
+      <path stroke="#977D7C" d="M0 132v15"/>
+      <path stroke="#DB3B21" d="M0 154v15"/>
+      <path stroke="#B55A0F" d="M0 176v15"/>
+    </g>
+    <g transform="translate(21 0)">
+      <path stroke="#8FF586" d="M0 0v15"/>
+      <path stroke="#C3A983" d="M0 22v15"/>
+      <path stroke="#CD853F" d="M0 44v15"/>
+      <path stroke="#FED300" d="M0 66v15"/>
+      <path stroke="#B8BB26" d="M0 88v15"/>
+      <path stroke="#96883E" d="M0 110v15"/>
+      <path stroke="#B55A0F" d="M0 132v15"/>
+      <path stroke="#BD6C00" d="M0 154v15"/>
+      <path stroke="#251E0F" d="M0 176v15"/>
+    </g>
+    <g transform="translate(28 0)">
+      <path stroke="#83A598" d="M0 0v15"/>
+      <path stroke="#83A598" d="M0 22v15"/>
+      <path stroke="#83A598" d="M0 44v15"/>
+      <path stroke="#83A598" d="M0 66v15"/>
+      <path stroke="#00FFA8" d="M0 88v15"/>
+      <path stroke="#36A166" d="M0 110v15"/>
+      <path stroke="#36A166" d="M0 132v15"/>
+      <path stroke="#009900" d="M0 154v15"/>
+      <path stroke="#007300" d="M0 176v15"/>
+    </g>
+    <g transform="translate(35 0)">
+      <path stroke="#7DAEA3" d="M0 0v15"/>
+      <path stroke="#7DAEA3" d="M0 22v15"/>
+      <path stroke="#7DAEA3" d="M0 44v15"/>
+      <path stroke="#6DAE9E" d="M0 66v15"/>
+      <path stroke="#2DE0A7" d="M0 88v15"/>
+      <path stroke="#00FFA8" d="M0 110v15"/>
+      <path stroke="#449985" d="M0 132v15"/>
+      <path stroke="#449985" d="M0 154v15"/>
+      <path stroke="#2B926F" d="M0 176v15"/>
+    </g>
+    <g transform="translate(42 0)">
+      <path stroke="#C9FFF7" d="M0 0v15"/>
+      <path stroke="#7FBBB3" d="M0 22v15"/>
+      <path stroke="#7FBBB3" d="M0 44v15"/>
+      <path stroke="#7FBBB3" d="M0 66v15"/>
+      <path stroke="#7FBBB3" d="M0 88v15"/>
+      <path stroke="#22E8DF" d="M0 110v15"/>
+      <path stroke="#2EC3B9" d="M0 132v15"/>
+      <path stroke="#338F86" d="M0 154v15"/>
+      <path stroke="#338F86" d="M0 176v15"/>
+    </g>
+    <g transform="translate(49 0)">
+      <path stroke="#8ED0CE" d="M0 0v15"/>
+      <path stroke="#40FFFF" d="M0 22v15"/>
+      <path stroke="#8EAAAA" d="M0 44v15"/>
+      <path stroke="#83ADAD" d="M0 66v15"/>
+      <path stroke="#81A2A2" d="M0 88v15"/>
+      <path stroke="#15F4EE" d="M0 110v15"/>
+      <path stroke="#1AE1DC" d="M0 132v15"/>
+      <path stroke="#497F7D" d="M0 154v15"/>
+      <path stroke="#254A49" d="M0 176v15"/>
+    </g>
+    <g transform="translate(56 0)">
+      <path stroke="#4ED2D2" d="M0 0v15"/>
+      <path stroke="#50CACD" d="M0 22v15"/>
+      <path stroke="#00FFFF" d="M0 44v15"/>
+      <path stroke="#458588" d="M0 66v15"/>
+      <path stroke="#458588" d="M0 88v15"/>
+      <path stroke="#458588" d="M0 110v15"/>
+      <path stroke="#458588" d="M0 132v15"/>
+      <path stroke="#458588" d="M0 154v15"/>
+      <path stroke="#008080" d="M0 176v15"/>
+    </g>
+    <g transform="translate(63 0)">
+      <path stroke="#8AB3B5" d="M0 0v15"/>
+      <path stroke="#7CB8BB" d="M0 22v15"/>
+      <path stroke="#48BAC2" d="M0 44v15"/>
+      <path stroke="#00EAFF" d="M0 66v15"/>
+      <path stroke="#478C90" d="M0 88v15"/>
+      <path stroke="#478C90" d="M0 110v15"/>
+      <path stroke="#458588" d="M0 132v15"/>
+      <path stroke="#515B5C" d="M0 154v15"/>
+      <path stroke="#14747E" d="M0 176v15"/>
+    </g>
+    <g transform="translate(70 0)">
+      <path stroke="#A3F3FF" d="M0 0v15"/>
+      <path stroke="#A3F3FF" d="M0 22v15"/>
+      <path stroke="#47E6FF" d="M0 44v15"/>
+      <path stroke="#47E6FF" d="M0 66v15"/>
+      <path stroke="#2AC3DE" d="M0 88v15"/>
+      <path stroke="#4698A2" d="M0 110v15"/>
+      <path stroke="#00BCD4" d="M0 132v15"/>
+      <path stroke="#4D7B82" d="M0 154v15"/>
+      <path stroke="#1E4950" d="M0 176v15"/>
+    </g>
+    <g transform="translate(77 0)">
+      <path stroke="#66D9EF" d="M0 0v15"/>
+      <path stroke="#47DFFB" d="M0 22v15"/>
+      <path stroke="#3FC6DE" d="M0 44v15"/>
+      <path stroke="#2AC3DE" d="M0 66v15"/>
+      <path stroke="#2AC3DE" d="M0 88v15"/>
+      <path stroke="#2AC3DE" d="M0 110v15"/>
+      <path stroke="#076678" d="M0 132v15"/>
+      <path stroke="#076678" d="M0 154v15"/>
+      <path stroke="#076678" d="M0 176v15"/>
+    </g>
+    <g transform="translate(84 0)">
+      <path stroke="#66D9EF" d="M0 0v15"/>
+      <path stroke="#66D9EF" d="M0 22v15"/>
+      <path stroke="#39DDFD" d="M0 44v15"/>
+      <path stroke="#39DDFD" d="M0 66v15"/>
+      <path stroke="#49CAE4" d="M0 88v15"/>
+      <path stroke="#49CAE4" d="M0 110v15"/>
+      <path stroke="#26BBD9" d="M0 132v15"/>
+      <path stroke="#26BBD9" d="M0 154v15"/>
+      <path stroke="#0D6678" d="M0 176v15"/>
+    </g>
+    <g transform="translate(91 0)">
+      <path stroke="#8ECCDD" d="M0 0v15"/>
+      <path stroke="#75A5B0" d="M0 22v15"/>
+      <path stroke="#46BDDD" d="M0 44v15"/>
+      <path stroke="#44B3CC" d="M0 66v15"/>
+      <path stroke="#39AAC9" d="M0 88v15"/>
+      <path stroke="#1397B9" d="M0 110v15"/>
+      <path stroke="#45707A" d="M0 132v15"/>
+      <path stroke="#45707A" d="M0 154v15"/>
+      <path stroke="#45707A" d="M0 176v15"/>
+    </g>
+    <g transform="translate(98 0)">
+      <path stroke="#88C0D0" d="M0 0v15"/>
+      <path stroke="#63D0F0" d="M0 22v15"/>
+      <path stroke="#5BA2B6" d="M0 44v15"/>
+      <path stroke="#498091" d="M0 66v15"/>
+      <path stroke="#1E8BAC" d="M0 88v15"/>
+      <path stroke="#0087AF" d="M0 110v15"/>
+      <path stroke="#007A9E" d="M0 132v15"/>
+      <path stroke="#007A9E" d="M0 154v15"/>
+      <path stroke="#195466" d="M0 176v15"/>
+    </g>
+    <g transform="translate(105 0)">
+      <path stroke="#7CAFC2" d="M0 0v15"/>
+      <path stroke="#7CAFC2" d="M0 22v15"/>
+      <path stroke="#7CAFC2" d="M0 44v15"/>
+      <path stroke="#33B5E1" d="M0 66v15"/>
+      <path stroke="#33B5E1" d="M0 88v15"/>
+      <path stroke="#569FBA" d="M0 110v15"/>
+      <path stroke="#06B6EF" d="M0 132v15"/>
+      <path stroke="#1290BF" d="M0 154v15"/>
+      <path stroke="#006E93" d="M0 176v15"/>
+    </g>
+    <g transform="translate(112 0)">
+      <path stroke="#00AFF2" d="M0 0v15"/>
+      <path stroke="#009EDB" d="M0 22v15"/>
+      <path stroke="#009EDB" d="M0 44v15"/>
+      <path stroke="#1290BF" d="M0 66v15"/>
+      <path stroke="#008FC6" d="M0 88v15"/>
+      <path stroke="#008FC6" d="M0 110v15"/>
+      <path stroke="#008EC4" d="M0 132v15"/>
+      <path stroke="#008EC4" d="M0 154v15"/>
+      <path stroke="#2F697F" d="M0 176v15"/>
+    </g>
+    <g transform="translate(119 0)">
+      <path stroke="#B3DEEF" d="M0 0v15"/>
+      <path stroke="#7FDBFF" d="M0 22v15"/>
+      <path stroke="#7FDBFF" d="M0 44v15"/>
+      <path stroke="#55B5DB" d="M0 66v15"/>
+      <path stroke="#0082B5" d="M0 88v15"/>
+      <path stroke="#0082B5" d="M0 110v15"/>
+      <path stroke="#0081B4" d="M0 132v15"/>
+      <path stroke="#0081B4" d="M0 154v15"/>
+      <path stroke="#286983" d="M0 176v15"/>
+    </g>
+    <g transform="translate(126 0)">
+      <path stroke="#89DDFF" d="M0 0v15"/>
+      <path stroke="#6A9FB5" d="M0 22v15"/>
+      <path stroke="#6A9FB5" d="M0 44v15"/>
+      <path stroke="#20BCFC" d="M0 66v15"/>
+      <path stroke="#5A93AA" d="M0 88v15"/>
+      <path stroke="#01A0E4" d="M0 110v15"/>
+      <path stroke="#009DDC" d="M0 132v15"/>
+      <path stroke="#0084BC" d="M0 154v15"/>
+      <path stroke="#005F87" d="M0 176v15"/>
+    </g>
+    <g transform="translate(133 0)">
+      <path stroke="#6FB3D2" d="M0 0v15"/>
+      <path stroke="#78ADC4" d="M0 22v15"/>
+      <path stroke="#78ADC4" d="M0 44v15"/>
+      <path stroke="#6A9EB5" d="M0 66v15"/>
+      <path stroke="#00B0FE" d="M0 88v15"/>
+      <path stroke="#578499" d="M0 110v15"/>
+      <path stroke="#01A0E4" d="M0 132v15"/>
+      <path stroke="#01A0E4" d="M0 154v15"/>
+      <path stroke="#01A0E4" d="M0 176v15"/>
+    </g>
+    <g transform="translate(140 0)">
+      <path stroke="#8BA4B0" d="M0 0v15"/>
+      <path stroke="#8BA4B0" d="M0 22v15"/>
+      <path stroke="#03AEFF" d="M0 44v15"/>
+      <path stroke="#03AEFF" d="M0 66v15"/>
+      <path stroke="#00A3F2" d="M0 88v15"/>
+      <path stroke="#008DD1" d="M0 110v15"/>
+      <path stroke="#008DD1" d="M0 132v15"/>
+      <path stroke="#356E8A" d="M0 154v15"/>
+      <path stroke="#356E8A" d="M0 176v15"/>
+    </g>
+    <g transform="translate(147 0)">
+      <path stroke="#73D0FF" d="M0 0v15"/>
+      <path stroke="#57C7FF" d="M0 22v15"/>
+      <path stroke="#40BFFF" d="M0 44v15"/>
+      <path stroke="#5FAFD7" d="M0 66v15"/>
+      <path stroke="#5FAFD7" d="M0 88v15"/>
+      <path stroke="#00AAFF" d="M0 110v15"/>
+      <path stroke="#00AAFF" d="M0 132v15"/>
+      <path stroke="#00A0F0" d="M0 154v15"/>
+      <path stroke="#258FC4" d="M0 176v15"/>
+    </g>
+    <g transform="translate(154 0)">
+      <path stroke="#7DD3FF" d="M0 0v15"/>
+      <path stroke="#7DD3FF" d="M0 22v15"/>
+      <path stroke="#73D0FF" d="M0 44v15"/>
+      <path stroke="#62A3C4" d="M0 66v15"/>
+      <path stroke="#00A6FB" d="M0 88v15"/>
+      <path stroke="#257FAD" d="M0 110v15"/>
+      <path stroke="#257FAD" d="M0 132v15"/>
+      <path stroke="#006FA8" d="M0 154v15"/>
+      <path stroke="#004C73" d="M0 176v15"/>
+    </g>
+    <g transform="translate(161 0)">
+      <path stroke="#6FC2EF" d="M0 0v15"/>
+      <path stroke="#5AB9ED" d="M0 22v15"/>
+      <path stroke="#5299BF" d="M0 44v15"/>
+      <path stroke="#3A94C5" d="M0 66v15"/>
+      <path stroke="#3A94C5" d="M0 88v15"/>
+      <path stroke="#3A94C5" d="M0 110v15"/>
+      <path stroke="#00A1F9" d="M0 132v15"/>
+      <path stroke="#0082C9" d="M0 154v15"/>
+      <path stroke="#006FA8" d="M0 176v15"/>
+    </g>
+    <g transform="translate(168 0)">
+      <path stroke="#59C2FF" d="M0 0v15"/>
+      <path stroke="#59C2FF" d="M0 22v15"/>
+      <path stroke="#33B1FF" d="M0 44v15"/>
+      <path stroke="#4F96BE" d="M0 66v15"/>
+      <path stroke="#00A1FF" d="M0 88v15"/>
+      <path stroke="#0073B5" d="M0 110v15"/>
+      <path stroke="#0073B5" d="M0 132v15"/>
+      <path stroke="#046AA7" d="M0 154v15"/>
+      <path stroke="#0468A4" d="M0 176v15"/>
+    </g>
+    <g transform="translate(175 0)">
+      <path stroke="#8FB2C9" d="M0 0v15"/>
+      <path stroke="#7FA5BD" d="M0 22v15"/>
+      <path stroke="#359DDF" d="M0 44v15"/>
+      <path stroke="#399BDA" d="M0 66v15"/>
+      <path stroke="#4698CB" d="M0 88v15"/>
+      <path stroke="#4698CB" d="M0 110v15"/>
+      <path stroke="#456A82" d="M0 132v15"/>
+      <path stroke="#1D6DA1" d="M0 154v15"/>
+      <path stroke="#0271B6" d="M0 176v15"/>
+    </g>
+    <g transform="translate(182 0)">
+      <path stroke="#A6DBFF" d="M0 0v15"/>
+      <path stroke="#3498DB" d="M0 22v15"/>
+      <path stroke="#5C87A4" d="M0 44v15"/>
+      <path stroke="#268BD2" d="M0 66v15"/>
+      <path stroke="#268BD2" d="M0 88v15"/>
+      <path stroke="#268BD2" d="M0 110v15"/>
+      <path stroke="#477CA1" d="M0 132v15"/>
+      <path stroke="#256B99" d="M0 154v15"/>
+      <path stroke="#006AB3" d="M0 176v15"/>
+    </g>
+    <g transform="translate(189 0)">
+      <path stroke="#91C5EA" d="M0 0v15"/>
+      <path stroke="#94BEDC" d="M0 22v15"/>
+      <path stroke="#6FC3FF" d="M0 44v15"/>
+      <path stroke="#399EE6" d="M0 66v15"/>
+      <path stroke="#399EE6" d="M0 88v15"/>
+      <path stroke="#2E8BCE" d="M0 110v15"/>
+      <path stroke="#268BD2" d="M0 132v15"/>
+      <path stroke="#0F7FCF" d="M0 154v15"/>
+      <path stroke="#186DAA" d="M0 176v15"/>
+    </g>
+    <g transform="translate(196 0)">
+      <path stroke="#6D9CBE" d="M0 0v15"/>
+      <path stroke="#6D9CBE" d="M0 22v15"/>
+      <path stroke="#6C99BB" d="M0 44v15"/>
+      <path stroke="#4C99D3" d="M0 66v15"/>
+      <path stroke="#1D99F3" d="M0 88v15"/>
+      <path stroke="#2E8BCE" d="M0 110v15"/>
+      <path stroke="#008DF5" d="M0 132v15"/>
+      <path stroke="#3182BD" d="M0 154v15"/>
+      <path stroke="#0160A7" d="M0 176v15"/>
+    </g>
+    <g transform="translate(203 0)">
+      <path stroke="#B1D8F6" d="M0 0v15"/>
+      <path stroke="#97BEDC" d="M0 22v15"/>
+      <path stroke="#90BEE1" d="M0 44v15"/>
+      <path stroke="#6C99BB" d="M0 66v15"/>
+      <path stroke="#008DF8" d="M0 88v15"/>
+      <path stroke="#537C9C" d="M0 110v15"/>
+      <path stroke="#246DA5" d="M0 132v15"/>
+      <path stroke="#0E5A94" d="M0 154v15"/>
+      <path stroke="#0E548B" d="M0 176v15"/>
+    </g>
+    <g transform="translate(210 0)">
+      <path stroke="#9ACAF1" d="M0 0v15"/>
+      <path stroke="#73B3E7" d="M0 22v15"/>
+      <path stroke="#61AFEF" d="M0 44v15"/>
+      <path stroke="#2196F3" d="M0 66v15"/>
+      <path stroke="#3D8FD1" d="M0 88v15"/>
+      <path stroke="#3D8FD1" d="M0 110v15"/>
+      <path stroke="#3D8FD1" d="M0 132v15"/>
+      <path stroke="#3D8FD1" d="M0 154v15"/>
+      <path stroke="#2C6CA0" d="M0 176v15"/>
+    </g>
+    <g transform="translate(217 0)">
+      <path stroke="#A9CDEB" d="M0 0v15"/>
+      <path stroke="#61AFEF" d="M0 22v15"/>
+      <path stroke="#61AFEF" d="M0 44v15"/>
+      <path stroke="#61AFEF" d="M0 66v15"/>
+      <path stroke="#4AA5F0" d="M0 88v15"/>
+      <path stroke="#4AA5F0" d="M0 110v15"/>
+      <path stroke="#4AA5F0" d="M0 132v15"/>
+      <path stroke="#4AA5F0" d="M0 154v15"/>
+      <path stroke="#0071CF" d="M0 176v15"/>
+    </g>
+    <g transform="translate(224 0)">
+      <path stroke="#A2CFF5" d="M0 0v15"/>
+      <path stroke="#8BBCE5" d="M0 22v15"/>
+      <path stroke="#8BBCE5" d="M0 44v15"/>
+      <path stroke="#81A2BE" d="M0 66v15"/>
+      <path stroke="#81A2BE" d="M0 88v15"/>
+      <path stroke="#81A2BE" d="M0 110v15"/>
+      <path stroke="#81A2BE" d="M0 132v15"/>
+      <path stroke="#376388" d="M0 154v15"/>
+      <path stroke="#376388" d="M0 176v15"/>
+    </g>
+    <g transform="translate(231 0)">
+      <path stroke="#68B0EE" d="M0 0v15"/>
+      <path stroke="#66B0EF" d="M0 22v15"/>
+      <path stroke="#81A2BE" d="M0 44v15"/>
+      <path stroke="#4F97D7" d="M0 66v15"/>
+      <path stroke="#5A86AC" d="M0 88v15"/>
+      <path stroke="#4385BE" d="M0 110v15"/>
+      <path stroke="#4385BE" d="M0 132v15"/>
+      <path stroke="#2A84D2" d="M0 154v15"/>
+      <path stroke="#0074D9" d="M0 176v15"/>
+    </g>
+    <g transform="translate(238 0)">
+      <path stroke="#6BB8FF" d="M0 0v15"/>
+      <path stroke="#6BB8FF" d="M0 22v15"/>
+      <path stroke="#6BB8FF" d="M0 44v15"/>
+      <path stroke="#6BB8FF" d="M0 66v15"/>
+      <path stroke="#8AA6C0" d="M0 88v15"/>
+      <path stroke="#7297B9" d="M0 110v15"/>
+      <path stroke="#6D90B0" d="M0 132v15"/>
+      <path stroke="#006DCE" d="M0 154v15"/>
+      <path stroke="#2868A3" d="M0 176v15"/>
+    </g>
+    <g transform="translate(245 0)">
+      <path stroke="#96CBFE" d="M0 0v15"/>
+      <path stroke="#5EA6EA" d="M0 22v15"/>
+      <path stroke="#479BED" d="M0 44v15"/>
+      <path stroke="#0081FF" d="M0 66v15"/>
+      <path stroke="#2075C7" d="M0 88v15"/>
+      <path stroke="#2075C7" d="M0 110v15"/>
+      <path stroke="#246DB2" d="M0 132v15"/>
+      <path stroke="#246DB2" d="M0 154v15"/>
+      <path stroke="#0158AD" d="M0 176v15"/>
+    </g>
+    <g transform="translate(252 0)">
+      <path stroke="#96CAFD" d="M0 0v15"/>
+      <path stroke="#96CAFD" d="M0 22v15"/>
+      <path stroke="#65B2FF" d="M0 44v15"/>
+      <path stroke="#81A1C1" d="M0 66v15"/>
+      <path stroke="#81A1C1" d="M0 88v15"/>
+      <path stroke="#8FA1B3" d="M0 110v15"/>
+      <path stroke="#81A1C1" d="M0 132v15"/>
+      <path stroke="#5482AF" d="M0 154v15"/>
+      <path stroke="#2E78C1" d="M0 176v15"/>
+    </g>
+    <g transform="translate(259 0)">
+      <path stroke="#74B9FF" d="M0 0v15"/>
+      <path stroke="#5DA9F6" d="M0 22v15"/>
+      <path stroke="#81A1C1" d="M0 44v15"/>
+      <path stroke="#6699CC" d="M0 66v15"/>
+      <path stroke="#6699CC" d="M0 88v15"/>
+      <path stroke="#6699CC" d="M0 110v15"/>
+      <path stroke="#5F87AF" d="M0 132v15"/>
+      <path stroke="#5F87AF" d="M0 154v15"/>
+      <path stroke="#506070" d="M0 176v15"/>
+    </g>
+    <g transform="translate(266 0)">
+      <path stroke="#8EC3F9" d="M0 0v15"/>
+      <path stroke="#96BFE9" d="M0 22v15"/>
+      <path stroke="#71B7FF" d="M0 44v15"/>
+      <path stroke="#71B7FF" d="M0 66v15"/>
+      <path stroke="#88B0DA" d="M0 88v15"/>
+      <path stroke="#5A9FE6" d="M0 110v15"/>
+      <path stroke="#489BF0" d="M0 132v15"/>
+      <path stroke="#4C84BD" d="M0 154v15"/>
+      <path stroke="#2C70B7" d="M0 176v15"/>
+    </g>
+    <g transform="translate(273 0)">
+      <path stroke="#C5D8ED" d="M0 0v15"/>
+      <path stroke="#66B0FF" d="M0 22v15"/>
+      <path stroke="#7FA8D4" d="M0 44v15"/>
+      <path stroke="#90A5BC" d="M0 66v15"/>
+      <path stroke="#7B8FA4" d="M0 88v15"/>
+      <path stroke="#4387CF" d="M0 110v15"/>
+      <path stroke="#4E76A1" d="M0 132v15"/>
+      <path stroke="#2472C8" d="M0 154v15"/>
+      <path stroke="#395573" d="M0 176v15"/>
+    </g>
+    <g transform="translate(280 0)">
+      <path stroke="#C6D6E8" d="M0 0v15"/>
+      <path stroke="#A0B9D5" d="M0 22v15"/>
+      <path stroke="#58A6FF" d="M0 44v15"/>
+      <path stroke="#4CA1FF" d="M0 66v15"/>
+      <path stroke="#1D80EF" d="M0 88v15"/>
+      <path stroke="#206EC5" d="M0 110v15"/>
+      <path stroke="#3B6EA8" d="M0 132v15"/>
+      <path stroke="#0366D6" d="M0 154v15"/>
+      <path stroke="#185CA9" d="M0 176v15"/>
+    </g>
+    <g transform="translate(287 0)">
+      <path stroke="#58A6FF" d="M0 0v15"/>
+      <path stroke="#58A6FF" d="M0 22v15"/>
+      <path stroke="#58A6FF" d="M0 44v15"/>
+      <path stroke="#58A6FF" d="M0 66v15"/>
+      <path stroke="#4098FF" d="M0 88v15"/>
+      <path stroke="#368AEB" d="M0 110v15"/>
+      <path stroke="#3081DF" d="M0 132v15"/>
+      <path stroke="#205EA6" d="M0 154v15"/>
+      <path stroke="#205EA6" d="M0 176v15"/>
+    </g>
+    <g transform="translate(294 0)">
+      <path stroke="#7AA6DA" d="M0 0v15"/>
+      <path stroke="#639EE4" d="M0 22v15"/>
+      <path stroke="#0969DA" d="M0 44v15"/>
+      <path stroke="#0969DA" d="M0 66v15"/>
+      <path stroke="#0969DA" d="M0 88v15"/>
+      <path stroke="#0969DA" d="M0 110v15"/>
+      <path stroke="#0969DA" d="M0 132v15"/>
+      <path stroke="#0969DA" d="M0 154v15"/>
+      <path stroke="#1E5DA8" d="M0 176v15"/>
+    </g>
+    <g transform="translate(301 0)">
+      <path stroke="#83AFE5" d="M0 0v15"/>
+      <path stroke="#4695F7" d="M0 22v15"/>
+      <path stroke="#568CCF" d="M0 44v15"/>
+      <path stroke="#5485C0" d="M0 66v15"/>
+      <path stroke="#3468A8" d="M0 88v15"/>
+      <path stroke="#446894" d="M0 110v15"/>
+      <path stroke="#3166A6" d="M0 132v15"/>
+      <path stroke="#365F91" d="M0 154v15"/>
+      <path stroke="#425B7A" d="M0 176v15"/>
+    </g>
+    <g transform="translate(308 0)">
+      <path stroke="#AECCF2" d="M0 0v15"/>
+      <path stroke="#539BF5" d="M0 22v15"/>
+      <path stroke="#539BF5" d="M0 44v15"/>
+      <path stroke="#539BF5" d="M0 66v15"/>
+      <path stroke="#568CCF" d="M0 88v15"/>
+      <path stroke="#4080D0" d="M0 110v15"/>
+      <path stroke="#0071FF" d="M0 132v15"/>
+      <path stroke="#3173C5" d="M0 154v15"/>
+      <path stroke="#3264A3" d="M0 176v15"/>
+    </g>
+    <g transform="translate(315 0)">
+      <path stroke="#B6CEED" d="M0 0v15"/>
+      <path stroke="#9AC3F8" d="M0 22v15"/>
+      <path stroke="#A2C4F0" d="M0 44v15"/>
+      <path stroke="#4493F8" d="M0 66v15"/>
+      <path stroke="#4493F8" d="M0 88v15"/>
+      <path stroke="#4271AE" d="M0 110v15"/>
+      <path stroke="#3167AC" d="M0 132v15"/>
+      <path stroke="#3465A4" d="M0 154v15"/>
+      <path stroke="#3465A4" d="M0 176v15"/>
+    </g>
+    <g transform="translate(322 0)">
+      <path stroke="#589CF5" d="M0 0v15"/>
+      <path stroke="#478BE6" d="M0 22v15"/>
+      <path stroke="#69809E" d="M0 44v15"/>
+      <path stroke="#4271AE" d="M0 66v15"/>
+      <path stroke="#3464A4" d="M0 88v15"/>
+      <path stroke="#3464A4" d="M0 110v15"/>
+      <path stroke="#486387" d="M0 132v15"/>
+      <path stroke="#325D96" d="M0 154v15"/>
+      <path stroke="#3F5777" d="M0 176v15"/>
+    </g>
+    <g transform="translate(329 0)">
+      <path stroke="#97BDF4" d="M0 0v15"/>
+      <path stroke="#539AFC" d="M0 22v15"/>
+      <path stroke="#719CD6" d="M0 44v15"/>
+      <path stroke="#8A9AB0" d="M0 66v15"/>
+      <path stroke="#566D8C" d="M0 88v15"/>
+      <path stroke="#145FCD" d="M0 110v15"/>
+      <path stroke="#3163AD" d="M0 132v15"/>
+      <path stroke="#0054CF" d="M0 154v15"/>
+      <path stroke="#3E5372" d="M0 176v15"/>
+    </g>
+    <g transform="translate(336 0)">
+      <path stroke="#9BBEF2" d="M0 0v15"/>
+      <path stroke="#0066FF" d="M0 22v15"/>
+      <path stroke="#0066FF" d="M0 44v15"/>
+      <path stroke="#1460D2" d="M0 66v15"/>
+      <path stroke="#125CCF" d="M0 88v15"/>
+      <path stroke="#0349B4" d="M0 110v15"/>
+      <path stroke="#0349B4" d="M0 132v15"/>
+      <path stroke="#053A8C" d="M0 154v15"/>
+      <path stroke="#444649" d="M0 176v15"/>
+    </g>
+    <g transform="translate(343 0)">
+      <path stroke="#A2C5FD" d="M0 0v15"/>
+      <path stroke="#89B4FA" d="M0 22v15"/>
+      <path stroke="#89B4FA" d="M0 44v15"/>
+      <path stroke="#89B4FA" d="M0 66v15"/>
+      <path stroke="#82A6E0" d="M0 88v15"/>
+      <path stroke="#839EC9" d="M0 110v15"/>
+      <path stroke="#6182B8" d="M0 132v15"/>
+      <path stroke="#266AD7" d="M0 154v15"/>
+      <path stroke="#023B95" d="M0 176v15"/>
+    </g>
+    <g transform="translate(350 0)">
+      <path stroke="#88A4D3" d="M0 0v15"/>
+      <path stroke="#6587BF" d="M0 22v15"/>
+      <path stroke="#6480AF" d="M0 44v15"/>
+      <path stroke="#2E5FB0" d="M0 66v15"/>
+      <path stroke="#34548A" d="M0 88v15"/>
+      <path stroke="#34548A" d="M0 110v15"/>
+      <path stroke="#34548A" d="M0 132v15"/>
+      <path stroke="#34548A" d="M0 154v15"/>
+      <path stroke="#34548A" d="M0 176v15"/>
+    </g>
+    <g transform="translate(357 0)">
+      <path stroke="#78A9FF" d="M0 0v15"/>
+      <path stroke="#437EE6" d="M0 22v15"/>
+      <path stroke="#407EE7" d="M0 44v15"/>
+      <path stroke="#407EE7" d="M0 66v15"/>
+      <path stroke="#3777E6" d="M0 88v15"/>
+      <path stroke="#3777E6" d="M0 110v15"/>
+      <path stroke="#7587A6" d="M0 132v15"/>
+      <path stroke="#134EB2" d="M0 154v15"/>
+      <path stroke="#134EB2" d="M0 176v15"/>
+    </g>
+    <g transform="translate(364 0)">
+      <path stroke="#94B8FF" d="M0 0v15"/>
+      <path stroke="#7AA0E8" d="M0 22v15"/>
+      <path stroke="#6495ED" d="M0 44v15"/>
+      <path stroke="#5890F8" d="M0 66v15"/>
+      <path stroke="#5890F8" d="M0 88v15"/>
+      <path stroke="#4581EB" d="M0 110v15"/>
+      <path stroke="#1E66F5" d="M0 132v15"/>
+      <path stroke="#0F62FE" d="M0 154v15"/>
+      <path stroke="#0A4FCC" d="M0 176v15"/>
+    </g>
+    <g transform="translate(371 0)">
+      <path stroke="#8AADF4" d="M0 0v15"/>
+      <path stroke="#8AADF4" d="M0 22v15"/>
+      <path stroke="#7AA5FF" d="M0 44v15"/>
+      <path stroke="#7E9CD8" d="M0 66v15"/>
+      <path stroke="#6288D8" d="M0 88v15"/>
+      <path stroke="#4876D6" d="M0 110v15"/>
+      <path stroke="#1E66F5" d="M0 132v15"/>
+      <path stroke="#1E66F5" d="M0 154v15"/>
+      <path stroke="#2C56AB" d="M0 176v15"/>
+    </g>
+    <g transform="translate(378 0)">
+      <path stroke="#82AAFF" d="M0 0v15"/>
+      <path stroke="#82AAFF" d="M0 22v15"/>
+      <path stroke="#82AAFF" d="M0 44v15"/>
+      <path stroke="#82AAFF" d="M0 66v15"/>
+      <path stroke="#82AAFF" d="M0 88v15"/>
+      <path stroke="#82AAFF" d="M0 110v15"/>
+      <path stroke="#82AAFF" d="M0 132v15"/>
+      <path stroke="#7AA2F7" d="M0 154v15"/>
+      <path stroke="#386BD7" d="M0 176v15"/>
+    </g>
+    <g transform="translate(385 0)">
+      <path stroke="#7AA2F7" d="M0 0v15"/>
+      <path stroke="#7AA2F7" d="M0 22v15"/>
+      <path stroke="#7199EE" d="M0 44v15"/>
+      <path stroke="#7199EE" d="M0 66v15"/>
+      <path stroke="#96A6C8" d="M0 88v15"/>
+      <path stroke="#4078F2" d="M0 110v15"/>
+      <path stroke="#4078F2" d="M0 132v15"/>
+      <path stroke="#3C5EA8" d="M0 154v15"/>
+      <path stroke="#0F49C6" d="M0 176v15"/>
+    </g>
+    <g transform="translate(392 0)">
+      <path stroke="#A0B6E8" d="M0 0v15"/>
+      <path stroke="#8CAAEE" d="M0 22v15"/>
+      <path stroke="#8CAAEE" d="M0 44v15"/>
+      <path stroke="#4C83FF" d="M0 66v15"/>
+      <path stroke="#487CF4" d="M0 88v15"/>
+      <path stroke="#3B78FF" d="M0 110v15"/>
+      <path stroke="#3A75FF" d="M0 132v15"/>
+      <path stroke="#3971ED" d="M0 154v15"/>
+      <path stroke="#3971ED" d="M0 176v15"/>
+    </g>
+    <g transform="translate(399 0)">
+      <path stroke="#A3B7F3" d="M0 0v15"/>
+      <path stroke="#A3B7F3" d="M0 22v15"/>
+      <path stroke="#7299FF" d="M0 44v15"/>
+      <path stroke="#6684E1" d="M0 66v15"/>
+      <path stroke="#4D6BB6" d="M0 88v15"/>
+      <path stroke="#0442FE" d="M0 110v15"/>
+      <path stroke="#2656D6" d="M0 132v15"/>
+      <path stroke="#0037DA" d="M0 154v15"/>
+      <path stroke="#2848A9" d="M0 176v15"/>
+    </g>
+    <g transform="translate(406 0)">
+      <path stroke="#6684E1" d="M0 0v15"/>
+      <path stroke="#365EFF" d="M0 22v15"/>
+      <path stroke="#3D62F5" d="M0 44v15"/>
+      <path stroke="#3D62F5" d="M0 66v15"/>
+      <path stroke="#285AFE" d="M0 88v15"/>
+      <path stroke="#4260C5" d="M0 110v15"/>
+      <path stroke="#1D44DD" d="M0 132v15"/>
+      <path stroke="#485A98" d="M0 154v15"/>
+      <path stroke="#5F6370" d="M0 176v15"/>
+    </g>
+    <g transform="translate(413 0)">
+      <path stroke="#95A6F4" d="M0 0v15"/>
+      <path stroke="#95A6F4" d="M0 22v15"/>
+      <path stroke="#9AA6E0" d="M0 44v15"/>
+      <path stroke="#A0A7D2" d="M0 66v15"/>
+      <path stroke="#516AEC" d="M0 88v15"/>
+      <path stroke="#516AEC" d="M0 110v15"/>
+      <path stroke="#576DDB" d="M0 132v15"/>
+      <path stroke="#576DDB" d="M0 154v15"/>
+      <path stroke="#7C829D" d="M0 176v15"/>
+    </g>
+    <g transform="translate(420 0)">
+      <path stroke="#8897F4" d="M0 0v15"/>
+      <path stroke="#A5AAD4" d="M0 22v15"/>
+      <path stroke="#868CB3" d="M0 44v15"/>
+      <path stroke="#868CB3" d="M0 66v15"/>
+      <path stroke="#606BAF" d="M0 88v15"/>
+      <path stroke="#525FB8" d="M0 110v15"/>
+      <path stroke="#3449D1" d="M0 132v15"/>
+      <path stroke="#1729B2" d="M0 154v15"/>
+      <path stroke="#484D79" d="M0 176v15"/>
+    </g>
+    <g transform="translate(427 0)">
+      <path stroke="#BFBFD9" d="M0 0v15"/>
+      <path stroke="#BFBFD9" d="M0 22v15"/>
+      <path stroke="#5665FE" d="M0 44v15"/>
+      <path stroke="#8485CE" d="M0 66v15"/>
+      <path stroke="#2B3FFF" d="M0 88v15"/>
+      <path stroke="#5455CB" d="M0 110v15"/>
+      <path stroke="#3B48E3" d="M0 132v15"/>
+      <path stroke="#5E62B4" d="M0 154v15"/>
+      <path stroke="#2931DF" d="M0 176v15"/>
+    </g>
+    <g transform="translate(434 0)">
+      <path stroke="#5555FF" d="M0 0v15"/>
+      <path stroke="#5454FC" d="M0 22v15"/>
+      <path stroke="#5454FC" d="M0 44v15"/>
+      <path stroke="#7272CA" d="M0 66v15"/>
+      <path stroke="#7272CA" d="M0 88v15"/>
+      <path stroke="#7A7AB8" d="M0 110v15"/>
+      <path stroke="#2424F4" d="M0 132v15"/>
+      <path stroke="#0000FF" d="M0 154v15"/>
+      <path stroke="#0000FF" d="M0 176v15"/>
+    </g>
+    <g transform="translate(441 0)">
+      <path stroke="#0000D3" d="M0 0v15"/>
+      <path stroke="#0000BB" d="M0 22v15"/>
+      <path stroke="#0000BB" d="M0 44v15"/>
+      <path stroke="#0000B2" d="M0 66v15"/>
+      <path stroke="#0000B2" d="M0 88v15"/>
+      <path stroke="#0000B2" d="M0 110v15"/>
+      <path stroke="#0000B2" d="M0 132v15"/>
+      <path stroke="#0000A8" d="M0 154v15"/>
+      <path stroke="#000080" d="M0 176v15"/>
+    </g>
+    <g transform="translate(448 0)">
+      <path stroke="#796AF5" d="M0 0v15"/>
+      <path stroke="#7864FA" d="M0 22v15"/>
+      <path stroke="#8B87AF" d="M0 44v15"/>
+      <path stroke="#7372C3" d="M0 66v15"/>
+      <path stroke="#4136D9" d="M0 88v15"/>
+      <path stroke="#5350B9" d="M0 110v15"/>
+      <path stroke="#1F08DB" d="M0 132v15"/>
+      <path stroke="#4F4A7F" d="M0 154v15"/>
+      <path stroke="#000080" d="M0 176v15"/>
+    </g>
+    <g transform="translate(455 0)">
+      <path stroke="#B0A4E3" d="M0 0v15"/>
+      <path stroke="#B0A4E3" d="M0 22v15"/>
+      <path stroke="#775DFF" d="M0 44v15"/>
+      <path stroke="#6943FF" d="M0 66v15"/>
+      <path stroke="#6943FF" d="M0 88v15"/>
+      <path stroke="#8F8AAC" d="M0 110v15"/>
+      <path stroke="#8F8AAC" d="M0 132v15"/>
+      <path stroke="#644AC9" d="M0 154v15"/>
+      <path stroke="#5B4A9F" d="M0 176v15"/>
+    </g>
+    <g transform="translate(462 0)">
+      <path stroke="#A89AD0" d="M0 0v15"/>
+      <path stroke="#B0A4C3" d="M0 22v15"/>
+      <path stroke="#8E7DC6" d="M0 44v15"/>
+      <path stroke="#7A5CCC" d="M0 66v15"/>
+      <path stroke="#83769C" d="M0 88v15"/>
+      <path stroke="#5940A0" d="M0 110v15"/>
+      <path stroke="#522398" d="M0 132v15"/>
+      <path stroke="#522398" d="M0 154v15"/>
+      <path stroke="#471397" d="M0 176v15"/>
+    </g>
+    <g transform="translate(469 0)">
+      <path stroke="#C4A7E7" d="M0 0v15"/>
+      <path stroke="#C4A7E7" d="M0 22v15"/>
+      <path stroke="#BD93F9" d="M0 44v15"/>
+      <path stroke="#BD93F9" d="M0 66v15"/>
+      <path stroke="#BD93F9" d="M0 88v15"/>
+      <path stroke="#BD93F9" d="M0 110v15"/>
+      <path stroke="#907AA9" d="M0 132v15"/>
+      <path stroke="#6E6080" d="M0 154v15"/>
+      <path stroke="#625574" d="M0 176v15"/>
+    </g>
+    <g transform="translate(476 0)">
+      <path stroke="#C58FFF" d="M0 0v15"/>
+      <path stroke="#C48DFF" d="M0 22v15"/>
+      <path stroke="#AE95C7" d="M0 44v15"/>
+      <path stroke="#9A5FD9" d="M0 66v15"/>
+      <path stroke="#883CDC" d="M0 88v15"/>
+      <path stroke="#8B56BF" d="M0 110v15"/>
+      <path stroke="#8B56BF" d="M0 132v15"/>
+      <path stroke="#6D5782" d="M0 154v15"/>
+      <path stroke="#6D5782" d="M0 176v15"/>
+    </g>
+    <g transform="translate(483 0)">
+      <path stroke="#B99AC8" d="M0 0v15"/>
+      <path stroke="#C678DD" d="M0 22v15"/>
+      <path stroke="#C678DD" d="M0 44v15"/>
+      <path stroke="#BA55D3" d="M0 66v15"/>
+      <path stroke="#BA55D3" d="M0 88v15"/>
+      <path stroke="#9876AA" d="M0 110v15"/>
+      <path stroke="#815C94" d="M0 132v15"/>
+      <path stroke="#737074" d="M0 154v15"/>
+      <path stroke="#790EAD" d="M0 176v15"/>
+    </g>
+    <g transform="translate(490 0)">
+      <path stroke="#DC92A3" d="M0 0v15"/>
+      <path stroke="#CF86C1" d="M0 22v15"/>
+      <path stroke="#D27F91" d="M0 44v15"/>
+      <path stroke="#DF5273" d="M0 66v15"/>
+      <path stroke="#C1666B" d="M0 88v15"/>
+      <path stroke="#DA103F" d="M0 110v15"/>
+      <path stroke="#BD0152" d="M0 132v15"/>
+      <path stroke="#684C59" d="M0 154v15"/>
+      <path stroke="#550068" d="M0 176v15"/>
+    </g>
+  </g>
+</svg>
