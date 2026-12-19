@@ -1,3 +1,4 @@
+#+test
 package headless
 
 import "core:math"
