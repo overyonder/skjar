@@ -277,3 +277,52 @@ next_section :: proc(it: ^Sections, run: ^Section_Run) -> bool {
 	}
 	return false
 }
+
+// Every visible heading has the same height. Subtract them
+// from a cached pixel offset to obtain the first line of cells.
+@(private)
+grid_start :: #force_inline proc(
+	g: ^Section_Layout,
+	s: ^Section,
+) -> int {
+	return(
+		(s.top - (int(s.number) - int(!s.hidden)) * g.heading) /
+		g.stride \
+	)
+}
+
+// Move a column through independent, partially filled rows.
+// Two binary searches even for a jump across folded subtrees.
+move_grid :: proc(
+	g: ^Section_Layout,
+	groups: []Section,
+	selected, distance: int,
+) -> int {
+	if len(groups) == 0 || g.stride <= 0 do return -1
+	total := (g.total - g.shown * g.heading) / g.stride
+	if total <= 0 do return -1
+	source := &groups[section_at(groups, selected, false)]
+	line, column := 0, 0
+	if !source.hidden &&
+	   !source.folded &&
+	   source.after == 0 &&
+	   selected >= source.first &&
+	   selected < source.end {
+		line =
+			grid_start(g, source) +
+			(selected - source.first) / g.cols
+		column = (selected - source.first) % g.cols
+	}
+	target := clamp(line + distance, 0, total - 1)
+	first, end := 0, len(groups)
+	for first < end {
+		mid := first + (end - first) / 2
+		if grid_start(g, &groups[mid]) <= target do first = mid + 1
+		else do end = mid
+	}
+	s := &groups[first - 1]
+	return min(
+		s.first + (target - grid_start(g, s)) * g.cols + column,
+		s.end - 1,
+	)
+}

@@ -379,7 +379,7 @@ x11_pointer :: proc(
 		m.y < i32(win.native.pixels.y)
 	if e.type != .ButtonPress && e.type != .ButtonRelease do return
 	down := e.type == .ButtonPress
-	#partial switch e.xbutton.button {
+	switch e.xbutton.button {
 	case .Button1:
 		if down && !input.mouse_down {
 			input.press_x, input.press_y =
@@ -392,12 +392,24 @@ x11_pointer :: proc(
 			input.mouse_released = true
 		}
 		input.mouse_down = down
+	case .Button2:
+		return
+	case .Button3:
+		if down {
+			input.context_x, input.context_y =
+				input.mouse_x, input.mouse_y
+			input.context_pressed = true
+		}
 	case .Button4, .Button5:
 		if down {
 			input.ctrl_down = .ControlMask in e.xbutton.state
 			input.scroll_y +=
 				-10 if e.xbutton.button == .Button4 else 10
 		}
+	case:
+		// X11 maps a lateral wheel to buttons six and seven.
+		id := int(e.xbutton.button)
+		if down && (id == 6 || id == 7) do input.scroll_x += id == 6 ? -10 : 10
 	}
 }
 

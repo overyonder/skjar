@@ -306,6 +306,7 @@ scroll_area :: proc(
 	target: ^int,
 	x, y, w, h: f32,
 	total: int,
+	axis: headless.Axis = .Vertical,
 ) -> int {
 	current, bar := headless.scroll_area(
 		&ctx.frame,
@@ -317,29 +318,56 @@ scroll_area :: proc(
 		h,
 		total,
 		SCROLL_W,
+		axis = axis,
 	)
 	if bar.track == 0 do return current
 	p := &ctx.theme.palette
-	hot := reaction(ctx, x + w - 9, y, .Hover, bar.hover)
+	vertical := axis == .Vertical
+	left, top :=
+		vertical ? x + w - 9 : x + 9,
+		vertical ? y + 9 : y + h - 9
+	hot := reaction(ctx, left, top, .Hover, bar.hover)
 	width := 3 + hot * 3
-	push_rect(
-		ctx,
-		x + w - 9,
-		y + 9,
-		width,
-		bar.track,
-		p[.Scroll_Track],
-		2,
-	)
-	push_rect(
-		ctx,
-		x + w - 9,
-		y + 9 + bar.position,
-		width,
-		bar.thumb,
-		mix_colour(p[.Scroll_Thumb], p[.Scroll_Hover], hot),
-		2,
-	)
+	tint := mix_colour(p[.Scroll_Thumb], p[.Scroll_Hover], hot)
+	if vertical {
+		push_rect(
+			ctx,
+			left,
+			top,
+			width,
+			bar.track,
+			p[.Scroll_Track],
+			2,
+		)
+		push_rect(
+			ctx,
+			left,
+			top + bar.position,
+			width,
+			bar.thumb,
+			tint,
+			2,
+		)
+	} else {
+		push_rect(
+			ctx,
+			left,
+			top,
+			bar.track,
+			width,
+			p[.Scroll_Track],
+			2,
+		)
+		push_rect(
+			ctx,
+			left + bar.position,
+			top,
+			bar.thumb,
+			width,
+			tint,
+			2,
+		)
+	}
 	return current
 }
 

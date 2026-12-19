@@ -132,3 +132,70 @@ scroll_selection :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// An axis swap must preserve the exact integer offset through
+// drag, zoom, a fractional wheel movement and release outside.
+@(test)
+scroll_axes :: proc(t: ^testing.T) {
+	horizontal, vertical: Frame
+	defer destroy_frame(&horizontal)
+	defer destroy_frame(&vertical)
+	horizontal.reduced_motion, vertical.reduced_motion =
+		true, true
+	for percent in ZOOM_STOPS {
+		factor := f32(percent) / 100
+		horizontal.zoom = {
+			percent = percent,
+			scale   = factor,
+		}
+		vertical.zoom = horizontal.zoom
+		a, b: Scroll
+		x, y: int
+		for i in 0 ..< 70 {
+			input := Input {
+				mouse_inside   = true,
+				press_x        = 794,
+				press_y        = 23,
+				mouse_down     = i > 0 && i < 50,
+				mouse_pressed  = i == 1,
+				mouse_released = i == 50,
+				mouse_x        = 794,
+				mouse_y        = f32(i) * 11,
+				release_y      = 630,
+				scroll_y       = i > 50 ? -f32(i) / 17 : 0,
+				direct_scroll  = true,
+			}
+			begin_frame(&vertical, &input, 800, 600, {})
+			p, py := scroll_area(
+				&vertical,
+				&a,
+				&y,
+				0,
+				0,
+				vertical.width,
+				vertical.height,
+				37_000_000,
+			)
+			input.mouse_x, input.mouse_y =
+				input.mouse_y, input.mouse_x
+			input.press_x, input.press_y =
+				input.press_y, input.press_x
+			input.release_x, input.release_y =
+				input.release_y, input.release_x
+			input.scroll_x, input.scroll_y = input.scroll_y, 0
+			begin_frame(&horizontal, &input, 600, 800, {})
+			q, px := scroll_area(
+				&horizontal,
+				&b,
+				&x,
+				0,
+				0,
+				horizontal.width,
+				horizontal.height,
+				37_000_000,
+				axis = .Horizontal,
+			)
+			if !testing.expect(t, q == p && x == y && px == py) do return
+		}
+	}
+}
