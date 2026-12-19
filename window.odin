@@ -55,6 +55,7 @@ escape_pressed :: proc(input: ^headless.Input) -> bool {
 
 /*
 Run a native window until it closes or Escape is pressed.
+Disable close_on_escape when controls handle Escape themselves.
 Returns false on a window, rendering or validation error.
 
 Draw receives the same state pointer on each frame. Set
@@ -67,6 +68,7 @@ run :: proc(
 	width, height: u32,
 	state: ^$T,
 	draw: proc(ctx: ^Context, state: ^T),
+	close_on_escape := true,
 ) -> bool {
 	win: platform.Window
 	if !open(&win, title, app_id, width, height) do return false
@@ -82,7 +84,8 @@ run :: proc(
 	defer gpu.destroy_renderer(&r)
 
 	input: headless.Input
-	for !win.should_close && !escape_pressed(&input) {
+	for !win.should_close &&
+	    (!close_on_escape || !escape_pressed(&input)) {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		if headless.update_zoom(&ctx.frame, &input) ||
 		   win.resized {

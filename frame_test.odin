@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:mem"
 import "core:testing"
 import "core:time"
+import dt "core:time/datetime"
 import "gpu"
 import "headless"
 import "platform"
@@ -655,5 +656,66 @@ table_replay :: proc(t: ^testing.T) {
 			if step == 3 && !testing.expect(t, change.row == 9998 && change.column == int(Col.Name) && change.value == "Skjár" && edit.column == int(Col.Value)) do return
 			if step >= 7 && !testing.expect(t, order.column == int(Col.Value) && order.descending == (step == 8)) do return
 		}
+	}
+}
+
+// Replay the picker across leap day and midnight. A cancelled month
+// change must leave the committed date alone.
+@(test)
+calendar_replay :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+	win := platform.Window {
+		width  = 800,
+		height = 600,
+		scale  = 120,
+	}
+	for pass in 0 ..< 2 {
+		cal: headless.Calendar
+		date := dt.Date{2024, 1, 31}
+		clock := dt.Time {
+			hour   = 23,
+			minute = 59,
+		}
+		for step in 0 ..< 7 {
+			inp: headless.Input
+			switch step {
+			case 0, 4:
+				inp.mouse_pressed, inp.press_x, inp.press_y =
+					true, 40, 21
+			case 1, 5:
+				inp.key_count, inp.keys[0] = 1, .Page_Down
+			case 2:
+				inp.key_count, inp.keys[0] = 1, .Enter
+			case 3:
+				inp.mouse_pressed, inp.press_x, inp.press_y =
+					true, 515, 21
+			case 6:
+				inp.key_count, inp.keys[0] = 1, .Escape
+			}
+			changed: bool
+			{
+				if pass == 1 {
+					context.allocator = mem.panic_allocator()
+					context.temp_allocator =
+						mem.panic_allocator()
+				}
+				begin_frame(&ctx, &win, &inp)
+				time_picker(&ctx, {400, 10, 260, 32}, &clock)
+				changed = date_picker(
+					&ctx,
+					{20, 10, 240, 32},
+					&cal,
+					&date,
+				)
+			}
+			if !testing.expect(t, changed == (step == 2)) do return
+		}
+		if !testing.expect(t, !cal.open && date == dt.Date{2024, 2, 29} && clock.hour == 0 && clock.minute == 59) do return
 	}
 }

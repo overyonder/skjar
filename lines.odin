@@ -335,3 +335,39 @@ field_text :: proc(
 	if focus do push_rect(ctx, left + used + 2, y - 13, 1, 17, p[.Accent])
 	return clipped
 }
+
+// Prefer a display face for a short heading. The prepared paragraph
+// supplies both the scroll extent and the fallback for long titles.
+heading :: proc(
+	ctx: ^Context,
+	x, y: f32,
+	block: Paragraph,
+	display: ^Font,
+	ink: u32,
+	spacing: f32 = 0,
+	two_lines := true,
+	leading: f32 = 24,
+	raise: f32 = 4,
+) -> f32 {
+	if block.count == 0 || block.width <= 0 do return y
+	if block.count == 1 {
+		title := line_range(ctx, block)[0]
+		first := len(ctx.quads)
+		_, clipped := push_line(
+			ctx,
+			display,
+			x,
+			y,
+			title,
+			ink,
+			spacing,
+			block.width,
+		)
+		if !clipped do return y
+		resize(&ctx.quads, first)
+	}
+	two := block.count > 1 && two_lines
+	base := two ? y - raise : y
+	paragraph(ctx, x, &base, block, ink, leading, two ? 2 : 1)
+	return two ? y + leading - raise : y
+}

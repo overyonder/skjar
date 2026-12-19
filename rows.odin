@@ -259,6 +259,8 @@ tree_row :: proc(
 	indent := f32(22),
 	padding := f32(15),
 	style: Row_Style = .Striped,
+	mixed := false,
+	arrow := f32(20),
 ) -> (
 	content: headless.Rect,
 	action: Tree_Action,
@@ -277,9 +279,9 @@ tree_row :: proc(
 			u64(index),
 		)
 	}
-	x += 20
+	x += arrow
 	if state.pressed do action = branch ? .Toggle : .Select
-	if checked != nil && checkbox(ctx, x, r.y + (r.h - 16) / 2, 16, checked^) && state.pressed do action = .Check
+	if checked != nil && checkbox(ctx, x, r.y + (r.h - 16) / 2, 16, checked^, mixed = mixed) && state.pressed do action = .Check
 	if check_space || checked != nil do x += 28
 	content = {x, r.y, max(0, r.x + r.w - x), r.h}
 	return
@@ -759,4 +761,42 @@ section_map :: proc(
 		for i < len(groups) && groups[i].hidden do i += 1
 	}
 	return -1
+}
+
+// A filter item may represent a complete branch. A press outside
+// the checkbox toggles expansion, or checks a plain item.
+check_item :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	index: int,
+	title: string,
+	on: bool,
+	font: ^Font = nil,
+	mixed := false,
+	indent: f32 = 0,
+	branch := false,
+	expanded := false,
+	hint: ^string = nil,
+) -> Tree_Action {
+	checked := on
+	arrow := branch ? f32(16) : 0
+	body, action, over := tree_row(
+		ctx,
+		r,
+		index,
+		0,
+		false,
+		branch,
+		expanded,
+		&checked,
+		padding = 7 + max(0, indent - arrow),
+		style = .Plain,
+		mixed = mixed,
+		arrow = arrow,
+	)
+	p := &ctx.theme.palette
+	ink :=
+		on || mixed ? p[.Accent] : over || branch ? p[.Text] : p[.Secondary]
+	if label(ctx, body, title, ink, font) && over && hint != nil do hint^ = title
+	return action == .Select ? .Check : action
 }
