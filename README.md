@@ -106,7 +106,7 @@ main :: proc() {
 
 Keep the scroll offset in whole pixels. At row one million, the list is 48 million pixels tall and a 32-bit float can no longer distinguish adjacent pixels. `visible_rows` does the division in integers and returns a small floating-point offset for the first visible row.
 
-See [how we draw Archivist in one Vulkan call](https://archivist.over-yonder.tech/vulkan-and-odin?utm_source=github&utm_medium=organic-social&utm_campaign=skjar&utm_content=readme-renderer#raw-vulkan) for the renderer and [the browser’s draw loop](example/main.odin) for an example of custom rows alongside stock buttons.
+Read about [the Vulkan renderer in Archivist](https://archivist.over-yonder.tech/vulkan-and-odin?utm_source=github&utm_medium=organic-social&utm_campaign=skjar&utm_content=readme-renderer#raw-vulkan) or see how we put custom rows alongside stock buttons in [the browser’s draw loop](example/main.odin).
 
 ## ArcPLATO and Tinted Theming
 
