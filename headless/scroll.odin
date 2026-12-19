@@ -22,6 +22,7 @@ scroll_position :: proc(
 	limit: int,
 	height: f32,
 	over: bool,
+	wheel_delta: f32,
 ) -> int {
 	inp := ctx.input
 	target^ = clamp(target^, 0, limit)
@@ -51,9 +52,9 @@ scroll_position :: proc(
 		}
 	}
 	s.current = clamp(s.current, 0, f64(limit))
-	wheel := over && inp.scroll_y != 0 && !s.dragging
+	wheel := over && wheel_delta != 0 && !s.dragging
 	if wheel {
-		change := f64(inp.scroll_y) * 3 + s.carry
+		change := f64(wheel_delta) * 3 + s.carry
 		if change * (f64(target^) - s.current) < 0 do target^ = int(math.round(s.current))
 		delta := int(math.round(change))
 		s.carry = change - f64(delta)
@@ -126,35 +127,60 @@ scroll_area :: proc(
 	gutter: f32 = 17,
 	margin: f32 = 9,
 	minimum: f32 = 32,
+	axis: Axis = .Vertical,
 ) -> (
 	current: int,
 	bar: Scrollbar,
 ) {
-	limit := max(0, total - int(h))
+	vertical := axis == .Vertical
+	extent := vertical ? h : w
+	limit := max(0, total - int(extent))
 	over, _ := hit_rect(ctx, x, y, w, h)
-	current = scroll_position(ctx, s, target, limit, h, over)
-	if limit == 0 || h <= 2 * margin {
+	inp := ctx.input
+	wheel :=
+		vertical || inp.scroll_x == 0 ? inp.scroll_y : inp.scroll_x
+	current = scroll_position(
+		ctx,
+		s,
+		target,
+		limit,
+		extent,
+		over,
+		wheel,
+	)
+	if limit == 0 || extent <= 2 * margin {
 		s.dragging = false
 		return
 	}
-	track := f64(h - 2 * margin)
+	track := f64(extent - 2 * margin)
 	thumb := clamp(
-		track * f64(h) / f64(total),
+		track * f64(extent) / f64(total),
 		min(f64(minimum), track),
 		track,
 	)
 	run := track - thumb
-	start := f64(y + margin)
+	start := f64((vertical ? y : x) + margin)
 	position := run * f64(current) / f64(limit)
-	hover, hit := hit_rect(ctx, x + w - gutter, y, gutter, h)
+	bar_area :=
+		vertical ? Rect{x + w - gutter, y, gutter, h} : Rect{x, y + h - gutter, w, gutter}
+	hover, hit := hit_rect(
+		ctx,
+		bar_area.x,
+		bar_area.y,
+		bar_area.w,
+		bar_area.h,
+	)
+	press := vertical ? inp.press_y : inp.press_x
 	if hit {
 		s.dragging = true
-		offset := f64(ctx.input.press_y) - start - position
+		offset := f64(press) - start - position
 		s.grab =
 			offset >= 0 && offset <= thumb ? offset : thumb / 2
 	}
 	if s.dragging && run > 0 {
-		pointer := hit ? ctx.input.press_y : ctx.input.mouse_y
+		pointer :=
+			hit ? press : vertical ? inp.mouse_y : inp.mouse_x
+		if inp.mouse_released do pointer = vertical ? inp.release_y : inp.release_x
 		position = clamp(f64(pointer) - start - s.grab, 0, run)
 		current = int(math.round(position / run * f64(limit)))
 		target^, s.target, s.current, s.since, s.carry =

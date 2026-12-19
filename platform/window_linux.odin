@@ -1460,6 +1460,14 @@ handle_pointer_event :: proc(
 		_, _ = wl_read_u32(payload, &off) // time
 		btn, ok1 := wl_read_u32(payload, &off)
 		state, ok2 := wl_read_u32(payload, &off)
+		if ok1 &&
+		   ok2 &&
+		   btn == EVDEV_BTN_RIGHT &&
+		   state == WL_POINTER_BUTTON_PRESSED {
+			inp.context_x, inp.context_y =
+				inp.mouse_x, inp.mouse_y
+			inp.context_pressed, win.needs_redraw = true, true
+		}
 		if ok1 && ok2 && btn == EVDEV_BTN_LEFT {
 			pressed := state == WL_POINTER_BUTTON_PRESSED
 			if pressed && !inp.mouse_down {
@@ -1482,7 +1490,12 @@ handle_pointer_event :: proc(
 		_, _ = wl_read_u32(payload, &off) // time
 		axis, ok1 := wl_read_u32(payload, &off)
 		val, ok2 := wl_read_i32(payload, &off)
-		if ok1 && ok2 && axis == WL_POINTER_AXIS_VERTICAL {
+		if ok1 && ok2 && axis == WL_POINTER_AXIS_HORIZONTAL {
+			inp.scroll_x += f32(val) / 256.0
+			win.needs_redraw = true
+		} else if ok1 &&
+		   ok2 &&
+		   axis == WL_POINTER_AXIS_VERTICAL {
 			inp.scroll_y += f32(val) / 256.0
 			win.needs_redraw = true
 		}

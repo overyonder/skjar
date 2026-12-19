@@ -60,7 +60,12 @@ begin_frame :: proc(
 		ctx.input.press_y /= factor
 		ctx.input.release_x /= factor
 		ctx.input.release_y /= factor
-		if ctx.input.direct_scroll do ctx.input.scroll_y /= factor
+		ctx.input.context_x /= factor
+		ctx.input.context_y /= factor
+		if ctx.input.direct_scroll {
+			ctx.input.scroll_x /= factor
+			ctx.input.scroll_y /= factor
+		}
 	}
 	clear(&ctx.clips)
 	clear(&ctx.clip_stack)

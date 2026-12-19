@@ -404,3 +404,102 @@ table_header :: proc(
 	}
 	return
 }
+
+// Reserve the artwork aperture before requesting a texture.
+// Callers can draw a custom fallback while the tile is loading.
+thumbnail :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	title, detail: string,
+	selected: bool,
+	font: ^Font = nil,
+	small: ^Font = nil,
+	image: Glyph = {},
+) -> (
+	art: headless.Rect,
+	state: headless.Interaction,
+) {
+	state = card(ctx, r, selected)
+	p := &ctx.theme.palette
+	art = {
+		r.x + 10,
+		r.y + 9,
+		max(0, r.w - 20),
+		max(0, r.h - 69),
+	}
+	if image.w > 0 do fit_image(ctx, image, art.x, art.y, art.w, art.h)
+	row := headless.Rect{r.x + 12, r.y + r.h - 54, r.w - 24, 22}
+	label(
+		ctx,
+		row,
+		title,
+		selected || state.pressed ? p[.Accent] : p[.Text],
+		font,
+	)
+	row.y += 23
+	label(ctx, row, detail, p[.Secondary], small)
+	return
+}
+
+Thumbnail :: struct {
+	image:         Glyph,
+	title, detail: string,
+}
+
+thumbnail_grid :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	list: ^headless.List,
+	tiles: []Thumbnail,
+	cols: int,
+	stride := 192,
+	gap := f32(12),
+	font: ^Font = nil,
+	small: ^Font = nil,
+	keys := true,
+) -> (
+	picked: int,
+) {
+	picked = -1
+	assert(cols > 0 && stride > 0)
+	if keys && len(tiles) > 0 {
+		for key in headless.input_keys(ctx.input) {
+			at, moved := headless.destination(
+				key,
+				list.selected,
+				len(tiles),
+				max(1, int(r.h) / stride),
+				cols,
+			)
+			if moved {
+				list.selected = clamp(at, 0, len(tiles) - 1)
+				top := list.selected / cols * stride
+				list.scroll = clamp(
+					list.scroll,
+					min(top, top + stride - int(r.h)),
+					top,
+				)
+			}
+			if key == .Enter do picked = list.selected
+		}
+	}
+	v := rows(ctx, list, r, len(tiles), stride, cols)
+	a := v.area
+	headless.push_clip(ctx, a.x, a.y, a.w, a.h)
+	defer headless.pop_clip(ctx)
+	for i in v.first ..< v.end {
+		tile := &tiles[i]
+		_, state := thumbnail(
+			ctx,
+			row_rect(&v, i, gap),
+			tile.title,
+			tile.detail,
+			list.selected == i,
+			font,
+			small,
+			tile.image,
+		)
+		if state.pressed do picked, list.selected = i, i
+	}
+	return
+}

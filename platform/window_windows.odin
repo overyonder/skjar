@@ -200,7 +200,10 @@ window_proc :: proc "system" (
 	case w.WM_SETTINGCHANGE, w.WM_THEMECHANGED:
 		read_appearance(win)
 		win.needs_redraw = true
-	case w.WM_MOUSEMOVE, w.WM_LBUTTONDOWN, w.WM_LBUTTONUP:
+	case w.WM_MOUSEMOVE,
+	     w.WM_LBUTTONDOWN,
+	     w.WM_LBUTTONUP,
+	     w.WM_RBUTTONDOWN:
 		if input == nil do return 0
 		scale := pixel_scale(win)
 		x := f32(i16(u16(lp))) / scale
@@ -215,7 +218,10 @@ window_proc :: proc "system" (
 			w.TrackMouseEvent(&track)
 			input.mouse_inside = true
 		}
-		if msg == w.WM_LBUTTONDOWN {
+		if msg == w.WM_RBUTTONDOWN {
+			input.context_x, input.context_y = x, y
+			input.context_pressed = true
+		} else if msg == w.WM_LBUTTONDOWN {
 			w.SetCapture(hwnd)
 			input.press_x, input.press_y = x, y
 			input.press_ctrl = wp & w.MK_CONTROL != 0
@@ -232,10 +238,11 @@ window_proc :: proc "system" (
 		win.needs_redraw = true
 	case w.WM_CAPTURECHANGED:
 		if input != nil do input.mouse_down = false
-	case w.WM_MOUSEWHEEL:
+	case w.WM_MOUSEWHEEL, w.WM_MOUSEHWHEEL:
 		if input != nil {
 			delta := i16(u16(wp >> 16))
-			input.scroll_y -= f32(delta) * 10 / w.WHEEL_DELTA
+			if msg == w.WM_MOUSEHWHEEL do input.scroll_x += f32(delta) * 10 / w.WHEEL_DELTA
+			else do input.scroll_y -= f32(delta) * 10 / w.WHEEL_DELTA
 			input.direct_scroll =
 				abs(i32(delta)) < w.WHEEL_DELTA
 			input.ctrl_down = wp & w.MK_CONTROL != 0

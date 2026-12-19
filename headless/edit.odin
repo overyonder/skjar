@@ -1,5 +1,6 @@
 package headless
 
+import "core:slice"
 import "core:unicode/utf8"
 
 // All offsets are UTF-8 byte boundaries. Keep this state beside
@@ -7,6 +8,8 @@ import "core:unicode/utf8"
 Caret :: struct {
 	at, mark, first: int,
 	ready, dragging: bool,
+	view_end:        int,
+	view_width:      f32,
 }
 
 Entry :: enum {
@@ -29,6 +32,7 @@ pressed :: proc(input: ^Input, key: Key) -> bool {
 
 set_caret :: proc(c: ^Caret, at: int, selecting := false) {
 	c.at, c.ready = at, true
+	c.view_width = 0
 	if !selecting do c.mark = at
 }
 
@@ -87,6 +91,36 @@ word :: proc(s: string, i: int, forward: bool) -> int {
 	return at
 }
 
+// Offsets strictly after the replaced range shift together.
+// Only incoming bytes need to be searched for hard breaks.
+@(private)
+splice_lines :: proc(
+	lines: ^[dynamic]int,
+	a, b: int,
+	text: string,
+) {
+	first, _ := slice.binary_search(lines^[:], a + 1)
+	end := first
+	if a != b do end, _ = slice.binary_search(lines^[:], b + 1)
+	breaks := 0
+	for byte in transmute([]u8)text do if byte == '\n' do breaks += 1
+	before := len(lines^)
+	after := before + breaks - (end - first)
+	if after > before do resize(lines, after)
+	if first + breaks != end do copy(lines^[first + breaks:], lines^[end:before])
+	if after < before do resize(lines, after)
+	if breaks > 0 {
+		at := first
+		for byte, i in transmute([]u8)text {
+			if byte != '\n' do continue
+			lines^[at] = a + i + 1
+			at += 1
+		}
+	}
+	delta := a + len(text) - b
+	if delta != 0 do for &offset in lines^[first + breaks:] do offset += delta
+}
+
 // Replace atomically. A full field never loses a selection
 // merely because the replacement would not fit.
 replace :: proc(
@@ -94,10 +128,12 @@ replace :: proc(
 	used: ^int,
 	c: ^Caret,
 	text: string,
+	lines: ^[dynamic]int = nil,
 ) -> bool {
 	a, b := selection(c)
 	next := used^ - (b - a) + len(text)
 	if next > len(buf) do return false
+	if lines != nil do splice_lines(lines, a, b, text)
 	if b != a + len(text) do copy(buf[a + len(text):], buf[b:used^])
 	copy(buf[a:], text)
 	for i in next ..< used^ do buf[i] = 0
@@ -137,6 +173,7 @@ edit_input :: proc(
 	used: ^int,
 	c: ^Caret,
 	kind: Entry = .Text,
+	lines: ^[dynamic]int = nil,
 ) -> (
 	result: Edit,
 ) {
@@ -153,6 +190,11 @@ edit_input :: proc(
 			result.cancelled = true
 			return
 		case .Tab:
+			if kind == .Multiline && !ctrl {
+				if replace(buf, used, c, "    ", lines) do result.changed = true
+				else do result.full = true
+				continue
+			}
 			result.submitted = true
 			return
 		case .Enter:
@@ -160,18 +202,18 @@ edit_input :: proc(
 				result.submitted = true
 				return
 			}
-			if replace(buf, used, c, "\n") do result.changed = true
+			if replace(buf, used, c, "\n", lines) do result.changed = true
 			else do result.full = true
 			continue
 		case .A:
 			if ctrl do c.mark, c.at = 0, len(s)
 			continue
 		case .Home:
-			if kind == .Multiline && !ctrl {
+			if lines != nil && !ctrl {
 				for at > 0 && s[at - 1] != '\n' do at -= 1
 			} else do at = 0
 		case .End:
-			if kind == .Multiline && !ctrl {
+			if lines != nil && !ctrl {
 				for at < len(s) && s[at] != '\n' do at += 1
 			} else do at = len(s)
 		case .Left, .Right:
@@ -187,7 +229,7 @@ edit_input :: proc(
 				else do c.mark = forward ? right(s, at) : left(s, at)
 			}
 			if c.mark != c.at {
-				replace(buf, used, c, "")
+				replace(buf, used, c, "", lines)
 				result.changed = true
 			}
 			continue
@@ -201,7 +243,7 @@ edit_input :: proc(
 	if kind == .Integer || kind == .Decimal {
 		if !numeric(string(buf[:used^]), text, c, kind) do return
 	}
-	if replace(buf, used, c, text) do result.changed = true
+	if replace(buf, used, c, text, lines) do result.changed = true
 	else do result.full = true
 	return
 }
@@ -219,6 +261,7 @@ search_keys :: proc(
 	   input.ctrl_down && pressed(input, .F) {
 		focus^, result.handled = true, true
 		set_caret(c, used^)
+		if input.ctrl_down do c.mark = 0
 		return
 	}
 	if !focus^ do return
@@ -231,6 +274,7 @@ search_keys :: proc(
 	}
 	return
 }
+
 // Bytewise ASCII case folding for picker labels and paths.
 // Keep non-ASCII bytes intact, as in the input snapshot.
 matches :: proc(value, query: string) -> bool {

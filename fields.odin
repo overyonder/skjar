@@ -134,7 +134,7 @@ entry :: proc(
 	a.w -= reserve
 	state = headless.pressable(ctx, a.x, a.y, a.w, a.h)
 	if !enabled do state.pressed = false
-	state.focused = focus && enabled
+	state.focused = (focus || state.pressed) && enabled
 	p := &ctx.theme.palette
 	push_rect(
 		ctx,
@@ -182,32 +182,58 @@ entry_content :: proc(
 	mask := kind == .Password
 	headless.sync_caret(c, value)
 	end := focus ? c.at : len(value)
-	first := entry_start(ctx, font, value[:end], r.w - 3, mask)
+	first := c.first
+	if c.view_width != r.w || c.view_end != end {
+		first = entry_start(
+			ctx,
+			font,
+			value[:end],
+			r.w - 3,
+			mask,
+		)
+	}
 	if focus {
 		d := headless.drag(ctx, r, &c.dragging)
 		if d.active {
-			if !d.started do first = min(first, c.first)
+			if !d.started && d.x < r.x && first > 0 {
+				_, n := utf8.decode_last_rune(value[:first])
+				first -= n
+				ctx.animating = true
+			}
 			at :=
 				first +
 				entry_hit(
 					ctx,
 					font,
 					value[first:],
-					clamp(d.x - r.x, 0, r.w),
+					clamp(d.x - r.x, 0, max(0, r.w - 2)),
 					mask,
 				)
+			if !d.started &&
+			   d.x >= r.x + r.w &&
+			   at < len(value) {
+				_, n := utf8.decode_rune(value[at:])
+				at += n
+				first = entry_start(
+					ctx,
+					font,
+					value[:at],
+					r.w - 3,
+					mask,
+				)
+				ctx.animating = true
+			}
 			headless.set_caret(
 				c,
 				at,
 				!d.started || ctx.input.shift_down,
 			)
-			ctx.animating |=
-				c.dragging && (d.x < r.x || d.x >= r.x + r.w)
+			end = at
 		}
 	} else {
 		c.dragging = false
 	}
-	c.first = first
+	c.first, c.view_width, c.view_end = first, r.w, end
 	if value == "" && hint != "" do label(ctx, r, hint, ctx.theme.palette[.Muted], font)
 	cut := entry_line(
 		ctx,

@@ -281,3 +281,92 @@ independent_frames :: proc(t: ^testing.T) {
 		)
 	}
 }
+
+// Incrementally editing a document must give the same line
+// offsets as opening the result afresh, including when a full
+// buffer rejects a replacement or a selection spans newlines.
+@(test)
+text_index_roundtrip :: proc(t: ^testing.T) {
+	area, reference: Text_Area
+	defer destroy_text_area(&area)
+	defer destroy_text_area(&reference)
+	buf: [4096]u8
+	used := 0
+	index_text(&area, "")
+	c := &area.caret
+	for &scheme, i in TINTED {
+		line := i % len(area.starts)
+		start := area.starts[line]
+		if i % 7 == 0 {
+			headless.set_caret(c, start)
+			headless.set_caret(
+				c,
+				line_end(
+					&area,
+					min(line + 1, len(area.starts) - 1),
+				),
+				true,
+			)
+		} else if i % 5 == 0 {
+			headless.set_caret(c, line_end(&area, line))
+		} else do headless.set_caret(c, start)
+		input := headless.Input{}
+		input.text_len = u8(
+			copy(
+				input.text_buf[:],
+				i % 4 == 0 ? "Skjár\nÆgir\n" : scheme.name,
+			),
+		)
+		if i % 3 == 0 do input.keys[0], input.key_count = .Enter, 1
+		if i % 5 == 0 do input.keys[0], input.key_count = .Backspace, 1
+		headless.edit_input(
+			&input,
+			buf[:],
+			&used,
+			c,
+			.Multiline,
+			&area.starts,
+		)
+		index_text(&reference, string(buf[:used]))
+		if !testing.expect(t, len(area.starts) == len(reference.starts)) do return
+		for at, j in area.starts do if !testing.expect(t, at == reference.starts[j]) do return
+	}
+}
+
+// An equal-length password produces the same visible geometry
+// for every input, including selection and caret placement.
+@(test)
+masked_atlas :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+	win := platform.Window {
+		width  = 640,
+		height = 480,
+		scale  = 120,
+	}
+	input: headless.Input
+	sample: [dynamic]gpu.UI_Quad
+	defer delete(sample)
+	for value, i in ([?]string{"abcdef", "Skjár!", "Æ ø Ð!", "123456"}) {
+		begin_frame(&ctx, &win, &input)
+		c: headless.Caret
+		headless.set_caret(&c, 0)
+		headless.set_caret(&c, len(value), true)
+		entry(
+			&ctx,
+			{10, 10, 160, 42},
+			value,
+			true,
+			&c,
+			kind = .Password,
+		)
+		if i == 0 do append(&sample, ..ctx.quads[:])
+		if !testing.expect(t, len(ctx.quads) == len(sample) && len(sample) > 6) do return
+		for q, j in ctx.quads do if !testing.expect(t, q == sample[j]) do return
+	}
+}

@@ -91,3 +91,56 @@ Columns :: struct($C: typeid) {
 	x, width:       [C]f32,
 	previous, next: int,
 }
+
+// The caller supplies each width. A row wraps immediately on
+// overflow without revisiting earlier siblings.
+Flow :: struct {
+	area:                 Rect,
+	height, gap_x, gap_y: f32,
+	x, y:                 f32,
+}
+
+flow :: proc(
+	area: Rect,
+	height: f32,
+	gap_x, gap_y: f32,
+) -> Flow {
+	return {area, height, gap_x, gap_y, area.x, area.y}
+}
+
+place :: proc(f: ^Flow, width: f32) -> Rect {
+	w := clamp(width, 0, f.area.w)
+	if f.x > f.area.x && f.x + w > f.area.x + f.area.w {
+		f.y += f.height + f.gap_y
+		f.x = f.area.x
+	}
+	r := Rect{f.x, f.y, w, f.height}
+	f.x += w + f.gap_x
+	return r
+}
+
+// A drawer takes its fixed bounds from the outside edge.
+// Use the remaining box for a sibling, or as a clip over
+// the original layout for an overlay.
+partition :: proc(
+	r: Rect,
+	axis: Axis,
+	size: f32,
+	last := false,
+) -> (
+	pane, rest: Rect,
+) {
+	pane, rest = r, r
+	if axis == .Horizontal {
+		pane.w = clamp(size, 0, r.w)
+		rest.w -= pane.w
+		if last do pane.x += rest.w
+		else do rest.x += pane.w
+	} else {
+		pane.h = clamp(size, 0, r.h)
+		rest.h -= pane.h
+		if last do pane.y += rest.h
+		else do rest.y += pane.h
+	}
+	return
+}
