@@ -290,3 +290,82 @@ layer_routing :: proc(t: ^testing.T) {
 		f.input.scroll_y != 0,
 	)
 }
+
+// Compare sparse random access and forward traversal with a materialised
+// depth-first walk under every combination of folds and path filters.
+@(test)
+tree_roundtrip :: proc(t: ^testing.T) {
+	Level  :: enum {
+		Folder,
+		Group,
+	}
+	bounds :: proc(
+		fanout: int,
+		level: Level,
+		id: int,
+	) -> (
+		int,
+		int,
+	) {
+		return id * fanout, (id + 1) * fanout
+	}
+	tree: Tree(Level)
+	defer destroy_tree(&tree)
+	visible: [3][dynamic]u32
+	defer for ids in visible do delete(ids)
+	for mask in 0 ..< 64 {
+		// Two folders with two groups each.
+		for &level, d in tree.open {
+			clear(&level)
+			for id in 0 ..< (2 << uint(d)) {
+				if mask & (1 << uint((id + 2 * d))) != 0 do append(&level, id)
+			}
+		}
+		for filter in 0 ..< 256 {
+			for &ids, depth in visible {
+				clear(&ids)
+				span := 4 >> uint(depth)
+				for id in 0 ..< (2 << uint(depth)) {
+					if (filter >> uint((id * span))) & ((1 << uint(span)) - 1) != 0 do append(&ids, u32(id))
+				}
+			}
+			index_tree(
+				&tree,
+				2,
+				2,
+				bounds,
+				filter == 255 ? nil : visible[:],
+			)
+			cursor := -1
+			expected: [14][3]int
+			count := 0
+			for folder in 0 ..< 2 {
+				if (filter >> uint((folder * 4))) & 15 == 0 do continue
+				root := count
+				expected[count] = {0, folder, -1}
+				count += 1
+				if mask & (1 << uint(folder)) == 0 do continue
+				for group in 2 * folder ..< 2 * folder + 2 {
+					if (filter >> uint((group * 2))) & 3 == 0 do continue
+					parent := count
+					expected[count] = {1, group, root}
+					count += 1
+					if mask & (1 << uint((group + 2))) == 0 do continue
+					for leaf in 2 * group ..< 2 * group + 2 {
+						if filter & (1 << uint(leaf)) == 0 do continue
+						expected[count] = {2, leaf, parent}
+						count += 1
+					}
+				}
+			}
+			if !testing.expect(t, tree.count == count) do return
+			for e, i in expected[:count] {
+				d, id, p := tree_at(&tree, i, &cursor)
+				if !testing.expect(t, e == [3]int{d, id, p}) do return
+				back := count - 1 - i
+				d, id, p = tree_at(&tree, back)
+				if !testing.expect(t, expected[back] == [3]int{d, id, p}) do return
+			}
+		}
+	}
+}

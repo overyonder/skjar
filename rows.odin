@@ -682,3 +682,81 @@ scroll_page :: proc(
 	if f32(total) > r.h do width = max(0, width - SCROLL_W)
 	return {r.x, r.y - f32(offset), width, f32(total)}
 }
+
+// Ask the model only for the headings visible in the contents rail.
+// Return the clicked section so the caller can unfold it before jumping.
+section_map :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	nav: ^headless.Section_Map,
+	list: ^headless.List,
+	groups: []headless.Section,
+	layout: ^headless.Section_Layout,
+	limit: int,
+	source: $T,
+	$title: proc(
+		data: T,
+		s: headless.Section,
+		width: f32,
+	) -> string,
+	font: ^Font = nil,
+	hint: ^string = nil,
+	stride := 30,
+) -> int {
+	if layout.shown == 0 do return -1
+	active := headless.follow_heading(
+		ctx,
+		nav,
+		list,
+		groups,
+		layout,
+		r,
+		limit,
+		stride,
+	)
+	view := rows(
+		ctx,
+		&nav.list,
+		r,
+		layout.shown,
+		stride,
+		reserve = true,
+	)
+	if view.first >= view.end do return -1
+	headless.push_clip(ctx, r.x, r.y, r.w, r.h)
+	defer headless.pop_clip(ctx)
+	p := &ctx.theme.palette
+	i := headless.heading_index(groups, view.first + 1)
+	for number in view.first ..< view.end {
+		s := groups[i]
+		on := number + 1 == active
+		cell := row_rect(&view, number)
+		state := row(
+			ctx,
+			headless.inset(cell, 0, 1),
+			number + 1,
+			on,
+		)
+		if on do push_rect(ctx, cell.x, cell.y + 5, 3, cell.h - 10, p[.Accent], 2)
+		left := cell.x + 12 + min(70, f32(s.indent) * 13)
+		if s.folded {
+			chevron(
+				ctx,
+				left,
+				cell.y + cell.h * 0.5 - 5,
+				on ? p[.Accent] : p[.Secondary],
+			)
+			left += 13
+		}
+		room := cell.x + cell.w - left - 7
+		tone :=
+			on ? p[.Accent] : state.hovered || s.after != 0 ? p[.Text] : p[.Secondary]
+		name := title(source, s, max(1, room))
+		if label(ctx, {left, cell.y, room, cell.h}, name, tone, font) && state.hovered && hint != nil do hint^ = name
+		if state.pressed do return i
+		if number + 1 == view.end do break
+		i = s.folded && s.after != 0 ? s.after : i + 1
+		for i < len(groups) && groups[i].hidden do i += 1
+	}
+	return -1
+}

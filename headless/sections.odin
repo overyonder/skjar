@@ -1,5 +1,7 @@
 package headless
 
+import "core:math"
+
 // A section covers [first,end) in the caller's flat item array.
 // Parents precede children. No retained controls or row copies.
 Section :: struct {
@@ -325,4 +327,66 @@ move_grid :: proc(
 		s.first + (target - grid_start(g, s)) * g.cols + column,
 		s.end - 1,
 	)
+}
+
+// Keep a contents rail in sync with a scrolling list. Jumping does
+// not change selection, and following yields to manual scrolling.
+Section_Map :: struct {
+	list:                      List,
+	active, jump, destination: int,
+}
+
+jump_to_heading :: proc(
+	ctx: ^Frame,
+	nav: ^Section_Map,
+	list: ^List,
+	s: Section,
+	g: ^Section_Layout,
+	height, limit: int,
+) {
+	scroll_to(
+		ctx,
+		&list.motion,
+		&list.scroll,
+		heading_offset(s, g.heading, limit),
+		g.total,
+		height,
+	)
+	nav.jump, nav.destination = int(s.number), list.scroll
+}
+
+follow_heading :: proc(
+	ctx: ^Frame,
+	nav: ^Section_Map,
+	list: ^List,
+	groups: []Section,
+	g: ^Section_Layout,
+	r: Rect,
+	limit, stride: int,
+) -> int {
+	if g.shown == 0 do return 0
+	if nav.destination != list.scroll || nav.jump > g.shown do nav.jump = 0
+	active := nav.jump
+	if active == 0 do active = current_heading(groups, int(math.round(list.motion.current)), g.heading, limit)
+	pointing, _ := hit_rect(ctx, r.x, r.y, r.w, r.h)
+	if active > 0 &&
+	   active != nav.active &&
+	   !nav.list.motion.dragging &&
+	   !pointing {
+		nav.active = active
+		top := (active - 1) * stride
+		if top < nav.list.scroll ||
+		   top + stride > nav.list.scroll + int(r.h) {
+			target := top - (int(r.h) - stride) / 2
+			scroll_to(
+				ctx,
+				&nav.list.motion,
+				&nav.list.scroll,
+				target,
+				g.shown * stride,
+				int(r.h),
+			)
+		}
+	}
+	return active
 }
