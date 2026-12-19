@@ -220,3 +220,31 @@ plot :: proc(
 		x, y = nx, ny
 	}
 }
+
+// Two fractions share one track, leaving the unclassified portion visible.
+balance_bar :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	positive, negative: f32,
+) {
+	if r.w <= 0 || r.h <= 0 do return
+	p := &ctx.theme.palette
+	radius := min(r.w, r.h) * 0.5
+	push_rect(ctx, r.x, r.y, r.w, r.h, p[.Border], radius)
+	lo := negative > 0 ? radius : 0
+	left :=
+		positive > 0 ? clamp(positive * r.w, radius, r.w - lo) : 0
+	if left > 0 do push_rect(ctx, r.x, r.y, left, r.h, p[.Confirmed], radius)
+	if negative > 0 {
+		width := clamp(negative * r.w, radius, r.w - left)
+		push_rect(
+			ctx,
+			r.x + r.w - width,
+			r.y,
+			width,
+			r.h,
+			p[.Excluded],
+			radius,
+		)
+	}
+}
