@@ -9,7 +9,7 @@ text_width :: #force_inline proc(
 	font: ^Font = nil,
 ) -> f32 {
 	return(
-		font == nil ? measure_text(ctx.font, text) : measure_line(font, text) \
+		text == "" ? 0 : font == nil ? measure_text(ctx.font, text) : measure_line(font, text) \
 	)
 }
 
@@ -161,6 +161,7 @@ card :: proc(
 	selected := false,
 	id: u64 = 0,
 	radius := f32(6),
+	fill: Tag = .Panel,
 ) -> headless.Interaction {
 	state := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
 	p := &ctx.theme.palette
@@ -169,7 +170,7 @@ card :: proc(
 		ctx,
 		r.x,
 		r.y,
-		p[.Panel],
+		p[fill],
 		state.hovered,
 		on,
 		p[.Hover],
@@ -184,7 +185,7 @@ card :: proc(
 		bg,
 		radius,
 		1,
-		on || state.focused ? p[.Accent] : p[.Border],
+		on || state.focused || state.hovered ? p[.Accent] : p[.Border],
 	)
 	return state
 }
