@@ -26,7 +26,7 @@ Run `odin run skjar/example -- --widgets` to open [the gallery](example/widgets.
 
 ![Skjár’s waveform controls, calendar and time picker](.github/widgets.png)
 
-The widgets share one Vulkan draw. To time a full redraw of 576 controls, run `odin run skjar/bench -o:speed -define:PROFILE_UI=true` on a Wayland display at 144 Hz or faster with at least 1440 × 900 pixels. Add `-define:SKJAR_MIXED=true` to exercise twelve kinds of controls, including plots, range sliders and spinners. Both runs disable allocations inside the widget loop after 72 frames and report CPU time, time to the GPU fence and the gaps between presentations.
+All the widgets share one Vulkan draw. [Time 576 controls on your GPU](#run-the-tests).
 
 ## Minimal example
 
@@ -58,7 +58,7 @@ draw :: proc(
     ) {
         count^ += 1
     }
-    s := fmt.tprint("Count ", count^)
+    s := fmt.tprint("Count", count^)
     ink := ctx.theme.palette[.Text]
     skjar.push_text(ctx, 24, 84, s, ink)
 }
@@ -79,7 +79,7 @@ draw :: proc(ctx: ^skjar.Context, count: ^int) {
     if skjar.button(ctx, a.x, a.y, a.w, 40, "Add one", id = 1) {
         count^ += 1
     }
-    message := fmt.tprint("You pressed the button ", count^, " times.")
+    message := fmt.tprintf("The current count is %d.", count^)
     block := skjar.wrap(ctx, message, b.w)
     y := b.y + 18
     skjar.paragraph(ctx, b.x, &y, block, ctx.theme.palette[.Text])
@@ -150,6 +150,8 @@ For Nord, call `skjar.use_preset(&ctx.theme, "base16/nord", false)` in `draw`. T
 
 We used Odin `dev-2026-12`. Inside the `skjar` directory, run `odin test headless -o:speed` and `odin test . -o:speed`. The tests cover scrolling and selection at different zoom levels, keyboard and pointer input across two windows, and text contrast across the Tinted themes.
 
-On a Wayland display with presentation feedback, at least 1440 × 900 logical pixels and a refresh rate above 144 Hz, run `odin run bench -o:speed -define:PROFILE_UI=true`. The [benchmark](bench) redraws 576 controls for 2,880 frames. It measures CPU time to build the frame, elapsed time from frame start until the GPU fence signals, and the interval between compositor presentations. A discarded frame or a sample over 1/144 second fails the run.
+On a Wayland display with presentation feedback, use at least 1440 × 900 logical pixels at 144 Hz or faster. From the Skjár directory, run `odin run bench -o:speed -define:PROFILE_UI=true`. Add `-define:SKJAR_MIXED=true` for twelve kinds of controls, including plots, range sliders and spinners.
+
+Both [benchmarks](bench) redraw 576 controls for 2,880 frames and disable allocations in the widget loop after 72 frames. They measure CPU time to build the frame, elapsed time from frame start until the GPU fence signals and the interval between presentations. A discarded frame or a sample over 1/144 second fails the run.
 
 [Skjár licence](LICENSE) · [Tinted Theming licence](tinted.odin) · [DejaVu Sans Mono licence](fonts/LICENSE)
