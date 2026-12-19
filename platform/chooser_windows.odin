@@ -11,7 +11,8 @@ File_Chooser :: struct {
 	window:           ^Window,
 	worker:           ^thread.Thread,
 	dir, path, issue: string,
-	folder:           bool,
+	mode:             Chooser_Mode,
+	suggested:        string,
 	cancel:           w.HWND,
 	closing, ready:   u32,
 }
@@ -40,7 +41,7 @@ pick_dialog :: proc(p: ^File_Chooser) -> string {
 
 	d: ^w.IFileDialog
 	if w.CoCreateInstance(
-		   w.CLSID_FileOpenDialog,
+		   p.mode == .Save_File ? w.CLSID_FileSaveDialog : w.CLSID_FileOpenDialog,
 		   nil,
 		   w.CLSCTX_INPROC_SERVER,
 		   w.IID_IFileDialog,
@@ -56,8 +57,15 @@ pick_dialog :: proc(p: ^File_Chooser) -> string {
 		w.FOS_FORCEFILESYSTEM |
 		w.FOS_NOCHANGEDIR |
 		w.FOS_PATHMUSTEXIST
-	if p.folder do options |= w.FOS_PICKFOLDERS
-	else do options |= w.FOS_FILEMUSTEXIST
+	switch p.mode {
+	case .Open_Folder:
+		options |= w.FOS_PICKFOLDERS
+	case .Open_File:
+		options |= w.FOS_FILEMUSTEXIST
+	case .Save_File:
+		options |= w.FOS_OVERWRITEPROMPT
+		if p.suggested != "" && d.SetFileName(d, w.utf8_to_wstring(p.suggested)) < 0 do return NO_CHOOSER
+	}
 	if d.SetOptions(d, options) < 0 do return NO_CHOOSER
 	if p.dir != "" {
 		item: ^w.IShellItem
@@ -133,10 +141,13 @@ open_chooser :: proc(
 	p: ^File_Chooser,
 	win: ^Window,
 	dir: string,
-	folder: bool,
+	mode: Chooser_Mode,
+	suggested := "",
 ) -> string {
 	close_chooser(p)
-	p.window, p.dir, p.folder = win, strings.clone(dir), folder
+	if strings.contains_any(dir, "\x00\r\n") || strings.contains_any(suggested, "/\\\x00\r\n") do return "Enter a valid file name."
+	p.window, p.dir, p.mode = win, strings.clone(dir), mode
+	p.suggested = strings.clone(suggested)
 	p.worker = thread.create_and_start_with_poly_data(
 		p,
 		choose_path,
@@ -154,6 +165,7 @@ close_chooser :: proc(p: ^File_Chooser) {
 	}
 	delete(p.path)
 	delete(p.dir)
+	delete(p.suggested)
 	p^ = {}
 }
 

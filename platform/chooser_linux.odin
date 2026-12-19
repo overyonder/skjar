@@ -111,17 +111,19 @@ close_chooser :: proc(p: ^File_Chooser) {
 	p^ = {}
 }
 
-// Match the exact request before calling OpenFile. A fast reply
+// Match the exact request before calling the portal. A fast reply
 // may already be queued when the method returns its handle.
 open_chooser :: proc(
 	p: ^File_Chooser,
 	win: ^Window,
 	dir: string,
-	folder: bool,
+	mode: Chooser_Mode,
+	suggested := "",
 ) -> (
 	issue: string,
 ) {
 	close_chooser(p)
+	if strings.contains_any(dir, "\x00\r\n") || strings.contains_any(suggested, "/\\\x00\r\n") do return "Enter a valid file name."
 	bus := win.appearance.bus
 	name: cstring
 	if bus == nil ||
@@ -146,8 +148,9 @@ open_chooser :: proc(
 	)
 	if len(target) >= len(p.request) do return NO_CHOOSER
 	copy(p.request[:], target)
+	save := mode == .Save_File
 	title :=
-		folder ? cstring("Choose a folder") : cstring("Choose a file")
+		save ? cstring("Save as") : mode == .Open_Folder ? cstring("Choose a folder") : cstring("Choose a file")
 	msg: rawptr
 	if sd_bus_message_new_method_call(
 		   bus,
@@ -155,7 +158,7 @@ open_chooser :: proc(
 		   PORTAL,
 		   PORTAL_PATH,
 		   CHOOSER,
-		   "OpenFile",
+		   save ? cstring("SaveFile") : cstring("OpenFile"),
 	   ) <
 	   0 {
 		return NO_CHOOSER
@@ -175,16 +178,18 @@ open_chooser :: proc(
 	   sd_bus_message_open_container(msg, 'a', "{sv}") < 0 ||
 	   sd_bus_message_append(
 		   msg,
-		   "{sv}{sv}",
+		   "{sv}",
 		   cstring("handle_token"),
 		   cstring("s"),
 		   id,
-		   cstring("directory"),
-		   cstring("b"),
-		   i32(folder),
 	   ) <
 		   0 {
 		return NO_CHOOSER
+	}
+	if save {
+		if suggested != "" && sd_bus_message_append(msg, "{sv}", cstring("current_name"), cstring("s"), strings.clone_to_cstring(suggested)) < 0 do return NO_CHOOSER
+	} else if mode == .Open_Folder {
+		if sd_bus_message_append(msg, "{sv}", cstring("directory"), cstring("b"), i32(1)) < 0 do return NO_CHOOSER
 	}
 	if dir != "" {
 		bytes := strings.clone_to_cstring(dir)

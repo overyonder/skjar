@@ -11,9 +11,14 @@ import "../headless"
 // Vulkan loader dynamic library name for the target OS.
 VULKAN_LOADER_LIB :: _VULKAN_LOADER_LIB
 
-/*
-Failure reason returned by `open_window`.
-*/
+// Native pickers return a path. The caller opens or creates the file.
+Chooser_Mode :: enum {
+	Open_File,
+	Open_Folder,
+	Save_File,
+}
+
+// Failure reason returned by open_window.
 Window_Error :: enum u8 {
 	None,              // window opened and configured cleanly
 	No_Display_Server, // no display specified or available
