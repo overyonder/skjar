@@ -1,5 +1,6 @@
 package skjar
 
+import "core:math"
 import "gpu"
 import "headless"
 
@@ -97,4 +98,31 @@ push_mask :: proc(
 			flags = gpu.QUAD_FLAG_GLYPH,
 		},
 	)
+}
+
+fit_image :: proc(
+	ctx: ^Context,
+	g: Glyph,
+	x, y, w, h: f32,
+	turns := 0,
+	opacity := u8(255),
+	fill := false,
+) {
+	if g.w <= 0 || g.h <= 0 || w <= 0 || h <= 0 do return
+	iw, ih := g.w, g.h
+	if turns & 1 != 0 do iw, ih = ih, iw
+	k := fill ? max(w / iw, h / ih) : min(w / iw, h / ih)
+	sw, sh := math.round(iw * k), math.round(ih * k)
+	if fill do headless.push_clip(&ctx.frame, x, y, w, h)
+	push_image(
+		ctx,
+		g,
+		x + (w - sw) / 2,
+		y + (h - sh) / 2,
+		sw,
+		sh,
+		turns,
+		opacity,
+	)
+	if fill do headless.pop_clip(&ctx.frame)
 }

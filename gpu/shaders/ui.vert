@@ -32,14 +32,10 @@ layout(location = 6) out vec2      out_shape;
 layout(location = 7) flat out uint out_clip_index;
 layout(location = 8) flat out uint out_flags;
 
-// Two clockwise triangles covering [0, 1] x [0, 1].
-const vec2 CORNERS[6] = vec2[](
-	vec2(0.0, 0.0),
-	vec2(1.0, 0.0),
-	vec2(1.0, 1.0),
-	vec2(0.0, 0.0),
-	vec2(1.0, 1.0),
-	vec2(0.0, 1.0)
+// A clockwise strip with the shared diagonal from (0,0) to (1,1).
+const vec2 CORNERS[4] = vec2[](
+	vec2(1.0, 0.0), vec2(1.0, 1.0),
+	vec2(0.0, 0.0), vec2(0.0, 1.0)
 );
 
 vec4 unpack_srgb_rgba(uint packed) {

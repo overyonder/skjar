@@ -218,9 +218,10 @@ push_text :: proc(
 	text: string,
 	color_hex: u32,
 	max_w: f32 = 0,
+	more := false,
 ) {
 	font := ctx.font
-	if font == nil || len(text) == 0 {
+	if font == nil || len(text) == 0 && !more {
 		return
 	}
 
@@ -238,30 +239,36 @@ push_text :: proc(
 
 	// Only a clipped label needs an ellipsis. Stop decoding at
 	// the first rune outside the box, even for a very long path.
-	cut, cut_x := 0, x
+	dots := fit >= (more ? 3 : 4)
+	cut, cut_x := -1, x
+	truncated := more
 	for ch in text {
 		if fit == 0 {
-			if max_w >= 4 * cw {
-				resize(&ctx.quads, cut)
-				for _ in 0 ..< 3 {
-					emit_glyph(
-						ctx,
-						font,
-						'.',
-						cut_x,
-						base_y,
-						col,
-						clip_idx,
-					)
-					cut_x += cw
-				}
-			}
-			return
+			truncated = true
+			break
 		}
 		if fit == 3 do cut, cut_x = len(ctx.quads), pen_x
 		emit_glyph(ctx, font, ch, pen_x, base_y, col, clip_idx)
 		pen_x += cw
 		fit -= 1
+	}
+	if truncated && dots {
+		if cut >= 0 {
+			resize(&ctx.quads, cut)
+			pen_x = cut_x
+		}
+		for _ in 0 ..< 3 {
+			emit_glyph(
+				ctx,
+				font,
+				'.',
+				pen_x,
+				base_y,
+				col,
+				clip_idx,
+			)
+			pen_x += cw
+		}
 	}
 }
 

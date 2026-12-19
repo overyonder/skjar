@@ -1,8 +1,12 @@
 package skjar
 
 import "core:encoding/endian"
+import "core:encoding/hex"
 import "core:math"
 import "core:mem"
+import "core:strconv"
+import "core:strings"
+import "core:unicode"
 import "core:unicode/utf8"
 
 // --- Embedded face --------------------------------------------
@@ -459,6 +463,53 @@ write_coverage :: proc(
 			pixels[y * ATLAS_WIDTH + x] = u8(
 				min(abs(winding) * (255.0 / SAMPLES), 255),
 			)
+		}
+	}
+}
+
+// The fallback is supplied as one bit per pixel. Keep only the
+// code points present in the mapped strings and absent in DejaVu.
+bake_fallback :: proc(
+	font: ^Font,
+	atlas: ^Atlas,
+	data: string,
+	used: []bool,
+	scale: f32,
+) {
+	src := data
+	for line in strings.split_iterator(&src, "\n") {
+		if line == "" do continue
+		number, _, bits := strings.partition(line, ":")
+		code, ok := strconv.parse_uint(number, 16)
+		assert(ok && code < uint(len(used)))
+		if code < 256 || code >= uint(len(used)) || !used[code] || rune(code) in font.extended do continue
+		buffer: [32]u8
+		pixels, valid := hex.decode_into_buffer(
+			transmute([]u8)bits,
+			buffer[:],
+		)
+		assert(valid)
+		w := len(pixels) / 2
+		offset :=
+			unicode.is_nonspacing_mark(rune(code)) ? f32(w) : 0
+		glyph, at := place_glyph(atlas, w, 16, -offset, -13)
+		for value, i in pixels {
+			y := 8 * i / w
+			x := 8 * i % w
+			for j in 0 ..< 8 {
+				if value & (u8(128) >> uint(j)) != 0 {
+					atlas.pixels[at + y * ATLAS_WIDTH + x + j] = 255
+				}
+			}
+		}
+		// Unifont is a fixed bitmap. Preserve its logical size.
+		glyph.w = math.round(glyph.w * scale)
+		glyph.h = math.round(glyph.h * scale)
+		glyph.off_x *= scale
+		glyph.off_y *= scale
+		font.extended[rune(code)] = Letter {
+			glyph,
+			f32(w) - offset,
 		}
 	}
 }

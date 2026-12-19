@@ -626,3 +626,119 @@ chip :: proc(
 	)
 	return state
 }
+
+slider :: proc(
+	ctx: ^Context,
+	x, y, w: f32,
+	fraction: f32,
+	grab: bool,
+) -> (
+	value: f32,
+	changed: bool,
+) {
+	k := clamp(fraction, 0, 1)
+	if w <= 0 do return k, false
+	over, hit := headless.hit_rect(&ctx.frame, x, y - 9, w, 21)
+	push_rect(ctx, x, y, w, 4, ctx.theme.palette[.Border], 2)
+	push_rect(
+		ctx,
+		x,
+		y,
+		w * k,
+		4,
+		ctx.theme.palette[.Accent],
+		2,
+	)
+	if over || grab do push_rect(ctx, x + w * k - 5, y - 3, 10, 10, ctx.theme.palette[.Accent], 5)
+	if hit || grab || over && ctx.input.mouse_pressed do return clamp((ctx.input.mouse_x - x) / w, 0, 1), true
+	return k, false
+}
+
+
+// Compose a label with a value, disclosure or switch. No nested
+// layout, per-row clip or allocation. The parent specifies the row.
+Accessory :: enum {
+	Value,
+	More,
+	Switch,
+}
+
+option :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	font, small: ^Font,
+	title, detail: string,
+	accessory: Accessory = .Value,
+	on := false,
+	enabled := true,
+) -> headless.Interaction {
+	p := &ctx.theme.palette
+	state := headless.pressable(
+		&ctx.frame,
+		r.x - 8,
+		r.y,
+		r.w + 16,
+		r.h,
+		0,
+	)
+	hot := state.hovered && enabled
+	selected := on && accessory == .Value
+	highlight(
+		ctx,
+		r.x - 8,
+		r.y,
+		r.w + 16,
+		r.h,
+		hot,
+		selected,
+		selected ? 4 : 5,
+	)
+	y := r.y + r.h * 0.5 + 5
+	width := r.w
+	switch accessory {
+	case .Switch:
+		toggle_knob(
+			ctx,
+			r.x + r.w - 34,
+			r.y + r.h * 0.5 - 8,
+			on,
+		)
+		width -= 46
+	case .Value, .More:
+		more := accessory == .More
+		if more {
+			width -= 21
+			if enabled do chevron(ctx, r.x + r.w - 9, y - 10, hot ? p[.Accent] : p[.Muted])
+		}
+		if detail != "" {
+			reserve := min(
+				width * 0.54,
+				measure_line(font, title) + 8,
+			)
+			available := max(1, width - reserve - 4)
+			part, used := tail(ctx, detail, available, small)
+			push_line(
+				ctx,
+				small,
+				r.x + width - used,
+				y,
+				part,
+				more && hot ? p[.Accent] : p[.Secondary],
+			)
+			width -= used + 12
+		}
+	}
+	ink :=
+		selected ? p[.Accent] : enabled ? p[.Text] : p[.Muted]
+	push_line(
+		ctx,
+		font,
+		r.x,
+		y,
+		title,
+		ink,
+		max_w = max(1, width),
+	)
+	state.pressed &= enabled
+	return state
+}

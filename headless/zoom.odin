@@ -1,5 +1,7 @@
 package headless
 
+import "core:math"
+
 // The physical buffer, glyph advances and row metrics stay fixed. One
 // inverse transform covers layout, the pointer and clip coordinates.
 ZOOM_STOPS := [?]int {
@@ -64,4 +66,48 @@ update_zoom :: proc(
 	if scale == z.scale do return false
 	z.scale = scale
 	return true
+}
+
+// Pan and zoom a surface about the pointer. A known content extent
+// keeps its outer edges on screen, including after a window resize.
+Pan :: struct {
+	zoom, dx, dy, grab_x, grab_y: f32,
+	panning:                      bool,
+}
+
+pan :: proc(
+	ctx: ^Frame,
+	g: ^Pan,
+	x, y, w, h: f32,
+	base_w := f32(0),
+	base_h := f32(0),
+) {
+	input := ctx.input
+	if g.zoom <= 0 do g.zoom = 1
+	here, hit := hit_rect(ctx, x, y, w, h)
+	if here && input.scroll_y != 0 {
+		old := g.zoom
+		g.zoom = clamp(
+			old *
+			math.pow(f32(1.12), -clamp(input.scroll_y, -4, 4)),
+			0.2,
+			12,
+		)
+		x0, y0 :=
+			input.mouse_x -
+			(x + w / 2),
+			input.mouse_y -
+			(y + h / 2)
+		g.dx = x0 - (x0 - g.dx) * g.zoom / old
+		g.dy = y0 - (y0 - g.dy) * g.zoom / old
+	}
+	if hit do g.panning, g.grab_x, g.grab_y = true, input.mouse_x - g.dx, input.mouse_y - g.dy
+	if !input.mouse_down do g.panning = false
+	if g.panning do g.dx, g.dy = input.mouse_x - g.grab_x, input.mouse_y - g.grab_y
+	lx :=
+		base_w > 0 ? max(0, base_w * g.zoom - w) * 0.5 : w * g.zoom * 0.5
+	ly :=
+		base_h > 0 ? max(0, base_h * g.zoom - h) * 0.5 : h * g.zoom * 0.5
+	g.dx = clamp(g.dx, -lx, lx)
+	g.dy = clamp(g.dy, -ly, ly)
 }
