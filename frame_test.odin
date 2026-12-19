@@ -770,3 +770,112 @@ calendar_replay :: proc(t: ^testing.T) {
 		if !testing.expect(t, !cal.open && date == dt.Date{2024, 2, 29} && clock.hour == 0 && clock.minute == 59) do return
 	}
 }
+
+// Feed the painted quads back as physical pointer events. Hold each
+// thumb through a resize, then release well outside the pane.
+@(test)
+scroll_pane_roundtrip :: proc(t: ^testing.T) {
+	ctx: Context
+	init_context(&ctx, nil)
+	defer destroy_context(&ctx)
+	ctx.reduced_motion = true
+	win := platform.Window {
+		width  = 1100,
+		height = 830,
+		scale  = 120,
+	}
+	for percent in headless.ZOOM_STOPS {
+		z := f32(percent) / 100
+		ctx.zoom = {
+			percent = percent,
+			scale   = z,
+		}
+		for axis in 0 ..< 2 {
+			pane: headless.Scroll_Pane
+			r := headless.Rect{17, 31, 448, 350}
+			input := headless.Input {
+				mouse_inside = true,
+			}
+			sizes := [2]int{37_000_009, 48_000_011}
+			offsets: [2]int
+			thumb: [4]f32
+			for step in 0 ..< 6 {
+				headless.reset_input(&input)
+				switch step {
+				case 0:
+				case 1, 2:
+					// First try the unused corner, then the thumb.
+					x, y := r.x + r.w - 3, r.y + r.h - 3
+					if step == 2 {
+						x, y =
+							thumb.x +
+							thumb.z / 2,
+							thumb.y +
+							thumb.w / 2
+					}
+					input.mouse_x, input.mouse_y = x * z, y * z
+					input.press_x, input.press_y = x * z, y * z
+					input.mouse_pressed, input.mouse_down =
+						true, true
+				case 3:
+					r.w, r.h = 311, 217
+					sizes[axis] = 640
+					input.mouse_x, input.mouse_y =
+						(r.x + 144) * z, (r.y + 103) * z
+				case 4:
+					input.mouse_inside, input.mouse_down =
+						false, false
+					input.mouse_released = true
+					input.release_x, input.release_y = 1300, 920
+				case 5:
+					r.w, r.h = 431, 366
+					sizes[axis] = 28
+				}
+				view: headless.Rect
+				{
+					context.allocator = mem.panic_allocator()
+					context.temp_allocator =
+						mem.panic_allocator()
+					begin_frame(&ctx, &win, &input)
+					view, offsets[0], offsets[1] = scroll_pane(
+						&ctx,
+						&pane,
+						r,
+						sizes[0],
+						sizes[1],
+					)
+				}
+				if !testing.expect(t, len(ctx.quads) == (step == 5 ? 2 : 4)) do return
+				if !testing.expect(t, offsets[1 - axis] == 0 && offsets == [2]int{pane.x, pane.y}) do return
+				active := step == 2 || step == 3
+				if !testing.expect(t, pane.horizontal.dragging == (active && axis == 0) && pane.vertical.dragging == (active && axis == 1)) do return
+				if step == 5 {
+					if !testing.expect(t, offsets[axis] == 0 && (axis == 0 ? view.h == r.h : view.w == r.w)) do return
+					continue
+				}
+				track := ctx.quads[2 * axis].rect
+				thumb = ctx.quads[2 * axis + 1].rect
+				run := track[axis + 2] - thumb[axis + 2]
+				limit :=
+					sizes[axis] -
+					int(axis == 0 ? view.w : view.h)
+				if !testing.expect(t, run > 0 && abs(thumb[axis] - track[axis] - f32(offsets[axis]) * run / f32(limit)) < 0.001) do return
+				if step < 3 do testing.expect(t, offsets[axis] == 0)
+				if step == 3 {
+					pointer :=
+						axis == 0 ? ctx.input.mouse_x : ctx.input.mouse_y
+					testing.expect(
+						t,
+						abs(
+							thumb[axis] +
+							thumb[axis + 2] / 2 -
+							pointer,
+						) <
+						1,
+					)
+				}
+				if step == 4 do testing.expect(t, offsets[axis] == limit)
+			}
+		}
+	}
+}

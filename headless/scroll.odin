@@ -11,7 +11,7 @@ Scroll :: struct {
 	target:               int,
 	since:                time.Tick,
 	ready, dragging:      bool,
-	grab:                 f64,
+	grab:                 f64, // fraction of the thumb under the pointer
 }
 
 @(private = "file")
@@ -35,7 +35,7 @@ scroll_position :: proc(
 	   inp.mouse_pressed &&
 	   s.since != {} &&
 	   !s.dragging {
-		target^ = int(math.round(s.current))
+		target^ = clamp(int(math.round(s.current)), 0, limit)
 		s.since = {}
 	}
 	if s.since != {} {
@@ -111,6 +111,8 @@ scroll_to :: proc(
 	}
 }
 
+SCROLL_W :: 17
+
 Scrollbar :: struct {
 	track, thumb, position: f32,
 	hover:                  bool,
@@ -124,7 +126,7 @@ scroll_area :: proc(
 	target: ^int,
 	x, y, w, h: f32,
 	total: int,
-	gutter: f32 = 17,
+	gutter: f32 = SCROLL_W,
 	margin: f32 = 9,
 	minimum: f32 = 32,
 	axis: Axis = .Vertical,
@@ -132,13 +134,120 @@ scroll_area :: proc(
 	current: int,
 	bar: Scrollbar,
 ) {
+	wheel := ctx.input.scroll_y
+	if axis == .Horizontal && ctx.input.scroll_x != 0 do wheel = ctx.input.scroll_x
+	return scroll_axis(
+		ctx,
+		s,
+		target,
+		{x, y, w, h},
+		total,
+		gutter,
+		margin,
+		minimum,
+		axis,
+		wheel,
+	)
+}
+
+// Targets stay in whole pixels. The returned offsets follow the
+// displayed thumbs, including during a wheel animation.
+Scroll_Pane :: struct {
+	x, y:                 int,
+	horizontal, vertical: Scroll,
+}
+
+// Subtract each gutter from the opposite track. If one bar forces
+// the other, both are required. This needs only the two extents.
+scroll_pane :: proc(
+	ctx: ^Frame,
+	pane: ^Scroll_Pane,
+	r: Rect,
+	width, height: int,
+	gutter: f32 = SCROLL_W,
+	margin: f32 = 9,
+	minimum: f32 = 32,
+) -> (
+	view: Rect,
+	x, y: int,
+	horizontal, vertical: Scrollbar,
+) {
+	view = r
+	view.w, view.h = max(0, r.w), max(0, r.h)
+	if view.w == 0 || view.h == 0 {
+		pane^ = {}
+		return
+	}
+	g := clamp(gutter, 0, min(r.w, r.h) * 0.5)
+	wide, tall := width > int(r.w), height > int(r.h)
+	if tall || wide && height > int(r.h - g) do view.w -= g
+	if wide || tall && width > int(r.w - g) do view.h -= g
+
+	// Never feed an ordinary wheel tick to both axes. Native
+	// diagonal gestures keep their independent deltas.
+	input := ctx.input
+	dx, dy := input.scroll_x, input.scroll_y
+	if pane.horizontal.dragging || pane.vertical.dragging {
+		dx, dy = 0, 0
+	} else if dx == 0 &&
+	   view.h < r.h &&
+	   (input.shift_down ||
+			   view.w == r.w ||
+			   input.mouse_y >= r.y + view.h) {
+		dx, dy = dy, 0
+	}
+	x, horizontal = scroll_axis(
+		ctx,
+		&pane.horizontal,
+		&pane.x,
+		{r.x, r.y, view.w, r.h},
+		width,
+		g,
+		margin,
+		minimum,
+		.Horizontal,
+		dx,
+	)
+	y, vertical = scroll_axis(
+		ctx,
+		&pane.vertical,
+		&pane.y,
+		{r.x, r.y, r.w, view.h},
+		height,
+		g,
+		margin,
+		minimum,
+		.Vertical,
+		dy,
+	)
+	return
+}
+
+@(private = "file")
+scroll_axis :: proc(
+	ctx: ^Frame,
+	s: ^Scroll,
+	target: ^int,
+	r: Rect,
+	total: int,
+	gutter, margin, minimum: f32,
+	axis: Axis,
+	wheel: f32,
+) -> (
+	current: int,
+	bar: Scrollbar,
+) {
 	vertical := axis == .Vertical
+	x, y, w, h := r.x, r.y, r.w, r.h
 	extent := vertical ? h : w
-	limit := max(0, total - int(extent))
+	if total <= int(extent) || w <= 0 || h <= 0 {
+		target^ = 0
+		s^ = {}
+		return
+	}
+	limit := total - int(extent)
 	over, _ := hit_rect(ctx, x, y, w, h)
 	inp := ctx.input
-	wheel :=
-		vertical || inp.scroll_x == 0 ? inp.scroll_y : inp.scroll_x
 	current = scroll_position(
 		ctx,
 		s,
@@ -148,21 +257,27 @@ scroll_area :: proc(
 		over,
 		wheel,
 	)
-	if limit == 0 || extent <= 2 * margin {
+	if gutter <= 0 {
 		s.dragging = false
 		return
 	}
-	track := f64(extent - 2 * margin)
+	// Keep some travel even when the pane is shorter than a normal thumb.
+	pad := clamp(margin, 0, extent * 0.125)
+	track := f64(extent - 2 * pad)
 	thumb := clamp(
 		track * f64(extent) / f64(total),
-		min(f64(minimum), track),
-		track,
+		min(f64(minimum), track * 0.75),
+		track - min(1, track * 0.25),
 	)
 	run := track - thumb
-	start := f64((vertical ? y : x) + margin)
+	start := f64((vertical ? y : x) + pad)
 	position := run * f64(current) / f64(limit)
-	bar_area :=
-		vertical ? Rect{x + w - gutter, y, gutter, h} : Rect{x, y + h - gutter, w, gutter}
+	bar_area, _ := partition(
+		r,
+		vertical ? Axis.Horizontal : Axis.Vertical,
+		gutter,
+		true,
+	)
 	hover, hit := hit_rect(
 		ctx,
 		bar_area.x,
@@ -171,22 +286,27 @@ scroll_area :: proc(
 		bar_area.h,
 	)
 	press := vertical ? inp.press_y : inp.press_x
+	if inp.mouse_pressed do s.dragging = hit
 	if hit {
-		s.dragging = true
 		offset := f64(press) - start - position
 		s.grab =
-			offset >= 0 && offset <= thumb ? offset : thumb / 2
+			offset >= 0 && offset <= thumb ? offset / thumb : 0.5
 	}
 	if s.dragging && run > 0 {
 		pointer :=
 			hit ? press : vertical ? inp.mouse_y : inp.mouse_x
 		if inp.mouse_released do pointer = vertical ? inp.release_y : inp.release_x
-		position = clamp(f64(pointer) - start - s.grab, 0, run)
+		position = clamp(
+			f64(pointer) - start - s.grab * thumb,
+			0,
+			run,
+		)
 		current = int(math.round(position / run * f64(limit)))
+		position = run * f64(current) / f64(limit)
 		target^, s.target, s.current, s.since, s.carry =
 			current, current, f64(current), {}, 0
 	}
-	if !ctx.input.mouse_down do s.dragging = false
+	if inp.mouse_released || !inp.mouse_down do s.dragging = false
 	bar = {
 		track    = f32(track),
 		thumb    = f32(thumb),

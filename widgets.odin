@@ -298,7 +298,7 @@ column_edge :: proc(
 	return
 }
 
-SCROLL_W :: 17
+SCROLL_W :: headless.SCROLL_W
 
 scroll_area :: proc(
 	ctx: ^Context,
@@ -320,14 +320,64 @@ scroll_area :: proc(
 		SCROLL_W,
 		axis = axis,
 	)
-	if bar.track == 0 do return current
+	draw_scrollbar(ctx, {x, y, w, h}, bar, axis, SCROLL_W)
+	return current
+}
+
+// Clip children to view. Subtract x and y from their local
+// positions or feed each offset directly to visible_rows.
+scroll_pane :: proc(
+	ctx: ^Context,
+	pane: ^headless.Scroll_Pane,
+	r: headless.Rect,
+	width, height: int,
+) -> (
+	view: headless.Rect,
+	x, y: int,
+) {
+	horizontal, vertical: headless.Scrollbar
+	view, x, y, horizontal, vertical = headless.scroll_pane(
+		ctx,
+		pane,
+		r,
+		width,
+		height,
+	)
+	draw_scrollbar(
+		ctx,
+		{r.x, r.y, view.w, r.h},
+		horizontal,
+		.Horizontal,
+		r.h - view.h,
+	)
+	draw_scrollbar(
+		ctx,
+		{r.x, r.y, r.w, view.h},
+		vertical,
+		.Vertical,
+		r.w - view.w,
+	)
+	return
+}
+
+@(private = "file")
+draw_scrollbar :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	bar: headless.Scrollbar,
+	axis: headless.Axis,
+	gutter: f32,
+) {
+	if bar.track == 0 do return
 	p := &ctx.theme.palette
 	vertical := axis == .Vertical
+	pad := ((vertical ? r.h : r.w) - bar.track) * 0.5
+	inset := min(9, gutter, vertical ? r.w : r.h)
 	left, top :=
-		vertical ? x + w - 9 : x + 9,
-		vertical ? y + 9 : y + h - 9
+		vertical ? r.x + r.w - inset : r.x + pad,
+		vertical ? r.y + pad : r.y + r.h - inset
 	hot := reaction(ctx, left, top, .Hover, bar.hover)
-	width := 3 + hot * 3
+	width := min(inset, 3 + hot * 3)
 	tint := mix_colour(p[.Scroll_Thumb], p[.Scroll_Hover], hot)
 	if vertical {
 		push_rect(
@@ -368,7 +418,6 @@ scroll_area :: proc(
 			2,
 		)
 	}
-	return current
 }
 
 chevron :: proc(

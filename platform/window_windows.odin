@@ -246,6 +246,7 @@ window_proc :: proc "system" (
 			input.direct_scroll =
 				abs(i32(delta)) < w.WHEEL_DELTA
 			input.ctrl_down = wp & w.MK_CONTROL != 0
+			input.shift_down = wp & w.MK_SHIFT != 0
 			win.needs_redraw = true
 		}
 		return 0
