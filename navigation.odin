@@ -90,6 +90,7 @@ pagination :: proc(
 	previous, next: int,
 	caption: string = "",
 	font: ^Font = nil,
+	activate: ^bool = nil,
 ) -> int {
 	w := min(r.w / 2, r.h)
 	back := icon_button(
@@ -104,7 +105,18 @@ pagination :: proc(
 		.Next,
 		enabled = next >= 0,
 	)
-	if caption != "" do label(ctx, headless.inset(r, w, 0), caption, ctx.theme.palette[.Secondary], font, .Center)
+	if activate != nil {
+		activate^ = button(
+			ctx,
+			r.x + w,
+			r.y,
+			r.w - 2 * w,
+			r.h,
+			caption,
+			quiet = true,
+			font = font,
+		)
+	} else if caption != "" do label(ctx, headless.inset(r, w, 0), caption, ctx.theme.palette[.Secondary], font, .Center)
 	return back.pressed ? previous : forward.pressed ? next : -1
 }
 

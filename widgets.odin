@@ -729,34 +729,6 @@ chip :: proc(
 	return state
 }
 
-slider :: proc(
-	ctx: ^Context,
-	x, y, w: f32,
-	fraction: f32,
-	grab: bool,
-) -> (
-	value: f32,
-	changed: bool,
-) {
-	k := clamp(fraction, 0, 1)
-	if w <= 0 do return k, false
-	over, hit := headless.hit_rect(&ctx.frame, x, y - 9, w, 21)
-	push_rect(ctx, x, y, w, 4, ctx.theme.palette[.Border], 2)
-	push_rect(
-		ctx,
-		x,
-		y,
-		w * k,
-		4,
-		ctx.theme.palette[.Accent],
-		2,
-	)
-	if over || grab do push_rect(ctx, x + w * k - 5, y - 3, 10, 10, ctx.theme.palette[.Accent], 5)
-	if hit || grab || over && ctx.input.mouse_pressed do return clamp((ctx.input.mouse_x - x) / w, 0, 1), true
-	return k, false
-}
-
-
 // Compose a label with a value, disclosure or switch. No nested
 // layout, per-row clip or allocation. The parent specifies the row.
 Accessory :: enum {

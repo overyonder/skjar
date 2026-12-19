@@ -111,3 +111,21 @@ pan :: proc(
 	g.dx = clamp(g.dx, -lx, lx)
 	g.dy = clamp(g.dy, -ly, ly)
 }
+
+// Resolve a pan and zoom interaction against the original,
+// unscaled content bounds. The parent chooses the clipping area.
+viewport :: proc(
+	ctx: ^Frame,
+	g: ^Pan,
+	r: Rect,
+	width, height: f32,
+) -> Rect {
+	pan(ctx, g, r.x, r.y, r.w, r.h, width, height)
+	w, h := width * g.zoom, height * g.zoom
+	return {
+		r.x + (r.w - w) / 2 + g.dx,
+		r.y + (r.h - h) / 2 + g.dy,
+		w,
+		h,
+	}
+}
