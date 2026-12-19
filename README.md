@@ -26,6 +26,10 @@ Run `odin run skjar/example -- --widgets` to open [the gallery](example/widgets.
 
 ![Skjár’s waveform controls, calendar and time picker](.github/widgets.png)
 
+In [**Palettes**](.github/palettes.png), drag either scrollbar, use **Shift** with the wheel to move sideways or press **End** to reach the last palette. Click a card to change the gallery’s theme.
+
+The [example](example/widgets.odin) keeps a `headless.Scroll_Pane` and passes the sheet’s width and height to `skjar.scroll_pane`. It returns the viewport and two pixel offsets. The gallery clips to that viewport and calls `headless.visible_rows` on each axis to find the cards to draw. Both scrollbars together use four quads.
+
 All the widgets share one Vulkan draw. [Time 576 controls on your GPU](#run-the-tests).
 
 ## Minimal example
