@@ -199,3 +199,94 @@ scroll_axes :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Compare foreground interaction with the same click, drag and
+// keyboard stream sent through two intervening modal layers.
+@(test)
+layer_routing :: proc(t: ^testing.T) {
+	frames: [2]Frame
+	defer for &f in frames do destroy_frame(&f)
+	input: Input
+	for step in 0 ..< 6 {
+		reset_input(&input)
+		switch step {
+		case 0, 1, 4:
+			input.keys[0], input.key_count = .Tab, 1
+		case 2:
+			input.keys[0], input.key_count = .Enter, 1
+		case 3:
+			input = {
+				mouse_pressed   = true,
+				mouse_down      = true,
+				mouse_inside    = true,
+				press_x         = 8,
+				press_y         = 4,
+				scroll_x        = 2,
+				scroll_y        = -4,
+				context_pressed = true,
+			}
+		case 5:
+			input.mouse_released, input.mouse_down = true, false
+		}
+		states: [2][3]Interaction
+		for &f, index in frames {
+			begin_frame(&f, &input, 700, 400, {})
+			if index > 0 {
+				shields: [2]Shield
+				for &s in shields {
+					block_input(&f, &s)
+					for item in 1 ..= 3 {
+						test := pressable(
+							&f,
+							0,
+							0,
+							700,
+							400,
+							u64(item),
+						)
+						testing.expect(
+							t,
+							test == {} && f.input^ == Input{},
+						)
+					}
+				}
+				for i := len(shields) - 1; i >= 0; i -= 1 do restore_input(&f, &shields[i])
+			}
+			for &s, j in states[index] do s = pressable(&f, f32(j) * 50, 0, 50, 30, u64(j + 1))
+			testing.expect(
+				t,
+				len(f.tab_order) == 3 && f.input == &input,
+			)
+		}
+		testing.expect(t, states[0] == states[1])
+	}
+	f := &frames[0]
+	input = {
+		mouse_pressed = true,
+		mouse_inside = true,
+		scroll_x = 2,
+		scroll_y = 4,
+		context_pressed = true,
+		keys = {0 = .Enter},
+		key_count = 1,
+	}
+	s: Shield
+	region := Rect{0, 0, 20, 20}
+	block_input(f, &s, &region)
+	testing.expect(
+		t,
+		!f.input.mouse_pressed &&
+		!f.input.context_pressed &&
+		!f.input.mouse_inside &&
+		f.input.scroll_y == 0 &&
+		f.input.scroll_x == 0 &&
+		pressed(f.input, .Enter),
+	)
+	restore_input(f, &s)
+	testing.expect(
+		t,
+		f.input.mouse_pressed &&
+		f.input.context_pressed &&
+		f.input.scroll_y != 0,
+	)
+}

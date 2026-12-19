@@ -126,17 +126,47 @@ select_button :: proc(
 	text: string,
 	font: ^Font = nil,
 	id: u64 = 0,
+	quiet := false,
+	on := false,
+	reserve: f32 = 0,
 ) -> headless.Interaction {
 	state := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
 	p := &ctx.theme.palette
 	over := state.hovered || state.focused
+	if quiet {
+		highlight(
+			ctx,
+			r.x,
+			r.y,
+			r.w,
+			r.h,
+			over,
+			on,
+			identity = id,
+		)
+		label(
+			ctx,
+			{r.x + 10, r.y, r.w - 40 - reserve, r.h},
+			text,
+			over ? p[.Text] : p[.Secondary],
+			font,
+		)
+		chevron(
+			ctx,
+			r.x + r.w - 20,
+			r.y + r.h / 2 - 4,
+			p[.Secondary],
+			true,
+		)
+		return state
+	}
 	bg := control_fill(
 		ctx,
 		r.x,
 		r.y,
 		p[.Chip],
 		over,
-		false,
+		on,
 		p[.Hover],
 		id,
 	)
@@ -153,7 +183,7 @@ select_button :: proc(
 	)
 	label(
 		ctx,
-		{r.x + 11, r.y, r.w - 37, r.h},
+		{r.x + 11, r.y, r.w - 37 - reserve, r.h},
 		text,
 		p[.Text],
 		font,

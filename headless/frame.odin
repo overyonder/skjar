@@ -173,6 +173,7 @@ navigate :: proc(ctx: ^Frame) {
 		ctx.focus = 0
 		return
 	}
+	if ctx.input.key_count == 0 do return
 	current := -1
 	for id, i in order {
 		if id == ctx.focus {

@@ -31,7 +31,7 @@ tooltip_bounds :: proc(
 	w := min(
 		356,
 		ctx.width - 20,
-		measure_line(font, message) + 28,
+		text_width(ctx, message, font) + 28,
 	)
 	block := wrap(ctx, message, w - 26, font)
 	h := f32(16 + 18 * block.count)
@@ -42,26 +42,26 @@ tooltip_bounds :: proc(
 		block
 }
 
-tooltip :: proc(
+hover_ready :: proc(
 	ctx: ^Context,
 	v: ^Hover,
-	font: ^Font,
-	message: string,
+	over: bool,
 	immediate := false,
-) {
+) -> bool {
 	i := ctx.input
 	if i == nil ||
-	   message == "" ||
+	   !over ||
 	   !i.mouse_inside ||
 	   i.mouse_down ||
 	   i.mouse_pressed ||
+	   i.scroll_x != 0 ||
 	   i.scroll_y != 0 ||
 	   i.key_pressed ||
 	   i.key_count != 0 ||
 	   ctx.width < 180 ||
 	   ctx.height < 100 {
 		v^ = {}
-		return
+		return false
 	}
 	if v.since == {} ||
 	   (abs(i.mouse_x - v.at.x) > 4 ||
@@ -71,8 +71,46 @@ tooltip :: proc(
 			since = ctx.now,
 		}
 	}
-	if !immediate && !v.shown && hover_wait(v) != 0 do return
+	if !immediate && !v.shown && time.tick_diff(v.since, ctx.now) < HOVER_DELAY do return false
 	v.shown = true
+	return true
+}
+
+// Paint the returned interior while visible. Invoke at the end
+// of the frame so custom contents appear over their neighbours.
+hover_card :: proc(
+	ctx: ^Context,
+	v: ^Hover,
+	target: headless.Rect,
+	width, height: f32,
+	immediate := false,
+) -> (
+	body: headless.Rect,
+	visible: bool,
+) {
+	over, _ := headless.hit_rect(
+		ctx,
+		target.x,
+		target.y,
+		target.w,
+		target.h,
+	)
+	if !hover_ready(ctx, v, over, immediate) do return
+	r := headless.popup_rect(ctx, target, width, height)
+	if r.h <= 20 do return
+	popover(ctx, r)
+	return headless.inset(r, 10, 10), true
+}
+
+tooltip :: proc(
+	ctx: ^Context,
+	v: ^Hover,
+	font: ^Font,
+	message: string,
+	immediate := false,
+) {
+	if !hover_ready(ctx, v, message != "", immediate) do return
+	i := ctx.input
 	b, block := tooltip_bounds(
 		ctx,
 		font,

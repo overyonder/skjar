@@ -1,6 +1,7 @@
 package skjar
 
 import "core:math"
+import "core:time"
 import "headless"
 
 // Give a tour its own density before wrapping. Reserve room
@@ -103,4 +104,160 @@ spotlight :: proc(
 	push_rect(ctx, l, b - 2, r - l, 2, ink)
 	push_rect(ctx, l, top, 2, b - top, ink)
 	push_rect(ctx, r - 2, top, 2, b - top, ink)
+}
+
+// Call after restoring input to the foreground. The same surface
+// works for menus, custom pickers and other non-modal contents.
+popover :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+) -> (
+	dismiss: bool,
+) {
+	p := &ctx.theme.palette
+	push_rect(
+		ctx,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		p[.Panel],
+		8,
+		1,
+		p[.Outline],
+	)
+	i := ctx.input
+	return(
+		headless.pressed(i, .Escape) ||
+		i.mouse_pressed &&
+			!headless.contains(r, i.press_x, i.press_y) ||
+		i.context_pressed &&
+			!headless.contains(r, i.context_x, i.context_y) \
+	)
+}
+
+backdrop :: proc(ctx: ^Context, opacity: u8 = 182) {
+	push_rect(
+		ctx,
+		0,
+		0,
+		ctx.width,
+		ctx.height,
+		0,
+		alpha = opacity,
+	)
+}
+
+dialog :: proc(
+	ctx: ^Context,
+	width, height: f32,
+	padding: f32 = 0,
+	opacity: u8 = 182,
+) -> headless.Rect {
+	if opacity != 0 do backdrop(ctx, opacity)
+	r := headless.centered(
+		{0, 0, ctx.width, ctx.height},
+		width,
+		height,
+	)
+	return panel(
+		ctx,
+		r,
+		padding = padding,
+		radius = 9,
+		border = 1,
+	)
+}
+
+Decision :: enum {
+	Pending,
+	Accept,
+	Cancel,
+}
+
+// Omit the cancel label for a single-action message box.
+message_box :: proc(
+	ctx: ^Context,
+	title, message: string,
+	accept := "OK",
+	cancel := "",
+	font: ^Font = nil,
+	heading: ^Font = nil,
+) -> Decision {
+	p := &ctx.theme.palette
+	w := max(0, min(456, ctx.width - 32))
+	lines := wrap(ctx, message, max(1, w - 48), font)
+	h := max(
+		0,
+		min(ctx.height - 32, 144 + 22 * f32(lines.count)),
+	)
+	body := dialog(ctx, w, h, 24)
+	label(
+		ctx,
+		{body.x, body.y, body.w, 27},
+		title,
+		p[.Text],
+		heading != nil ? heading : font,
+	)
+	y := body.y + 55
+	paragraph(
+		ctx,
+		body.x,
+		&y,
+		lines,
+		p[.Secondary],
+		22,
+		max(0, int(body.h - 82) / 22),
+	)
+	foot := body.y + body.h - 40
+	bw := min(170, (body.w - 14) / 2)
+	if cancel != "" && button(ctx, body.x, foot, bw, 40, cancel, font = font) || headless.pressed(ctx.input, .Escape) do return .Cancel
+	if button(ctx, body.x + body.w - bw, foot, bw, 40, accept, true, font = font) || headless.pressed(ctx.input, .Enter) do return .Accept
+	return .Pending
+}
+
+// An empty message leaves the returned body for a custom alert.
+alert :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	message := "",
+	font: ^Font = nil,
+	tone: Tag = .Accent,
+	dismissible := true,
+) -> (
+	body: headless.Rect,
+	dismiss: bool,
+) {
+	p := &ctx.theme.palette
+	push_rect(ctx, r.x, r.y, r.w, r.h, p[.Panel], 9, 1, p[tone])
+	body = headless.inset(r, 16, 4)
+	if dismissible {
+		size := max(0, min(36, r.h - 8))
+		dismiss =
+			icon_button(ctx, {r.x + r.w - size - 6, r.y + 4, size, size}, .Close).pressed
+		body.w = max(0, body.w - size)
+	}
+	if message != "" do label(ctx, body, message, p[.Text], font)
+	return
+}
+
+// Return milliseconds until the next wake, or -1 once dismissed.
+// An idle notification never asks the renderer to spin.
+toast :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	since: ^time.Tick,
+	message: string,
+	font: ^Font = nil,
+	duration := 4 * time.Second,
+	tone: Tag = .Accent,
+) -> i32 {
+	if since^ == {} do return -1
+	left := duration - time.tick_diff(since^, ctx.now)
+	if left > 0 {
+		_, dismiss := alert(ctx, r, message, font, tone)
+		if !dismiss do return 1 + i32(left / time.Millisecond)
+	}
+	since^ = {}
+	return -1
 }

@@ -370,3 +370,70 @@ masked_atlas :: proc(t: ^testing.T) {
 		for q, j in ctx.quads do if !testing.expect(t, q == sample[j]) do return
 	}
 }
+
+// The same leaf should be reachable through keyboard and pointer
+// after opening at any edge, including overlapping menu surfaces.
+@(test)
+menu_replay :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+	win := platform.Window {
+		width  = 480,
+		height = 360,
+		scale  = 120,
+	}
+	children := [?]Menu_Item {
+		{title = "Unavailable", disabled = true},
+		{title = "Reset", id = 7},
+	}
+	items := [?]Menu_Item {
+		{title = "Ignored", id = 3},
+		{title = "Options", children = children[:]},
+	}
+	for w in ([?]u32{280, 480, 940}) {
+		win.width = w
+		for left in ([?]bool{false, true}) {
+			for keys in ([?]bool{false, true}) {
+				s: Menu
+				input := headless.Input {
+					context_pressed = true,
+					context_x       = left ? 1 : f32(w - 1),
+					context_y       = left ? 1 : 359,
+				}
+				for step in 0 ..< 3 {
+					if step > 0 {
+						input = {}
+						if keys {
+							if step == 1 do input.keys[0], input.keys[1], input.key_count = .End, .Right, 2
+							else do input.keys[0], input.key_count = .Enter, 1
+						} else {
+							p := s.bounds[step - 1]
+							input.mouse_inside, input.mouse_pressed =
+								true, true
+							input.press_x, input.press_y =
+								p.x + 40, p.y + 56
+							input.mouse_x, input.mouse_y =
+								input.press_x, input.press_y
+						}
+					}
+					begin_frame(&ctx, &win, &input)
+					id, picked := context_menu(
+						&ctx,
+						&s,
+						{0, 0, ctx.width, ctx.height},
+						items[:],
+					)
+					if !testing.expect(t, len(ctx.clip_stack) == 0 && ctx.input == &input) do return
+					if step < 2 {
+						if !testing.expect(t, !picked && s.depth == step + 1) do return
+					} else if !testing.expect(t, picked && id == 7 && s.depth == 0) do return
+				}
+			}
+		}
+	}
+}
