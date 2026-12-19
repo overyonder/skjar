@@ -299,7 +299,7 @@ sort_header :: proc(
 ) -> (
 	pressed, hint: bool,
 ) {
-	over, hit := headless.hit_rect(
+	over, hit := headless.action_rect(
 		&ctx.frame,
 		r.x - 2,
 		r.y,

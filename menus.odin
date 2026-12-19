@@ -34,7 +34,8 @@ menu_item :: proc(
 		r.y,
 		r.w,
 		r.h,
-		enabled ? id : 0,
+		id,
+		enabled,
 	)
 	state.pressed &= enabled
 	hot := enabled && (state.hovered || state.focused)
@@ -358,6 +359,7 @@ menu_bar :: proc(
 			cell.y,
 			cell.w,
 			cell.h,
+			enabled = !item.disabled,
 		)
 		over, hit := a.hovered, a.pressed && !item.disabled
 		highlight(

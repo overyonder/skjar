@@ -248,6 +248,8 @@ scroll_axis :: proc(
 	limit := total - int(extent)
 	over, _ := hit_rect(ctx, x, y, w, h)
 	inp := ctx.input
+	count := len(ctx.surfaces)
+	direction_scroll(ctx, s, target, r, limit, axis)
 	current = scroll_position(
 		ctx,
 		s,
@@ -257,6 +259,7 @@ scroll_axis :: proc(
 		over,
 		wheel,
 	)
+	defer if len(ctx.surfaces) != count do ctx.surfaces[count].offset = current
 	if gutter <= 0 {
 		s.dragging = false
 		return

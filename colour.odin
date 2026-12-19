@@ -70,10 +70,17 @@ colour_picker :: proc(
 	if !e.typing && e.used != 6 do set_colour(e, e.rgb)
 	field := min(r.w, 136)
 	x, y := r.x + r.w - field, r.y
-	over, hit := headless.hit_rect(ctx, x, y, field, 42)
+	over, hit := headless.action_rect(ctx, x, y, field, 42)
 	if hit do e.typing, e.replace = true, true
 	else if ctx.input.mouse_pressed && e.used == 6 do e.typing = false
 	if e.typing do colour_keys(e, ctx.input)
+	headless.direction_field(
+		ctx,
+		string(e.hex[:e.used]),
+		e.used,
+		e.typing,
+		hit,
+	)
 	if reset != nil &&
 	   button(
 		   ctx,

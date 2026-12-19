@@ -22,7 +22,8 @@ button :: proc(
 		y,
 		w,
 		h,
-		enabled ? id : 0,
+		id,
+		enabled,
 	)
 	if hovered != nil do hovered^ = state.hovered
 	if !enabled do state = {}
@@ -634,6 +635,7 @@ chip :: proc(
 		r.w,
 		r.h,
 		0,
+		enabled,
 	)
 	if !enabled do state = {}
 	fill := control_fill(
@@ -697,6 +699,7 @@ option :: proc(
 		r.w + 16,
 		r.h,
 		0,
+		enabled,
 	)
 	hot := state.hovered && enabled
 	selected := on && accessory == .Value
