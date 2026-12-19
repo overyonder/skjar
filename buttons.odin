@@ -23,6 +23,10 @@ Icon :: enum {
 	Moon,
 	Check,
 	Sliders,
+	Library,
+	Clock,
+	Verified,
+	Photo,
 }
 
 icon :: proc(
@@ -87,6 +91,24 @@ icon :: proc(
 	case .Check:
 		stroke(ctx, x - 6, y - 1, x - 1, y + 4, ink)
 		stroke(ctx, x - 1, y + 4, x + 7, y - 5, ink)
+	case .Library:
+		for i in 0 ..< 3 do push_rect(ctx, x - 9 + 5 * f32(i), y - 7 + f32(i % 2) * 3, 2, 14, ink, 1)
+		stroke(ctx, x + 4, y - 6, x + 9, y + 7, ink, 2)
+	case .Clock:
+		push_rect(ctx, x - 9, y - 9, 18, 18, fill, 9, 1.6, ink)
+		stroke(ctx, x, y - 5, x, y + 1, ink)
+		stroke(ctx, x, y + 1, x + 4, y + 3, ink)
+	case .Verified:
+		push_rect(ctx, x - 9, y - 9, 18, 18, fill, 5, 1.6, ink)
+		stroke(ctx, x - 5, y, x - 1, y + 4, ink, 1.8)
+		stroke(ctx, x - 1, y + 4, x + 5, y - 4, ink, 1.8)
+	case .Photo:
+		push_rect(ctx, x - 9, y - 8, 19, 16, fill, 3, 1.6, ink)
+		circle(ctx, x - 3, y - 3, 2, ink)
+		stroke(ctx, x - 7, y + 5, x - 2, y + 1, ink)
+		stroke(ctx, x - 2, y + 1, x, y + 3, ink)
+		stroke(ctx, x, y + 3, x + 4, y - 1, ink)
+		stroke(ctx, x + 4, y - 1, x + 8, y + 3, ink)
 	case .Sliders:
 		for i in -1 ..= 1 {
 			cy := y + f32(i) * 6
@@ -109,6 +131,8 @@ icon_button :: proc(
 	id: u64 = 0,
 	enabled := true,
 	framed := false,
+	title := "",
+	font: ^Font = nil,
 ) -> (
 	a: Action,
 ) {
@@ -161,7 +185,18 @@ icon_button :: proc(
 		a.fill =
 			on ? p[.Selection] : hot ? p[.Hover] : p[.Canvas]
 	}
-	icon(ctx, kind, r.x + r.w / 2, r.y + r.h / 2, a.ink, a.fill)
+	at := r.w / 2
+	if title != "" {
+		at = 24
+		label(
+			ctx,
+			{r.x + 43, r.y, r.w - 50, r.h},
+			title,
+			enabled ? p[.Text] : p[.Muted],
+			font,
+		)
+	}
+	icon(ctx, kind, r.x + at, r.y + r.h / 2, a.ink, a.fill)
 	return
 }
 
@@ -268,6 +303,7 @@ Group :: enum {
 	Tabs,
 	Radio,
 	Navigation,
+	Toolbar,
 }
 
 // Use the item at the returned index for a stacked page, or
@@ -313,6 +349,19 @@ button_group :: proc(
 			over: bool
 			if button(ctx, cell.x, cell.y, cell.w, cell.h, name, active = on, id = key, font = face, hovered = &over) do chosen = i
 			if over do hovered = i
+		case .Toolbar:
+			mark := len(icons) > 0 ? icons[i] : Icon.None
+			a := icon_button(
+				ctx,
+				cell,
+				mark,
+				on,
+				key,
+				title = name,
+				font = face,
+			)
+			if a.pressed do chosen = i
+			if a.hovered do hovered = i
 		case .Radio:
 			if radio(ctx, cell, name, on, face, key) do chosen = i
 			over, _ := headless.hit_rect(
