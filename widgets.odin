@@ -10,46 +10,144 @@ button :: proc(
 	primary: bool = false,
 	active: bool = false,
 	id: u64 = 0,
+	font: ^Font = nil,
+	quiet := false,
+	enabled := true,
+	hovered: ^bool = nil,
 ) -> bool {
 	p := &ctx.theme.palette
-	state := headless.pressable(&ctx.frame, x, y, w, h, id)
-
-	hot := reaction(ctx, x, y, .Hover, state.hovered, id)
-	on := reaction(ctx, x, y, .Select, active, id)
-	bg := mix_colour(
-		mix_colour(p[.Chip], p[.Chip_Hover], hot),
-		p[.Accent_Tint],
-		on,
-	)
-	border := mix_colour(
-		mix_colour(p[.Border], p[.Outline], hot),
-		p[.Accent],
-		on,
-	)
-	fg := mix_colour(p[.Secondary], p[.Text], max(on, hot))
-	if state.focused do border = p[.Accent]
-	if primary {
-		bg = mix_colour(p[.Accent], p[.Accent_Hover], hot)
-		border =
-			state.focused ? p[.On_Accent] : p[.Accent_Hover]
-		fg = p[.On_Accent]
-	}
-	push_rect(
-		ctx,
+	state := headless.pressable(
+		&ctx.frame,
 		x,
 		y,
 		w,
 		h,
-		bg,
-		radius = 4,
-		border_w = 1,
-		border_hex = border,
+		enabled ? id : 0,
 	)
-	tw := measure_text(ctx.font, label)
-	tx := x + (w - tw) * 0.5
-	ty := y + (h - ctx.font.cell_h) * 0.5
-	push_text(ctx, tx, ty, label, fg)
+	if hovered != nil do hovered^ = state.hovered
+	if !enabled do state = {}
+	if quiet {
+		highlight(
+			ctx,
+			x,
+			y,
+			w,
+			h,
+			state.hovered || state.focused,
+			active,
+			identity = id,
+		)
+		caption(
+			ctx,
+			font,
+			x,
+			y,
+			w,
+			h,
+			label,
+			enabled ? p[.Text] : p[.Muted],
+		)
+		return state.pressed
+	}
+
+	hot := reaction(ctx, x, y, .Hover, state.hovered, id)
+	on := reaction(ctx, x, y, .Select, active, id)
+	bg, border, fg: u32
+	radius, edge := f32(4), f32(1)
+	press: f32
+	if font != nil {
+		radius = 5
+		press = reaction(
+			ctx,
+			x,
+			y,
+			.Press,
+			state.pressed ||
+			state.hovered && ctx.input.mouse_down,
+			id,
+		)
+	}
+	if primary {
+		bg = mix_colour(p[.Accent], p[.Accent_Hover], hot)
+		fg = p[.On_Accent]
+		border = p[.Accent_Hover]
+		if font != nil do edge = 0
+	} else if font != nil {
+		bg = mix_colour(
+			mix_colour(p[.Chip], p[.Hover], hot),
+			p[.Selection],
+			on,
+		)
+		border = mix_colour(p[.Border], p[.Outline], hot)
+		fg = p[.Text]
+	} else {
+		bg = mix_colour(
+			mix_colour(p[.Chip], p[.Chip_Hover], hot),
+			p[.Accent_Tint],
+			on,
+		)
+		border = mix_colour(
+			mix_colour(p[.Border], p[.Outline], hot),
+			p[.Accent],
+			on,
+		)
+		fg = mix_colour(p[.Secondary], p[.Text], max(on, hot))
+	}
+	if state.focused {
+		border = primary ? p[.On_Accent] : p[.Accent]
+		edge = 1
+	}
+	push_rect(
+		ctx,
+		x + press,
+		y + press,
+		w - 2 * press,
+		h - 2 * press,
+		bg,
+		radius,
+		edge,
+		border,
+	)
+	caption(
+		ctx,
+		font,
+		x,
+		y + press,
+		w,
+		h,
+		label,
+		enabled ? fg : p[.Muted],
+	)
 	return state.pressed
+}
+
+@(private)
+caption :: proc(
+	ctx: ^Context,
+	font: ^Font,
+	x, y, w, h: f32,
+	label: string,
+	color: u32,
+) {
+	if font != nil {
+		push_line(
+			ctx,
+			font,
+			x + w * 0.5,
+			y + h * 0.5 + 5,
+			label,
+			color,
+			align = .Center,
+		)
+	} else {
+		push_text(
+			ctx,
+			x + (w - measure_text(ctx.font, label)) * 0.5,
+			y + (h - ctx.font.cell_h) * 0.5,
+			label,
+			color,
+		)
+	}
 }
 
 checkbox :: proc(
@@ -113,10 +211,7 @@ badge :: proc(
 	bg_hex: u32,
 ) {
 	push_rect(ctx, x, y, w, h, bg_hex, radius = 3)
-	tw := measure_text(ctx.font, label)
-	tx := x + (w - tw) * 0.5
-	ty := y + (h - ctx.font.cell_h) * 0.5
-	push_text(ctx, tx, ty, label, fg_hex)
+	caption(ctx, nil, x, y, w, h, label, fg_hex)
 }
 
 toggle_knob :: proc(
@@ -280,4 +375,254 @@ disclosure :: proc(
 			)
 		}
 	}
+}
+
+// Hover and selection have separate tracks. Moving the pointer away
+// never clears a selected row or the active tab underneath it.
+highlight :: proc(
+	ctx: ^Context,
+	x, y, w, h: f32,
+	over: bool,
+	on := false,
+	radius := f32(5),
+	identity := u64(0),
+	opacity := u8(255),
+) {
+	hot := reaction(ctx, x, y, .Hover, over, identity)
+	chosen := reaction(ctx, x, y, .Select, on, identity)
+	amount := max(hot, chosen)
+	if amount > 0 do push_rect(ctx, x, y, w, h, mix_colour(ctx.theme.palette[.Hover], ctx.theme.palette[.Selection], chosen), radius, alpha = u8(amount * f32(opacity)))
+}
+
+focus_border :: proc(
+	ctx: ^Context,
+	x, y: f32,
+	over, focus: bool,
+) -> u32 {
+	p := &ctx.theme.palette
+	hot := reaction(ctx, x, y, .Hover, over)
+	active := reaction(ctx, x, y, .Focus, focus)
+	return mix_colour(
+		mix_colour(p[.Border], p[.Muted], hot),
+		p[.Accent],
+		active,
+	)
+}
+
+scroll_rows :: proc(
+	ctx: ^Context,
+	motion: ^headless.Scroll,
+	target: ^int,
+	x, y, w, h: f32,
+	stride, count: int,
+) -> (
+	first, end: int,
+	top: f32,
+) {
+	offset := scroll_area(
+		ctx,
+		motion,
+		target,
+		x,
+		y,
+		w,
+		h,
+		stride * count,
+	)
+	first, end, top = headless.visible_rows(
+		offset,
+		h,
+		stride,
+		count,
+	)
+	top += y
+	return
+}
+
+// Single-line editing with the cursor at the end. Keep the focused
+// flag and UTF-8 bytes in the caller's state, including across frames.
+field :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	buf: []u8,
+	used: ^int,
+	focused: ^bool,
+	hint: string,
+) -> (
+	changed: bool,
+) {
+	_, hit := headless.hit_rect(&ctx.frame, r.x, r.y, r.w, r.h)
+	input := ctx.input
+	if input.mouse_pressed do focused^ = hit
+	if focused^ {
+		if !input.ctrl_down do changed = headless.insert(buf, used, headless.input_text(input))
+		for key in headless.input_keys(input) {
+			#partial switch key {
+			case .Enter, .Escape, .Tab:
+				focused^ = false
+			case .Delete, .Backspace:
+				clear_all := input.ctrl_down || key == .Delete
+				changed |= headless.edit(
+					buf,
+					used,
+					clear_all ? .A : key,
+					clear_all,
+				)
+			}
+		}
+	}
+	p := &ctx.theme.palette
+	push_rect(
+		ctx,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		p[.Field],
+		5,
+		1,
+		focused^ ? p[.Accent] : p[.Border],
+	)
+	x, y := r.x + 10, r.y + (r.h - ctx.font.cell_h) * 0.5
+	if used^ == 0 && !focused^ {
+		push_text(ctx, x, y, hint, p[.Muted], max(1, r.w - 20))
+	} else {
+		label, width := tail(ctx, string(buf[:used^]), r.w - 22)
+		push_text(ctx, x, y, label, p[.Text])
+		if focused^ do push_rect(ctx, x + width, y, 1, ctx.font.cell_h, p[.Accent])
+	}
+	return
+}
+
+// The header owns all widths. Rows only read the resulting spans.
+// Column IDs are consecutive, starting at zero. Offsets belong to
+// the caller and are written only on reset or release.
+columns :: proc(
+	ctx: ^Context,
+	drag: ^headless.Column_Drag,
+	offsets: []i16,
+	x, y, width: f32,
+	active: bit_set[$C],
+	start: ^int,
+	minimum, weight, floor: [C]f32,
+	pager: f32,
+	base: int = 0,
+) -> (
+	cols: headless.Columns(C),
+	over, changed: bool,
+) {
+	cols.previous, cols.next = -1, -1
+	pin := C(0)
+	visible := active - {pin}
+	need := minimum[pin]
+	for col in visible do need += minimum[col]
+	if need <= width || C(start^) not_in visible do start^ = 0
+	end := x + width - (need > width ? pager : 0)
+	room := end - x - minimum[pin]
+	sum := weight[pin]
+	last := pin
+	reserve: f32
+	// Account for the header data before placing any children.
+	first, second := -1, -1
+	for col in visible {
+		if int(col) < start^ {
+			cols.previous = int(col)
+			continue
+		}
+		if first < 0 do first = int(col)
+		else if second < 0 do second = int(col)
+		if minimum[col] > room && last != pin {
+			cols.next = second
+			break
+		}
+		cols.width[col] = minimum[col]
+		last = col
+		reserve += floor[col]
+		room -= minimum[col]
+		sum += weight[col]
+	}
+	cols.width[pin] = minimum[pin]
+	natural, left := x, x
+	for col in C {
+		if cols.width[col] == 0 do continue
+		cols.x[col] = left
+		natural +=
+			cols.width[col] +
+			(sum > 0 ? weight[col] * room / sum : 0)
+		if col != pin do reserve -= floor[col]
+		if col == last {
+			left = end
+		} else {
+			hot, moved: bool
+			left, hot, moved = column_edge(
+				ctx,
+				drag,
+				base + int(col),
+				&offsets[int(col)],
+				math.round(natural),
+				left + floor[col],
+				end - reserve,
+				y,
+			)
+			over |= hot
+			changed |= moved
+		}
+		cols.width[col] = max(1, left - cols.x[col])
+	}
+	return
+}
+
+chip :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	font: ^Font,
+	value: string,
+	selected: bool,
+	enabled := true,
+	align: Align = .Center,
+) -> headless.Interaction {
+	p := &ctx.theme.palette
+	state := headless.pressable(
+		&ctx.frame,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		0,
+	)
+	if !enabled do state = {}
+	fill := control_fill(
+		ctx,
+		r.x,
+		r.y,
+		p[.Chip],
+		state.hovered,
+		selected,
+		p[.Hover],
+	)
+	push_rect(
+		ctx,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		fill,
+		5,
+		1,
+		selected ? p[.Accent] : p[.Border],
+	)
+	pad := align == .Center ? f32(5) : 12
+	x :=
+		align == .Center ? r.x + r.w * 0.5 : align == .Right ? r.x + r.w - pad : r.x + pad
+	push_line(
+		ctx,
+		font,
+		x,
+		r.y + r.h * 0.5 + 5,
+		value,
+		selected ? p[.Accent] : enabled ? p[.Text] : p[.Muted],
+		max_w = max(1, r.w - pad * 2),
+		align = align,
+	)
+	return state
 }

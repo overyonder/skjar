@@ -1,6 +1,7 @@
 package skjar
 
 import "core:math"
+import "core:unicode/utf8"
 import "gpu"
 import "headless"
 
@@ -91,6 +92,12 @@ measure_line :: proc(
 
 // Draw at the baseline, leaving room for an ellipsis when
 // the line exceeds max_w. A zero width leaves it unclipped.
+Align :: enum {
+	Left,
+	Center,
+	Right,
+}
+
 push_line :: proc(
 	ctx: ^Context,
 	font: ^Font,
@@ -99,34 +106,152 @@ push_line :: proc(
 	color: u32,
 	spacing: f32 = 0,
 	max_w: f32 = 0,
+	align: Align = .Left,
 ) {
 	pen := x
+	if align != .Left {
+		width := measure_line(font, value, spacing)
+		if max_w > 0 do width = min(width, max_w)
+		pen -= align == .Center ? width * 0.5 : width
+	}
 	clip := headless.current_clip_idx(&ctx.frame)
 	tint := gpu.pack_hex(color)
-	limit := max_w > 0
-	ellipsis: Letter
-	if limit do ellipsis = letter_of(font, '…')
-	for ch, i in value {
+	bound := pen + max_w
+	suffix: Letter
+	if max_w > 0 do suffix = letter_of(font, '…')
+	cut, at := -1, pen
+	for ch in value {
 		g := letter_of(font, ch)
-		if limit &&
-		   pen + g.advance + ellipsis.advance > x + max_w {
-			if pen + measure_line(font, value[i:], spacing) >
-			   x + max_w {
-				if pen + ellipsis.advance <= x + max_w {
-					push_glyph(
-						ctx,
-						ellipsis.glyph,
-						pen,
-						y,
-						tint,
-						clip,
-					)
-				}
+		if max_w > 0 {
+			if cut < 0 &&
+			   pen + g.advance + suffix.advance > bound {
+				cut, at = len(ctx.quads), pen
+			}
+			if pen + g.advance > bound {
+				resize(&ctx.quads, cut)
+				if at + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, at, y, tint, clip)
 				return
 			}
-			limit = false
 		}
 		if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
 		pen += g.advance + spacing
 	}
+}
+
+// Fit a suffix in one backward walk. A nil face uses the fixed cell.
+tail :: proc(
+	ctx: ^Context,
+	value: string,
+	width: f32,
+	font: ^Font = nil,
+) -> (
+	part: string,
+	used: f32,
+) {
+	end := len(value)
+	for end > 0 {
+		ch, n := utf8.decode_last_rune(value[:end])
+		advance :=
+			font == nil ? ctx.font.cell_w : letter_of(font, ch).advance
+		if used + advance > width do break
+		used += advance
+		end -= n
+	}
+	return value[end:], used
+}
+
+// Break at the last space that fit. Even a box narrower than its
+// first glyph consumes that glyph. Preserve explicit line breaks.
+wrap_line :: proc(
+	font: ^Font,
+	value: string,
+	width: f32,
+	words := true,
+) -> (
+	line, rest: string,
+) {
+	last := 0
+	room := width
+	for ch, i in value {
+		if ch == '\n' do return value[:i], value[i + 1:]
+		room -= letter_of(font, ch).advance
+		if room < 0 && i > 0 {
+			stop := last > 0 ? last : i
+			forward := stop
+			for forward < len(value) && value[forward] == ' ' do forward += 1
+			return value[:stop], value[forward:]
+		}
+		if words && ch == ' ' do last = i
+	}
+	return value, ""
+}
+
+// A frame-local range, valid even if subsequent paragraphs grow
+// the backing array. The caller keeps the text alive through paint.
+Paragraph :: struct {
+	font:         ^Font,
+	first, count: int,
+}
+
+wrap :: proc(
+	ctx: ^Context,
+	font: ^Font,
+	value: string,
+	width: f32,
+	words := true,
+) -> Paragraph {
+	first := len(ctx.lines)
+	rest := value
+	for rest != "" {
+		line: string
+		line, rest = wrap_line(font, rest, width, words)
+		append(&ctx.lines, line)
+	}
+	return {font, first, len(ctx.lines) - first}
+}
+
+// The same breaks give the scroll extent and the painted lines.
+paragraph :: proc(
+	ctx: ^Context,
+	x: f32,
+	y: ^f32,
+	block: Paragraph,
+	color: u32,
+	leading: f32 = 22,
+) {
+	for line in ctx.lines[block.first:][:block.count] {
+		push_line(ctx, block.font, x, y^, line, color)
+		y^ += leading
+	}
+}
+
+// Keep the last characters of a path visible, with room for a caret.
+// Return whether the caller should offer the complete text on hover.
+field_text :: proc(
+	ctx: ^Context,
+	font: ^Font,
+	x, y, width: f32,
+	value: string,
+	focus: bool,
+	color := u32(0),
+) -> bool {
+	p := &ctx.theme.palette
+	ink := color == 0 ? p[.Text] : color
+	part, used := tail(ctx, value, width, font)
+	truncated := len(part) != len(value)
+	left := x
+	if truncated {
+		dots := letter_of(font, '…').advance
+		if dots > width do return true
+		for used + dots > width && part != "" {
+			ch, n := utf8.decode_rune(part)
+			used -= letter_of(font, ch).advance
+			part = part[n:]
+		}
+		push_line(ctx, font, x, y, "…", ink)
+		left += dots
+	}
+	push_line(ctx, font, left, y, part, ink)
+	if focus do push_rect(ctx, left + used + 2, y - 13, 1, 17, p[.Accent])
+	return truncated
 }

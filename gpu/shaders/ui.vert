@@ -55,6 +55,12 @@ void main() {
 	vec2 corner = CORNERS[gl_VertexIndex];
 
 	vec2 pos = q.rect.xy + corner * q.rect.zw;
+	if ((q.flags & 32u) != 0u) {
+		vec2 axis = q.uv.xy;
+		vec2 local = (corner - 0.5) * q.rect.zw;
+		pos = q.rect.xy + 0.5 * q.rect.zw
+		    + mat2(axis, vec2(-axis.y, axis.x)) * local;
+	}
 	vec2 ndc = (pos / pc.screen_size) * 2.0 - 1.0;
 	gl_Position = vec4(ndc, 0.0, 1.0);
 
