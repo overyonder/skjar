@@ -107,6 +107,7 @@ push_line :: proc(
 	spacing: f32 = 0,
 	max_w: f32 = 0,
 	align: Align = .Left,
+	more := false,
 ) {
 	pen := x
 	if align != .Left {
@@ -136,6 +137,13 @@ push_line :: proc(
 		if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
 		pen += g.advance + spacing
 	}
+	if more && max_w > 0 {
+		if cut >= 0 {
+			resize(&ctx.quads, cut)
+			pen = at
+		}
+		if pen + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, pen, y, tint, clip)
+	}
 }
 
 // Fit a suffix in one backward walk. A nil face uses the fixed cell.
@@ -162,8 +170,10 @@ tail :: proc(
 
 // Break at the last space that fit. Even a box narrower than its
 // first glyph consumes that glyph. Preserve explicit line breaks.
+@(private = "file")
 wrap_line :: proc(
 	font: ^Font,
+	cell: f32,
 	value: string,
 	width: f32,
 	words := true,
@@ -174,7 +184,7 @@ wrap_line :: proc(
 	room := width
 	for ch, i in value {
 		if ch == '\n' do return value[:i], value[i + 1:]
-		room -= letter_of(font, ch).advance
+		room -= font == nil ? cell : letter_of(font, ch).advance
 		if room < 0 && i > 0 {
 			stop := last > 0 ? last : i
 			forward := stop
@@ -190,27 +200,39 @@ wrap_line :: proc(
 // the backing array. The caller keeps the text alive through paint.
 Paragraph :: struct {
 	font:         ^Font,
+	width:        f32,
 	first, count: int,
 }
 
+// A nil font uses the window's built-in monospace face.
 wrap :: proc(
 	ctx: ^Context,
-	font: ^Font,
 	value: string,
 	width: f32,
+	font: ^Font = nil,
 	words := true,
 ) -> Paragraph {
 	first := len(ctx.lines)
+	cell := font == nil ? ctx.font.cell_w : f32(0)
 	rest := value
 	for rest != "" {
 		line: string
-		line, rest = wrap_line(font, rest, width, words)
+		line, rest = wrap_line(font, cell, rest, width, words)
 		append(&ctx.lines, line)
 	}
-	return {font, first, len(ctx.lines) - first}
+	return {font, width, first, len(ctx.lines) - first}
+}
+
+// Borrow only until the next call to wrap.
+line_range :: proc(
+	ctx: ^Context,
+	block: Paragraph,
+) -> []string {
+	return ctx.lines[block.first:][:block.count]
 }
 
 // The same breaks give the scroll extent and the painted lines.
+// A line limit adds an ellipsis to the last visible line.
 paragraph :: proc(
 	ctx: ^Context,
 	x: f32,
@@ -218,9 +240,35 @@ paragraph :: proc(
 	block: Paragraph,
 	color: u32,
 	leading: f32 = 22,
+	limit: int = max(int),
 ) {
-	for line in ctx.lines[block.first:][:block.count] {
-		push_line(ctx, block.font, x, y^, line, color)
+	count := clamp(limit, 0, block.count)
+	for line, i in line_range(ctx, block)[:count] {
+		more := i + 1 == count && count < block.count
+		if block.width > 0 {
+			if block.font == nil {
+				push_text(
+					ctx,
+					x,
+					y^ - ctx.font.ascent,
+					line,
+					color,
+					block.width,
+					more,
+				)
+			} else {
+				push_line(
+					ctx,
+					block.font,
+					x,
+					y^,
+					line,
+					color,
+					max_w = block.width,
+					more = more,
+				)
+			}
+		}
 		y^ += leading
 	}
 }

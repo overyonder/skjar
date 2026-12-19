@@ -202,33 +202,62 @@ List :: struct {
 	motion:   Scroll,
 }
 
+// Keep selection policy (folded sections, expansion) with the caller.
+destination :: proc(
+	key: Key,
+	selected, n, page: int,
+	columns := 1,
+) -> (
+	int,
+	bool,
+) {
+	#partial switch key {
+	case .Home:
+		return 0, true
+	case .End:
+		return n - 1, true
+	case .Up:
+		return selected - columns, true
+	case .Down:
+		return selected + columns, true
+	case .Page_Up:
+		return selected - page * columns, true
+	case .Page_Down:
+		return selected + page * columns, true
+	case .Left:
+		return selected - 1, true
+	case .Right:
+		return selected + 1, true
+	}
+	return selected, false
+}
+
+move :: proc(
+	list: ^List,
+	key: Key,
+	n, stride: int,
+	height: f32,
+	overlap := 0,
+) -> bool {
+	if n <= 0 || stride <= 0 || key == .Left || key == .Right do return false
+	page := max(1, int(height) / stride - overlap)
+	at, moved := destination(key, list.selected, n, page)
+	if !moved do return false
+	list.selected = clamp(at, 0, n - 1)
+	y := list.selected * stride
+	list.scroll = clamp(
+		list.scroll,
+		min(y, y + stride - int(height)),
+		y,
+	)
+	return true
+}
+
 scroll_keys :: proc(
 	input: ^Input,
 	list: ^List,
 	n, stride: int,
 	height: f32,
 ) {
-	if n == 0 do return
-	visible := max(1, int(height) / stride)
-	for key in input_keys(input) {
-		#partial switch key {
-		case .Home:
-			list.selected = 0
-		case .End:
-			list.selected = n - 1
-		case .Up:
-			list.selected -= 1
-		case .Down:
-			list.selected += 1
-		case .Page_Up:
-			list.selected -= visible
-		case .Page_Down:
-			list.selected += visible
-		case:
-			continue
-		}
-		list.selected = clamp(list.selected, 0, n - 1)
-		if list.selected * stride < list.scroll do list.scroll = list.selected * stride
-		if (list.selected + 1) * stride > list.scroll + int(height) do list.scroll = (list.selected + 1) * stride - int(height)
-	}
+	for key in input_keys(input) do move(list, key, n, stride, height)
 }

@@ -33,7 +33,7 @@ tooltip_bounds :: proc(
 		ctx.width - 20,
 		measure_line(font, message) + 28,
 	)
-	block := wrap(ctx, font, message, w - 26)
+	block := wrap(ctx, message, w - 26, font)
 	h := f32(16 + 18 * block.count)
 	x := clamp(mx + 13, 10, ctx.width - w - 10)
 	y := my - h - 12
@@ -104,34 +104,6 @@ tooltip :: proc(
 		p[.Outline],
 	)
 	y := b.y + 22
-	for line, index in ctx.lines[block.first:][:block.count] {
-		last := y + 24 > b.y + b.h
-		if last && index + 1 < block.count {
-			// Leave space for a final ellipsis even on a soft wrap.
-			ellipsis := letter_of(font, '…').advance
-			push_line(
-				ctx,
-				font,
-				b.x + 13,
-				y,
-				line,
-				p[.Text],
-				max_w = b.w - 26 - ellipsis,
-			)
-			if measure_line(font, line) <= b.w - 26 - ellipsis {
-				push_line(
-					ctx,
-					font,
-					b.x + 13 + measure_line(font, line),
-					y,
-					"…",
-					p[.Text],
-				)
-			}
-		} else {
-			push_line(ctx, font, b.x + 13, y, line, p[.Text])
-		}
-		if last do break
-		y += 18
-	}
+	rows := max(1, int(b.h - 10) / 18)
+	paragraph(ctx, b.x + 13, &y, block, p[.Text], 18, rows)
 }

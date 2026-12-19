@@ -1273,7 +1273,7 @@ create_ui_pipeline :: proc(r: ^Renderer) -> bool {
 	}
 	input_assembly := vk.PipelineInputAssemblyStateCreateInfo {
 		sType    = .PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-		topology = .TRIANGLE_LIST,
+		topology = .TRIANGLE_STRIP,
 	}
 	viewport_state := vk.PipelineViewportStateCreateInfo {
 		sType         = .PIPELINE_VIEWPORT_STATE_CREATE_INFO,
@@ -1512,7 +1512,7 @@ record_ui_commands :: proc(
 			size_of(Push_Constants),
 			&pc,
 		)
-		vk.CmdDraw(cmd, 6, quad_count, 0, 0)
+		vk.CmdDraw(cmd, 4, quad_count, 0, 0)
 	}
 
 	vk.CmdEndRendering(cmd)
