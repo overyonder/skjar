@@ -135,6 +135,7 @@ theme_card :: proc(
 // palettes avoids calculating every swatch when the menu opens.
 Theme_Browser :: struct {
 	list:                headless.List,
+	caret:               headless.Caret,
 	family, found, used: int,
 	light, ready, focus: bool,
 	query:               [256]u8,
@@ -185,20 +186,17 @@ theme_picker :: proc(
 	t := &ctx.theme
 	wide := r.w >= 725
 	width := wide ? r.w - 364 : r.w
-	changed := headless.query_keys(
-		ctx.input,
-		b.query[:],
-		&b.used,
-	)
-	_, clear_query := search(
+	if !b.ready do b.focus = true
+	_, changed := search(
 		ctx,
 		{r.x, r.y, width, 40},
-		string(b.query[:b.used]),
-		"Search themes",
+		b.query[:],
+		&b.used,
 		&b.focus,
+		&b.caret,
+		"Search themes",
 		font,
 	)
-	if clear_query do b.used, changed = 0, true
 	x := wide ? r.x + width + 20 : r.x
 	y := wide ? r.y : r.y + 48
 	chosen, _ := button_group(
