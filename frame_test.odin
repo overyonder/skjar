@@ -86,6 +86,8 @@ paragraph_replay :: proc(t: ^testing.T) {
 	input: headless.Input
 	baseline: [dynamic]gpu.UI_Quad
 	defer delete(baseline)
+	view: Inspector
+	defer destroy_inspector(&view)
 	for pass in 0 ..< 2 {
 		{
 			context.allocator =
@@ -109,6 +111,29 @@ paragraph_replay :: proc(t: ^testing.T) {
 					a.w,
 				)
 				value := wrap(&ctx, "123456789", b.w)
+				if prepare_inspector(&view, 1, f32(width), 80) {
+					property(
+						&ctx,
+						&view,
+						"Platform",
+						"Windows\nLinux",
+					)
+					property(
+						&ctx,
+						&view,
+						"Platform",
+						"Skjár  •  Ægir",
+					)
+					property(
+						&ctx,
+						&view,
+						"A very long title",
+						"A very long value",
+					)
+				}
+				headless.push_clip(&ctx, 10, 15, 180, 42)
+				inspector(&ctx, &view, 10, -f32(width))
+				headless.pop_clip(&ctx)
 				y := f32(16)
 				paragraph(
 					&ctx,

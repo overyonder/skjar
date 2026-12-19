@@ -126,28 +126,17 @@ caption :: proc(
 	ctx: ^Context,
 	font: ^Font,
 	x, y, w, h: f32,
-	label: string,
+	title: string,
 	color: u32,
 ) {
-	if font != nil {
-		push_line(
-			ctx,
-			font,
-			x + w * 0.5,
-			y + h * 0.5 + 5,
-			label,
-			color,
-			align = .Center,
-		)
-	} else {
-		push_text(
-			ctx,
-			x + (w - measure_text(ctx.font, label)) * 0.5,
-			y + (h - ctx.font.cell_h) * 0.5,
-			label,
-			color,
-		)
-	}
+	label(
+		ctx,
+		{x + 3, y, w - 6, h},
+		title,
+		color,
+		font,
+		.Center,
+	)
 }
 
 checkbox :: proc(
@@ -669,32 +658,23 @@ option :: proc(
 		if detail != "" {
 			reserve := min(
 				width * 0.54,
-				measure_line(font, title) + 8,
+				text_width(ctx, title, font) + 8,
 			)
 			available := max(1, width - reserve - 4)
 			part, used := tail(ctx, detail, available, small)
-			push_line(
+			label(
 				ctx,
-				small,
-				r.x + width - used,
-				y,
+				{r.x + width - used, r.y, used + 1, r.h},
 				part,
 				more && hot ? p[.Accent] : p[.Secondary],
+				small,
 			)
 			width -= used + 12
 		}
 	}
 	ink :=
 		selected ? p[.Accent] : enabled ? p[.Text] : p[.Muted]
-	push_line(
-		ctx,
-		font,
-		r.x,
-		y,
-		title,
-		ink,
-		max_w = max(1, width),
-	)
+	label(ctx, {r.x, r.y, width, r.h}, title, ink, font)
 	state.pressed &= enabled
 	return state
 }
