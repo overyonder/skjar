@@ -58,6 +58,30 @@ draw :: proc(
 
 Your program owns the count. Skjár passes the same pointer to `draw` on each frame. A stable, nonzero ID puts the button in the tab order. Set `ctx.animating = true` to request another frame while an animation runs. Otherwise the window can sleep until the next event.
 
+## A row and a paragraph
+
+Add `import "skjar/headless"` to the counter. This version of `draw` gives the button one third of the available width and the text the other two thirds.
+
+```odin
+draw :: proc(ctx: ^skjar.Context, count: ^int) {
+    area := headless.inset({0, 0, ctx.width, ctx.height}, 16, 16)
+    row := headless.strip(area, .Horizontal, 2, gap = 12, weight = 3)
+    a := headless.take(&row, 1)
+    b := headless.take(&row, 2)
+    if skjar.button(ctx, a.x, a.y, a.w, 40, "Add one", id = 1) {
+        count^ += 1
+    }
+    message := fmt.tprint("You pressed the button ", count^, " times.")
+    block := skjar.wrap(ctx, message, b.w)
+    y := b.y + 18
+    skjar.paragraph(ctx, b.x, &y, block, ctx.theme.palette[.Text])
+}
+```
+
+The parent supplies the bounds, gap and total weight. Each `take` advances the row once. No child has to report its size back to the parent. To reserve a fixed width, include it in the strip’s `fixed` total and take that cell with zero weight.
+
+`wrap` records the line breaks for this frame. Use `block.count` to size a scroll area and pass the same block to `paragraph` to draw it. Keep the string alive until then. Pass a baked `^skjar.Font` as the fourth argument to `wrap` for proportional text.
+
 ## Headless input
 
 The widgets call [`skjar/headless`](headless) for hit testing, clipping, keyboard focus, scrolling, zoom and column resizing. You can import that package on its own. It has no window or graphics dependencies.
@@ -117,5 +141,7 @@ For Nord, call `skjar.use_preset(&ctx.theme, "base16/nord", false)` in `draw`. T
 ## Run the tests
 
 We used Odin `dev-2026-12`. Inside the `skjar` directory, run `odin test headless -o:speed` and `odin test . -o:speed`. The tests cover scrolling and selection at different zoom levels, keyboard and pointer input across two windows, and text contrast across the Tinted themes.
+
+On a Wayland display with presentation feedback, at least 1440 × 900 logical pixels and a refresh rate above 144 Hz, run `odin run bench -o:speed -define:PROFILE_UI=true`. The [benchmark](bench) redraws 576 controls for 2,880 frames. It measures CPU time to build the frame, elapsed time from frame start until the GPU fence signals, and the interval between compositor presentations. A discarded frame or a sample over 1/144 second fails the run.
 
 [Skjár licence](LICENSE) · [Tinted Theming licence](tinted.odin) · [DejaVu Sans Mono licence](fonts/LICENSE)

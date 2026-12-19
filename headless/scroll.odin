@@ -4,7 +4,6 @@ import "core:math"
 import "core:math/ease"
 import "core:time"
 
-
 // Keep a pixel target for keyboard navigation and a separate displayed
 // position. Even a file list taller than 2^24 pixels needs pixel accuracy.
 Scroll :: struct {

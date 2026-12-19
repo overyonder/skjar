@@ -168,34 +168,6 @@ tail :: proc(
 	return value[end:], used
 }
 
-// Break at the last space that fit. Even a box narrower than its
-// first glyph consumes that glyph. Preserve explicit line breaks.
-@(private = "file")
-wrap_line :: proc(
-	font: ^Font,
-	cell: f32,
-	value: string,
-	width: f32,
-	words := true,
-) -> (
-	line, rest: string,
-) {
-	last := 0
-	room := width
-	for ch, i in value {
-		if ch == '\n' do return value[:i], value[i + 1:]
-		room -= font == nil ? cell : letter_of(font, ch).advance
-		if room < 0 && i > 0 {
-			stop := last > 0 ? last : i
-			forward := stop
-			for forward < len(value) && value[forward] == ' ' do forward += 1
-			return value[:stop], value[forward:]
-		}
-		if words && ch == ' ' do last = i
-	}
-	return value, ""
-}
-
 // A frame-local range, valid even if subsequent paragraphs grow
 // the backing array. The caller keeps the text alive through paint.
 Paragraph :: struct {
@@ -214,12 +186,32 @@ wrap :: proc(
 ) -> Paragraph {
 	first := len(ctx.lines)
 	cell := font == nil ? ctx.font.cell_w : f32(0)
-	rest := value
-	for rest != "" {
-		line: string
-		line, rest = wrap_line(font, cell, rest, width, words)
-		append(&ctx.lines, line)
+	// Carry the width since the last space. A wrapped word never
+	// needs to be decoded again to decide its next line break.
+	start, space := 0, -1
+	used, before := f32(0), f32(0)
+	for ch, i in value {
+		if ch == '\n' {
+			append(&ctx.lines, value[start:i])
+			start, space, used = i + 1, -1, 0
+			continue
+		}
+		advance :=
+			font == nil ? cell : letter_of(font, ch).advance
+		if words && ch == ' ' && i > start do space, before = i, used + advance
+		if used + advance > width && i > start {
+			if space > start {
+				append(&ctx.lines, value[start:space])
+				start, used = space + 1, used - before
+			} else {
+				append(&ctx.lines, value[start:i])
+				start, used = i, 0
+			}
+			space = -1
+		}
+		used += advance
 	}
+	if start < len(value) do append(&ctx.lines, value[start:])
 	return {font, width, first, len(ctx.lines) - first}
 }
 
@@ -282,13 +274,17 @@ field_text :: proc(
 	value: string,
 	focus: bool,
 	color := u32(0),
+	cursor := -1,
+	hint := "",
 ) -> bool {
+	if width <= 0 do return value != ""
 	p := &ctx.theme.palette
 	ink := color == 0 ? p[.Text] : color
-	part, used := tail(ctx, value, width, font)
-	truncated := len(part) != len(value)
+	end := cursor < 0 ? len(value) : cursor
+	part, used := tail(ctx, value[:end], width, font)
+	clipped := len(part) < end
 	left := x
-	if truncated {
+	if clipped && cursor < 0 && font != nil {
 		dots := letter_of(font, '…').advance
 		if dots > width do return true
 		for used + dots > width && part != "" {
@@ -299,7 +295,28 @@ field_text :: proc(
 		push_line(ctx, font, x, y, "…", ink)
 		left += dots
 	}
-	push_line(ctx, font, left, y, part, ink)
+	visible := value[end - len(part):]
+	if value == "" do visible, ink = hint, p[.Muted]
+	if font == nil {
+		push_text(
+			ctx,
+			x,
+			y - ctx.font.ascent,
+			visible,
+			ink,
+			width,
+		)
+	} else {
+		push_line(
+			ctx,
+			font,
+			left,
+			y,
+			visible,
+			ink,
+			max_w = max(1, width - (left - x)),
+		)
+	}
 	if focus do push_rect(ctx, left + used + 2, y - 13, 1, 17, p[.Accent])
-	return truncated
+	return clipped
 }

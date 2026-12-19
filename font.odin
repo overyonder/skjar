@@ -467,8 +467,8 @@ write_coverage :: proc(
 	}
 }
 
-// The fallback is supplied as one bit per pixel. Keep only the
-// code points present in the mapped strings and absent in DejaVu.
+// Add missing glyphs from a Unifont .hex file, one bit per pixel.
+// The caller selects the code points needed in this atlas.
 bake_fallback :: proc(
 	font: ^Font,
 	atlas: ^Atlas,
@@ -481,14 +481,13 @@ bake_fallback :: proc(
 		if line == "" do continue
 		number, _, bits := strings.partition(line, ":")
 		code, ok := strconv.parse_uint(number, 16)
-		assert(ok && code < uint(len(used)))
-		if code < 256 || code >= uint(len(used)) || !used[code] || rune(code) in font.extended do continue
+		if !ok || code < 256 || code >= uint(len(used)) || !used[code] || rune(code) in font.extended do continue
 		buffer: [32]u8
 		pixels, valid := hex.decode_into_buffer(
 			transmute([]u8)bits,
 			buffer[:],
 		)
-		assert(valid)
+		if !valid || (len(pixels) != 16 && len(pixels) != 32) do continue
 		w := len(pixels) / 2
 		offset :=
 			unicode.is_nonspacing_mark(rune(code)) ? f32(w) : 0
