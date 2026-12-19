@@ -158,6 +158,7 @@ open_directory :: proc(
 ) {
 	location := strings.clone(dir)
 	src := new(Directory_Read, runtime.default_allocator())
+	src.arena.flags = {.Single_Thread}
 	if virtual.arena_init_growing(&src.arena) != nil {
 		free(src, runtime.default_allocator())
 		close_directory(d)

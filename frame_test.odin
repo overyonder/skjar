@@ -437,3 +437,83 @@ menu_replay :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Drive the command palette and autocomplete through the same
+// filter, including a change to a label without changing its size.
+@(test)
+picker_replay :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+	win := platform.Window {
+		width  = 800,
+		height = 640,
+		scale  = 120,
+	}
+	values: [len(TINTED)]string
+	commands: [len(TINTED)]struct {
+		title, detail: string,
+	}
+	for &v, i in values {
+		v = TINTED[i].name
+		commands[i].title = v
+		commands[i].detail = TINTED[i].key
+	}
+	states: [2]headless.Picker
+	defer for &p in states do headless.destroy_picker(&p)
+	for &p, mode in states {
+		for pass in 0 ..< 2 {
+			storage: [192]u8
+			p.open = true
+			input: headless.Input
+			used := copy(
+				storage[:],
+				mode == 0 ? values[0] : commands[0].detail,
+			)
+			for step in 0 ..< 2 {
+				begin_frame(&ctx, &win, &input)
+				if step == 1 do input.keys[0], input.key_count = .Enter, 1
+				picked := -1
+				{
+					no_heap := mem.panic_allocator()
+					context.allocator =
+						pass == 1 ? no_heap : context.allocator
+					context.temp_allocator =
+						pass == 1 ? no_heap : context.temp_allocator
+					if mode == 0 {
+						picked, _ = combo_box(
+							&ctx,
+							{20, 32, 380, 36},
+							&p,
+							values[:],
+							storage[:],
+							&used,
+						)
+					} else {
+						picked = command_palette(
+							&ctx,
+							&p,
+							commands[:],
+							storage[:],
+							&used,
+						)
+					}
+				}
+				if !testing.expect(t, step == 0 ? p.open && picked == -1 : !p.open && picked == 0) do return
+			}
+		}
+	}
+	commands[0].title, commands[0].detail =
+		commands[1].title, commands[1].detail
+	headless.filter_choices(
+		&states[1],
+		commands[:],
+		TINTED[0].key,
+		1,
+	)
+	for i in states[1].indices do testing.expect(t, i != 0)
+}

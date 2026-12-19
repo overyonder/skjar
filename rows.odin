@@ -503,3 +503,72 @@ thumbnail_grid :: proc(
 	}
 	return
 }
+
+// The handle strip is separate from the row's interactive content.
+// Scroll and offscreen starts use the same visible-row coordinates.
+reorder :: proc(
+	ctx: ^Context,
+	s: ^headless.Reorder,
+	handles: headless.Rect,
+	top, stride: f32,
+	values: []$T,
+	first := 0,
+) -> bool {
+	if headless.reorder(
+		ctx,
+		s,
+		handles,
+		top,
+		stride,
+		len(values),
+		first,
+	) {
+		headless.move_item(values, s.from, s.to)
+		ctx.animating = true
+		return true
+	}
+	if s.held {
+		y := top + f32(s.to - first) * stride
+		if s.to > s.from do y += stride
+		y = clamp(
+			y,
+			handles.y,
+			max(handles.y, handles.y + handles.h - 2),
+		)
+		separator(ctx, {handles.x, y, handles.w, 2}, .Accent)
+	}
+	return false
+}
+
+Row_Action :: enum {
+	None,
+	Up,
+	Down,
+	Remove,
+}
+
+order_buttons :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	index, count: int,
+	font: ^Font = nil,
+	remove := "×",
+	remove_width: f32 = 0,
+) -> (
+	action, hovered: Row_Action,
+) {
+	w := remove_width > 0 ? remove_width : (r.w - 4) / 3
+	s := headless.strip(r, .Horizontal, 3, 2, w, 2)
+	for kind in ([?]Row_Action{.Up, .Down, .Remove}) {
+		cell :=
+			kind == .Remove ? headless.take(&s, 0, w) : headless.take(&s)
+		enabled :=
+			kind == .Up ? index > 0 : kind == .Down ? index + 1 < count : true
+		title :=
+			kind == .Up ? "↑" : kind == .Down ? "↓" : remove
+		over: bool
+		if button(ctx, cell.x, cell.y, cell.w, cell.h, title, font = font, enabled = enabled, hovered = &over) do action = kind
+		if over do hovered = kind
+	}
+	return
+}

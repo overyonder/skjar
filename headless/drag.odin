@@ -1,5 +1,7 @@
 package headless
 
+import "core:math"
+
 // A press starts a drag inside the current clip. Keep following
 // it outside the clip, including a release in the same frame.
 Drag :: struct {
@@ -69,9 +71,18 @@ reorder :: proc(
 		return false
 	}
 	s.to = clamp(
-		first + int(max(0, d.y - top) / stride),
+		first + int(math.floor((d.y - top) / stride)),
 		0,
 		count - 1,
 	)
 	return d.ended && s.from != s.to
+}
+
+// Move without allocating a second collection.
+move_item :: proc(items: []$T, source, target: int) {
+	if source == target do return
+	temp := items[source]
+	if source < target do copy(items[source:target], items[source + 1:target + 1])
+	else do copy(items[target + 1:source + 1], items[target:source])
+	items[target] = temp
 }
