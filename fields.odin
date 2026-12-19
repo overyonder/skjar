@@ -1,0 +1,379 @@
+package skjar
+
+import "core:unicode/utf8"
+import "gpu"
+import "headless"
+
+@(private)
+entry_letter :: #force_inline proc(
+	ctx: ^Context,
+	font: ^Font,
+	ch: rune,
+	mask: bool,
+) -> Letter {
+	code := mask ? rune('*') : ch
+	if font != nil do return letter_of(font, code)
+	mono := ctx.font
+	id: u16
+	if int(code) < len(mono.index) do id = mono.index[code]
+	return {
+		code <= ' ' ? Glyph{} : mono.glyphs[id],
+		mono.cell_w,
+	}
+}
+
+// Walk no farther than the visible prefix on a hit. A masked
+// field never sends the original characters to the atlas.
+@(private)
+entry_hit :: proc(
+	ctx: ^Context,
+	font: ^Font,
+	text: string,
+	dx: f32,
+	mask := false,
+) -> int {
+	x: f32
+	for ch, i in text {
+		w := entry_letter(ctx, font, ch, mask).advance
+		if dx < x + w / 2 do return i
+		x += w
+	}
+	return len(text)
+}
+
+@(private)
+entry_start :: proc(
+	ctx: ^Context,
+	font: ^Font,
+	s: string,
+	width: f32,
+	mask: bool,
+) -> int {
+	at := len(s)
+	left := width
+	for at > 0 {
+		ch, n := utf8.decode_last_rune(s[:at])
+		left -= entry_letter(ctx, font, ch, mask).advance
+		if left < 0 do break
+		at -= n
+	}
+	return at
+}
+
+// Stream an editable line. Reserve the highlight before the
+// glyphs and complete its width while placing them.
+@(private)
+entry_line :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	text: string,
+	offset: int,
+	c: ^headless.Caret,
+	font: ^Font,
+	active, caret, mask: bool,
+) -> (
+	clipped: bool,
+) {
+	if r.w <= 0 do return text != ""
+	p := &ctx.theme.palette
+	x := r.x
+	y :=
+		r.y +
+		r.h / 2 +
+		(font == nil ? ctx.font.ascent - ctx.font.cell_h * 0.5 : 5)
+	a, b := headless.selection(c)
+	highlight := -1
+	start := r.x
+	cursor := f32(-1)
+	clip := headless.current_clip_idx(ctx)
+	col := gpu.pack_hex(p[.Text])
+	end := offset + len(text)
+	for ch, i in text {
+		index := offset + i
+		if caret && index == c.at do cursor = x
+		g := entry_letter(ctx, font, ch, mask)
+		if x + g.advance > r.x + r.w {
+			clipped = true
+			break
+		}
+		if active && index >= a && index < b && highlight < 0 {
+			start, highlight = x, len(ctx.quads)
+			push_rect(ctx, x, y - 14, 1, 19, p[.Selection])
+		}
+		if highlight >= 0 && index == b {
+			ctx.quads[highlight].rect.z = x - start
+			highlight = -1
+		}
+		if g.w > 0 do push_glyph(ctx, g.glyph, x, y, col, clip)
+		x += g.advance
+	}
+	if highlight >= 0 do ctx.quads[highlight].rect.z = x - start
+	if caret && c.at == end && !clipped do cursor = x
+	if cursor >= 0 do push_rect(ctx, cursor + 1, y - 13, 1, 17, p[.Accent])
+	return
+}
+
+// Use this when an application dispatches keys before drawing,
+// for example a table filter or a path with a browse accessory.
+entry :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	value: string,
+	focus: bool,
+	c: ^headless.Caret,
+	hint: string = "",
+	font: ^Font = nil,
+	kind: headless.Entry = .Text,
+	reserve: f32 = 0,
+	enabled := true,
+) -> (
+	state: headless.Interaction,
+	clipped: bool,
+) {
+	a := r
+	a.w -= reserve
+	state = headless.pressable(ctx, a.x, a.y, a.w, a.h)
+	if !enabled do state.pressed = false
+	state.focused = focus && enabled
+	p := &ctx.theme.palette
+	push_rect(
+		ctx,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		p[.Chip],
+		6,
+		1,
+		focus_border(
+			ctx,
+			r.x,
+			r.y,
+			state.hovered && enabled,
+			state.focused,
+		),
+	)
+	a = headless.inset(a, 12, 0)
+	clipped = entry_content(
+		ctx,
+		a,
+		value,
+		state.focused,
+		c,
+		hint,
+		font,
+		kind,
+	)
+	return
+}
+
+@(private)
+entry_content :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	value: string,
+	focus: bool,
+	c: ^headless.Caret,
+	hint: string,
+	font: ^Font,
+	kind: headless.Entry,
+) -> bool {
+	if r.w <= 0 do return value != ""
+	mask := kind == .Password
+	headless.sync_caret(c, value)
+	end := focus ? c.at : len(value)
+	first := entry_start(ctx, font, value[:end], r.w - 3, mask)
+	if focus {
+		d := headless.drag(ctx, r, &c.dragging)
+		if d.active {
+			if !d.started do first = min(first, c.first)
+			at :=
+				first +
+				entry_hit(
+					ctx,
+					font,
+					value[first:],
+					clamp(d.x - r.x, 0, r.w),
+					mask,
+				)
+			headless.set_caret(
+				c,
+				at,
+				!d.started || ctx.input.shift_down,
+			)
+			ctx.animating |=
+				c.dragging && (d.x < r.x || d.x >= r.x + r.w)
+		}
+	} else {
+		c.dragging = false
+	}
+	c.first = first
+	if value == "" && hint != "" do label(ctx, r, hint, ctx.theme.palette[.Muted], font)
+	cut := entry_line(
+		ctx,
+		r,
+		value[first:],
+		first,
+		c,
+		font,
+		focus,
+		focus && kind != .Read_Only,
+		mask,
+	)
+	return cut || first > 0
+}
+
+field :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	buf: []u8,
+	used: ^int,
+	focused: ^bool,
+	c: ^headless.Caret,
+	hint: string,
+	font: ^Font = nil,
+	kind: headless.Entry = .Text,
+) -> (
+	result: headless.Edit,
+) {
+	if ctx.input.mouse_pressed {
+		_, hit := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
+		focused^ = hit
+	}
+	if focused^ {
+		result = headless.edit_input(
+			ctx.input,
+			buf,
+			used,
+			c,
+			kind,
+		)
+		if result.cancelled || result.submitted do focused^ = false
+	}
+	entry(
+		ctx,
+		r,
+		string(buf[:used^]),
+		focused^,
+		c,
+		hint,
+		font,
+		kind,
+	)
+	return
+}
+
+search :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	buf: []u8,
+	used: ^int,
+	focus: ^bool,
+	c: ^headless.Caret,
+	hint: string,
+	font: ^Font = nil,
+	keys := true,
+) -> (
+	state: headless.Interaction,
+	changed: bool,
+) {
+	p := &ctx.theme.palette
+	state = headless.pressable(ctx, r.x, r.y, r.w, r.h)
+	if ctx.input.mouse_pressed do focus^ = state.pressed
+	if keys do changed = headless.search_keys(ctx.input, buf, used, focus, c).changed
+	state.focused = focus^
+	if state.pressed &&
+	   used^ > 0 &&
+	   ctx.input.press_x > r.x + r.w - 34 {
+		for &v in buf[:used^] do v = 0
+		used^, c^, changed = 0, {}, true
+	}
+	push_rect(
+		ctx,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		p[.Field],
+		6,
+		1,
+		focus_border(ctx, r.x, r.y, state.hovered, focus^),
+	)
+	mid := r.y + r.h * 0.5
+	x := r.x + 12
+	if font != nil && r.w >= 96 {
+		size: f32 = r.h >= 40 ? 13 : 11
+		top := mid - size * 0.5 - 2
+		push_rect(
+			ctx,
+			x,
+			top,
+			size,
+			size,
+			p[.Field],
+			size * 0.5,
+			1.5,
+			p[.Secondary],
+		)
+		stroke(
+			ctx,
+			x + size - 2,
+			top + size - 2,
+			x + size + 3,
+			top + size + 3,
+			p[.Secondary],
+		)
+		x += r.h >= 40 ? 34 : 24
+	}
+	right := r.x + r.w
+	if used^ > 0 {
+		icon(
+			ctx,
+			.Close,
+			right - 19,
+			mid,
+			p[.Secondary],
+			p[.Field],
+		)
+		right -= 26
+	}
+	entry_content(
+		ctx,
+		{x, r.y, right - x - 12, r.h},
+		string(buf[:used^]),
+		focus^,
+		c,
+		focus^ ? "" : hint,
+		font,
+		.Text,
+	)
+	return
+}
+
+// Select a range for the caller's copy or lookup action.
+selectable_text :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	text: string,
+	c: ^headless.Caret,
+	font: ^Font = nil,
+) -> string {
+	headless.sync_caret(c, text)
+	d := headless.drag(ctx, r, &c.dragging)
+	if d.active {
+		if d.started do headless.set_caret(c, entry_hit(ctx, font, text, ctx.input.press_x - r.x))
+		headless.set_caret(
+			c,
+			entry_hit(
+				ctx,
+				font,
+				text,
+				clamp(d.x - r.x, 0, r.w),
+			),
+			true,
+		)
+	} else if ctx.input.mouse_pressed do c.mark = c.at
+	entry_line(ctx, r, text, 0, c, font, true, false, false)
+	a, b := headless.selection(c)
+	return text[a:b]
+}
