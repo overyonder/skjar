@@ -572,3 +572,113 @@ order_buttons :: proc(
 	}
 	return
 }
+
+// A fixed label column with the remaining width given to the value.
+pair :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	split: f32,
+	title, detail: string,
+	font: ^Font = nil,
+	small: ^Font = nil,
+) -> bool {
+	p := &ctx.theme.palette
+	name, value := headless.partition(r, .Horizontal, split)
+	if value.w > 0 do name.w -= 8
+	clipped := label(ctx, name, title, p[.Text], font)
+	return(
+		label(ctx, value, detail, p[.Secondary], small) ||
+		clipped \
+	)
+}
+
+// Keep the whole row clickable. A locked setting has no check target.
+check_row :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	title, detail, tail: string,
+	split: f32,
+	on: bool,
+	enabled := true,
+	font: ^Font = nil,
+	small: ^Font = nil,
+	id: u64 = 0,
+) -> bool {
+	state := row(
+		ctx,
+		r,
+		0,
+		false,
+		.Raised,
+		id = id,
+		enabled = enabled,
+	)
+	if enabled do checkbox(ctx, r.x + 16, r.y + (r.h - 17) * 0.5, 17, on)
+	area := headless.Rect{r.x + 52, r.y, r.w - 68, r.h}
+	if tail != "" {
+		span := min(
+			area.w,
+			max(32, text_width(ctx, tail, font) + 4),
+		)
+		value, free := headless.partition(
+			area,
+			.Horizontal,
+			span,
+			true,
+		)
+		label(ctx, value, tail, ctx.theme.palette[.Text], font)
+		area = free
+		area.w -= 16
+	}
+	pair(ctx, area, split, title, detail, font, small)
+	return state.pressed
+}
+
+// Two lines with an optional trailing action area.
+summary_row :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	title, detail: string,
+	actions: f32 = 0,
+	font: ^Font = nil,
+	small: ^Font = nil,
+) -> headless.Rect {
+	body := headless.inset(panel(ctx, r), 12, 0)
+	controls, text := headless.partition(
+		body,
+		.Horizontal,
+		actions,
+		true,
+	)
+	if actions > 0 do text.w -= 12
+	p := &ctx.theme.palette
+	shift := min(12.5, text.h * 0.25)
+	text.y -= shift
+	label(ctx, text, title, p[.Text], font)
+	text.y += 2 * shift
+	label(ctx, text, detail, p[.Secondary], small)
+	return controls
+}
+
+// Translate a fixed-height page within its viewport. The returned
+// content bounds exclude the scrollbar. Clip its children to r.
+scroll_page :: proc(
+	ctx: ^Context,
+	list: ^headless.List,
+	r: headless.Rect,
+	total: int,
+) -> headless.Rect {
+	offset := scroll_area(
+		ctx,
+		&list.motion,
+		&list.scroll,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		total,
+	)
+	width := r.w
+	if f32(total) > r.h do width = max(0, width - SCROLL_W)
+	return {r.x, r.y - f32(offset), width, f32(total)}
+}
