@@ -251,7 +251,7 @@ theme_picker :: proc(
 		}
 		on :=
 			n == -2 ? style.custom : !style.custom && style.preset == key
-		over, hit := headless.hit_rect(
+		over, hit := headless.action_rect(
 			ctx,
 			item.x,
 			item.y + 2,
@@ -348,7 +348,7 @@ theme_tags :: proc(
 		item := row_rect(&v, i)
 		tag := Tag(i)
 		on := e.tag == tag
-		over, hit := headless.hit_rect(
+		over, hit := headless.action_rect(
 			ctx,
 			item.x,
 			item.y + 2,

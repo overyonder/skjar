@@ -33,7 +33,7 @@ stepper :: proc(
 		enabled = next,
 	)
 	mid := headless.inset(r, w + 1, 1)
-	over, hit := headless.hit_rect(
+	over, hit := headless.action_rect(
 		ctx,
 		mid.x,
 		mid.y,

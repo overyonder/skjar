@@ -156,7 +156,8 @@ icon_button :: proc(
 		r.y,
 		r.w,
 		r.h,
-		enabled ? id : 0,
+		id,
+		enabled,
 	)
 	p := &ctx.theme.palette
 	a.pressed &= enabled
@@ -283,7 +284,8 @@ hyperlink :: proc(
 		r.y,
 		r.w + 10,
 		r.h,
-		enabled ? id : 0,
+		id,
+		enabled,
 	)
 	state.pressed &= enabled
 	on := enabled && (state.hovered || state.focused)

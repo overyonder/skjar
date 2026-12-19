@@ -104,6 +104,11 @@ pan :: proc(
 	if hit do g.panning, g.grab_x, g.grab_y = true, input.mouse_x - g.dx, input.mouse_y - g.dy
 	if !input.mouse_down do g.panning = false
 	if g.panning do g.dx, g.dy = input.mouse_x - g.grab_x, input.mouse_y - g.grab_y
+	if d := ctx.directions; d != nil && !g.panning {
+		g.dx -= d.scroll.x
+		g.dy -= d.scroll.y
+		d.scroll = {}
+	}
 	lx :=
 		base_w > 0 ? max(0, base_w * g.zoom - w) * 0.5 : w * g.zoom * 0.5
 	ly :=

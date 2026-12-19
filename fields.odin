@@ -140,9 +140,23 @@ entry :: proc(
 ) {
 	a := r
 	a.w -= reserve
-	state = headless.pressable(ctx, a.x, a.y, a.w, a.h)
-	if !enabled do state.pressed = false
+	state = headless.pressable(
+		ctx,
+		a.x,
+		a.y,
+		a.w,
+		a.h,
+		enabled = enabled,
+	)
 	state.focused = (focus || state.pressed) && enabled
+	headless.direction_field(
+		ctx,
+		value,
+		c.at,
+		state.focused,
+		state.pressed,
+		kind,
+	)
 	p := &ctx.theme.palette
 	push_rect(
 		ctx,
@@ -313,10 +327,18 @@ search :: proc(
 ) {
 	p := &ctx.theme.palette
 	state = headless.pressable(ctx, r.x, r.y, r.w, r.h)
-	if ctx.input.mouse_pressed do focus^ = state.pressed
+	if ctx.input.mouse_pressed || state.pressed do focus^ = state.pressed
 	if keys do changed = headless.search_keys(ctx.input, buf, used, focus, c).changed
 	state.focused = focus^
+	headless.direction_field(
+		ctx,
+		string(buf[:used^]),
+		c.at,
+		focus^,
+		state.pressed,
+	)
 	if state.pressed &&
+	   ctx.input.mouse_pressed &&
 	   used^ > 0 &&
 	   ctx.input.press_x > r.x + r.w - 34 {
 		for &v in buf[:used^] do v = 0

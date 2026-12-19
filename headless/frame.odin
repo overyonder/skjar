@@ -23,6 +23,9 @@ Frame :: struct {
 	// can retain its clip index until the next frame.
 	clips:                     [dynamic]Rect,
 	clip_stack:                [dynamic]u32,
+	directions:                ^Directions,
+	candidates:                [dynamic]Candidate,
+	surfaces:                  [dynamic]Surface,
 
 	// Only controls with an explicit ID join the tab order.
 	focus, activated:          u64,
@@ -77,6 +80,8 @@ destroy_frame :: proc(ctx: ^Frame) {
 	delete(ctx.clips)
 	delete(ctx.clip_stack)
 	delete(ctx.tab_order)
+	delete(ctx.candidates)
+	delete(ctx.surfaces)
 	ctx^ = {}
 }
 
@@ -203,10 +208,18 @@ pressable :: proc(
 	ctx: ^Frame,
 	x, y, w, h: f32,
 	id: u64 = 0,
+	enabled := true,
 ) -> (
 	state: Interaction,
 ) {
 	state.hovered, state.pressed = hit_rect(ctx, x, y, w, h)
+	if !enabled {
+		state.pressed = false
+		return
+	}
+	if ctx.directions != nil {
+		state.pressed |= add_control(ctx, {x, y, w, h}, id)
+	}
 	if id != 0 && visible_rect(ctx, x, y, w, h) {
 		append(&ctx.tab_order, id)
 		if state.pressed do ctx.focus = id

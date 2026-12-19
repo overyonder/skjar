@@ -9,6 +9,7 @@ Shield :: struct {
 	focus, activated: u64,
 	tabs:             int,
 	modal:            bool,
+	directions:       ^Directions,
 }
 
 contains :: #force_inline proc(r: Rect, x, y: f32) -> bool {
@@ -31,6 +32,7 @@ block_input :: proc(
 	s.live, s.modal = i, region == nil
 	if region == nil {
 		s.under = {}
+		s.directions, ctx.directions = ctx.directions, nil
 		s.focus, s.activated, s.tabs =
 			ctx.focus, ctx.activated, len(ctx.tab_order)
 		ctx.focus, ctx.activated = 0, 0
@@ -58,6 +60,7 @@ restore_input :: proc(ctx: ^Frame, s: ^Shield) {
 	assert(ctx.input == &s.under)
 	ctx.input = s.live
 	if s.modal {
+		ctx.directions = s.directions
 		ctx.focus, ctx.activated = s.focus, s.activated
 		if len(ctx.tab_order) != s.tabs do resize(&ctx.tab_order, s.tabs)
 	}
