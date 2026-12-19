@@ -71,6 +71,7 @@ entry_line :: proc(
 	c: ^headless.Caret,
 	font: ^Font,
 	active, caret, mask: bool,
+	token: Token = nil,
 ) -> (
 	clipped: bool,
 ) {
@@ -88,6 +89,7 @@ entry_line :: proc(
 	clip := headless.current_clip_idx(ctx)
 	col := gpu.pack_hex(p[.Text])
 	end := offset + len(text)
+	next := 0
 	for ch, i in text {
 		index := offset + i
 		if caret && index == c.at do cursor = x
@@ -95,6 +97,11 @@ entry_line :: proc(
 		if x + g.advance > r.x + r.w {
 			clipped = true
 			break
+		}
+		if token != nil && i >= next {
+			n, tag := token(text[i:], index)
+			col = gpu.pack_hex(p[tag])
+			next = i + max(1, n)
 		}
 		if active && index >= a && index < b && highlight < 0 {
 			start, highlight = x, len(ctx.quads)

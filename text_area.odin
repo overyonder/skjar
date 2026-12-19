@@ -109,6 +109,37 @@ vertical_caret :: proc(
 	}
 }
 
+// The lexer sees the visible remainder of a line, starting at byte
+// offset within the document. Return token length in bytes and colour.
+Token :: #type proc(
+	rest: string,
+	offset: int,
+) -> (
+	length: int,
+	ink: Tag,
+)
+
+code_editor :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	buf: []u8,
+	used: ^int,
+	area: ^Text_Area,
+	token: Token = nil,
+	read_only := false,
+) -> headless.Edit {
+	return text_area(
+		ctx,
+		r,
+		buf,
+		used,
+		area,
+		numbers = true,
+		read_only = read_only,
+		token = token,
+	)
+}
+
 text_area :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
@@ -119,6 +150,7 @@ text_area :: proc(
 	stride := 21,
 	numbers := false,
 	read_only := false,
+	token: Token = nil,
 ) -> (
 	result: headless.Edit,
 ) {
@@ -259,6 +291,7 @@ text_area :: proc(
 			area.focus,
 			caret,
 			false,
+			token,
 		)
 	}
 	return
