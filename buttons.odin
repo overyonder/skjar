@@ -27,6 +27,7 @@ Icon :: enum {
 	Clock,
 	Verified,
 	Photo,
+	Trophy,
 }
 
 icon :: proc(
@@ -102,6 +103,12 @@ icon :: proc(
 		push_rect(ctx, x - 9, y - 9, 18, 18, fill, 5, 1.6, ink)
 		stroke(ctx, x - 5, y, x - 1, y + 4, ink, 1.8)
 		stroke(ctx, x - 1, y + 4, x + 5, y - 4, ink, 1.8)
+	case .Trophy:
+		push_rect(ctx, x - 9, y - 6, 18, 8, fill, 4, 1.5, ink)
+		push_rect(ctx, x - 6, y - 8, 12, 13, fill, 5, 1.5, ink)
+		push_rect(ctx, x - 7, y - 8, 14, 1.5, ink)
+		push_rect(ctx, x - 1, y + 4, 2, 5, ink)
+		push_rect(ctx, x - 5, y + 8, 10, 1.5, ink)
 	case .Photo:
 		push_rect(ctx, x - 9, y - 8, 19, 16, fill, 3, 1.6, ink)
 		circle(ctx, x - 3, y - 3, 2, ink)
@@ -133,6 +140,7 @@ icon_button :: proc(
 	framed := false,
 	title := "",
 	font: ^Font = nil,
+	muted := false,
 ) -> (
 	a: Action,
 ) {
@@ -148,7 +156,7 @@ icon_button :: proc(
 	a.pressed &= enabled
 	hot := (a.hovered || a.focused) && enabled
 	a.ink =
-		!enabled ? p[.Muted] : on || hot ? p[.Accent] : p[.Secondary]
+		!enabled || muted ? p[.Muted] : on || hot ? p[.Accent] : p[.Secondary]
 	if framed {
 		a.fill = control_fill(
 			ctx,
@@ -186,13 +194,17 @@ icon_button :: proc(
 			on ? p[.Selection] : hot ? p[.Hover] : p[.Canvas]
 	}
 	at := r.w / 2
+	if kind == .None {
+		if title != "" do caption(ctx, font, r.x, r.y, r.w, r.h, title, !enabled || muted ? p[.Muted] : on ? p[.Accent] : p[.Text])
+		return
+	}
 	if title != "" {
 		at = 24
 		label(
 			ctx,
 			{r.x + 43, r.y, r.w - 50, r.h},
 			title,
-			enabled ? p[.Text] : p[.Muted],
+			enabled && !muted ? p[.Text] : p[.Muted],
 			font,
 		)
 	}
@@ -278,22 +290,47 @@ radio :: proc(
 	on: bool,
 	font: ^Font = nil,
 	id: u64 = 0,
+	detail: ^Paragraph = nil,
+	hovered: ^bool = nil,
 ) -> bool {
 	state := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
+	if hovered != nil do hovered^ = state.hovered
 	p := &ctx.theme.palette
 	edge :=
 		on || state.focused ? p[.Accent] : state.hovered ? p[.Text] : p[.Scroll_Thumb]
-	mid := r.y + r.h / 2
-	circle(ctx, r.x + 9, mid, 8, p[.Field], 1.5, edge)
+	mark := r
+	ink := p[.Text]
+	if detail != nil {
+		highlight(
+			ctx,
+			r.x,
+			r.y,
+			r.w,
+			r.h,
+			state.hovered || state.focused,
+			on,
+			7,
+			id,
+		)
+		mark = {r.x + 14, r.y, r.w - 23, 42}
+		ink = on ? p[.Accent] : p[.Text]
+	}
+	mid := mark.y + mark.h / 2
+	circle(ctx, mark.x + 9, mid, 8, p[.Field], 1.5, edge)
 	k := reaction(ctx, r.x, r.y, .Check, on, id)
-	if k > 0 do circle(ctx, r.x + 9, mid, k * 4, p[.Accent])
+	if k > 0 do circle(ctx, mark.x + 9, mid, k * 4, p[.Accent])
+	pad := detail == nil ? f32(25) : 30
 	label(
 		ctx,
-		{r.x + 25, r.y, r.w - 25, r.h},
+		{mark.x + pad, mark.y, mark.w - pad, mark.h},
 		title,
-		p[.Text],
+		ink,
 		font,
 	)
+	if detail != nil {
+		y := r.y + 49
+		paragraph(ctx, mark.x + pad, &y, detail^, p[.Secondary])
+	}
 	return state.pressed
 }
 
@@ -331,7 +368,6 @@ button_group :: proc(
 	)
 	assert(len(widths) == 0 || len(widths) == count)
 	chosen, hovered = -1, -1
-	p := &ctx.theme.palette
 	area := r
 	if style == .Segments do area = panel(ctx, r, .Sidebar, padding = 3, radius = 6, border = 1)
 	cells := headless.strip(area, axis, count, gap)
@@ -363,71 +399,94 @@ button_group :: proc(
 			if a.pressed do chosen = i
 			if a.hovered do hovered = i
 		case .Radio:
-			if radio(ctx, cell, name, on, face, key) do chosen = i
-			over, _ := headless.hit_rect(
-				ctx,
-				cell.x,
-				cell.y,
-				cell.w,
-				cell.h,
-			)
+			over: bool
+			if radio(ctx, cell, name, on, face, key, hovered = &over) do chosen = i
 			if over do hovered = i
 		case .Segments, .Tabs, .Navigation:
-			s := headless.pressable(
+			mark := len(icons) > 0 ? icons[i] : Icon.None
+			s := group_item(
 				ctx,
-				cell.x,
-				cell.y,
-				cell.w,
-				cell.h,
+				cell,
+				name,
+				on,
+				face,
 				key,
+				mark,
+				style,
 			)
 			if s.hovered do hovered = i
 			if s.pressed do chosen = i
-			hot := s.hovered || s.focused
-			ink :=
-				on ? p[.Accent] : hot ? p[.Text] : p[.Secondary]
-			bg :=
-				on ? p[.Selection] : hot ? p[.Hover] : p[.Sidebar]
-			if style == .Tabs {
-				if on || hot do push_rect(ctx, cell.x + 4, cell.y + cell.h - 2, cell.w - 8, 2, ink)
-			} else {
-				highlight(
-					ctx,
-					cell.x,
-					cell.y,
-					cell.w,
-					cell.h,
-					hot,
-					on,
-					5,
-					key,
-				)
-			}
-			align: Align =
-				style == .Navigation ? .Left : .Center
-			if style == .Navigation do cell = headless.inset(cell, 12, 0)
-			if len(icons) > 0 && icons[i] != .None {
-				tw := text_width(ctx, name, face)
-				if name == "" || cell.w >= tw + 34 {
-					x :=
-						cell.x +
-						(align == .Left ? 9 : (cell.w - tw) / 2 - (name == "" ? 0 : 5))
-					icon(
-						ctx,
-						icons[i],
-						x,
-						cell.y + cell.h / 2,
-						ink,
-						bg,
-					)
-					cell.x += 25
-					cell.w -= 25
-				}
-			}
-			label(ctx, cell, name, ink, face, align)
 		}
 	}
 	return
+}
+
+// Use a single tab for variable-width or conditional pages.
+tab :: #force_inline proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	title: string,
+	on: bool,
+	font: ^Font = nil,
+	id: u64 = 0,
+) -> headless.Interaction {
+	return group_item(ctx, r, title, on, font, id, .None, .Tabs)
+}
+
+@(private)
+group_item :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	name: string,
+	on: bool,
+	face: ^Font,
+	key: u64,
+	mark: Icon,
+	style: Group,
+) -> headless.Interaction {
+	p := &ctx.theme.palette
+	cell := r
+	s := headless.pressable(
+		ctx,
+		cell.x,
+		cell.y,
+		cell.w,
+		cell.h,
+		key,
+	)
+	hot := s.hovered || s.focused
+	ink := on ? p[.Accent] : hot ? p[.Text] : p[.Secondary]
+	bg := on ? p[.Selection] : hot ? p[.Hover] : p[.Sidebar]
+	if style == .Tabs {
+		if on || hot do push_rect(ctx, cell.x + 4, cell.y + cell.h - 2, cell.w - 8, 2, ink)
+	} else {
+		highlight(
+			ctx,
+			cell.x,
+			cell.y,
+			cell.w,
+			cell.h,
+			hot,
+			on,
+			5,
+			key,
+		)
+	}
+	align: Align = style == .Navigation ? .Left : .Center
+	if style == .Navigation do cell = headless.inset(cell, 12, 0)
+	if mark != .None {
+		tw := text_width(ctx, name, face)
+		if name == "" || cell.w >= tw + 34 {
+			x :=
+				cell.x +
+				(align == .Left ? 9 : (cell.w - tw) / 2 - (name == "" ? 0 : 5))
+			icon(ctx, mark, x, cell.y + cell.h / 2, ink, bg)
+			cell.x += 25
+			cell.w -= 25
+		}
+	}
+	label(ctx, cell, name, ink, face, align)
+	return s
 }
 
 switch_row :: proc(

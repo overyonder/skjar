@@ -20,6 +20,14 @@ The window runs on Windows and Linux (Wayland or X11). It needs a Vulkan 1.3 GPU
 
 We ship the compiled shaders and the font. To reproduce the table without opening a window, run `odin run skjar/example -- --measure`. The list produces 220 quads of 64 bytes each and two 16-byte clip rectangles, one for the window and one for the rows.
 
+## Try the widgets
+
+Run `odin run skjar/example -- --widgets` to open [the gallery](example/widgets.odin). Drag the dial and the range handles to change the plot. In **Table**, sort the 641 themes, resize a column or select a cell and press **Enter** to edit it. **Editor** opens a copy of the theme browser’s source. Your edits stay in memory.
+
+![Skjár’s waveform controls, calendar and time picker](.github/widgets.png)
+
+The widgets share one Vulkan draw. To time a full redraw of 576 controls, run `odin run skjar/bench -o:speed -define:PROFILE_UI=true` on a Wayland display at 144 Hz or faster with at least 1440 × 900 pixels. Add `-define:SKJAR_MIXED=true` to exercise twelve kinds of controls, including plots, range sliders and spinners. Both runs disable allocations inside the widget loop after 72 frames and report CPU time, time to the GPU fence and the gaps between presentations.
+
 ## Minimal example
 
 Save this as `main.odin` beside the `skjar` directory and run `odin run .`. Click the button or press **Tab** and **Enter**. Press **Esc** to close the window.

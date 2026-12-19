@@ -24,6 +24,10 @@ Browser :: struct {
 }
 
 main :: proc() {
+	if len(os.args) == 2 && os.args[1] == "--widgets" {
+		if !widgets() do os.exit(1)
+		return
+	}
 	if len(os.args) == 2 && os.args[1] == "--measure" {
 		measure()
 		return

@@ -23,6 +23,7 @@ menu_item :: proc(
 	small: ^Font = nil,
 	more := false,
 	id: u64 = 0,
+	hint: ^string = nil,
 ) -> (
 	state: headless.Interaction,
 ) {
@@ -67,7 +68,7 @@ menu_item :: proc(
 	}
 	ink :=
 		!enabled ? p[.Secondary] : selected ? p[.Accent] : p[.Text]
-	label(ctx, text, title, ink, font)
+	if label(ctx, text, title, ink, font) && state.hovered && hint != nil do hint^ = title
 	return
 }
 

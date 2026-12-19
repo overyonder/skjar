@@ -69,7 +69,8 @@ calendar :: proc(
 		)
 	}
 	top := r.y + 2 * h
-	height := (r.h - 2 * h) / 6
+	weeks := (offset + int(last) + 6) / 7
+	height := (r.h - 2 * h) / f32(weeks)
 	current :=
 		date.year == cursor.year && date.month == cursor.month
 	for day in 1 ..= int(last) {
@@ -179,7 +180,7 @@ time_picker :: proc(
 	seconds := false,
 ) -> bool {
 	count := seconds ? 3 : 2
-	cells := headless.strip(r, .Horizontal, count, gap = 9)
+	cells := headless.strip(r, .Horizontal, count, gap = 16)
 	parts := [3]^i8{&value.hour, &value.minute, &value.second}
 	changed := false
 	for part, i in parts[:count] {
@@ -191,7 +192,7 @@ time_picker :: proc(
 			part^ = i8((n + delta) %% (i == 0 ? 24 : 60))
 			changed = true
 		}
-		if i + 1 < count do label(ctx, {area.x + area.w, area.y, 9, area.h}, ":", ctx.theme.palette[.Muted], font, .Center)
+		if i + 1 < count do label(ctx, {area.x + area.w, area.y, 16, area.h}, ":", ctx.theme.palette[.Muted], font, .Center)
 	}
 	return changed
 }
