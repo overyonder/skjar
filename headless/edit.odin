@@ -66,3 +66,39 @@ pressed :: proc(input: ^Input, key: Key) -> bool {
 	for k in input_keys(input) do if k == key do return true
 	return false
 }
+
+// Query fields share shortcuts with the surrounding list. Return
+// whether filtering needs to run again, including a typed slash.
+query_keys :: proc(
+	input: ^Input,
+	buf: []u8,
+	used: ^int,
+	cursor: ^int = nil,
+) -> (
+	changed: bool,
+) {
+	for key in input_keys(input) {
+		changed |= edit(buf, used, key, input.ctrl_down, cursor)
+	}
+	if !input.ctrl_down do changed |= insert(buf, used, input_text(input), cursor)
+	return
+}
+
+// Bytewise ASCII case folding for picker labels and paths.
+// Keep non-ASCII bytes intact, as in the input snapshot.
+matches :: proc(value, query: string) -> bool {
+	if len(query) == 0 do return true
+	if len(query) > len(value) do return false
+	for start in 0 ..< (len(value) - len(query) + 1) {
+		for i in 0 ..< len(query) {
+			a, b := value[start + i], query[i]
+			if a != b {
+				if a >= 'A' && a <= 'Z' do a += 'a' - 'A'
+				if b >= 'A' && b <= 'Z' do b += 'a' - 'A'
+				if a != b do break
+			}
+			if i + 1 == len(query) do return true
+		}
+	}
+	return false
+}

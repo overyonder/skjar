@@ -64,6 +64,30 @@ void main() {
 		return;
 	}
 
+	if ((in_flags & 64u) != 0u) {
+		vec3 c = in_color.rgb;
+		vec3 linear = mix(pow((c + 0.055) / 1.055, vec3(2.4)),
+		                  c / 12.92, lessThanEqual(c, vec3(0.04045)));
+		out_color = vec4(linear, in_color.a);
+		return;
+	}
+
+	// Intersect the ring with two radial half-planes. Their
+	// union gives the complementary sector past half a turn.
+	if ((in_flags & 128u) != 0u) {
+		vec2 p = in_local_pos;
+		vec4 v = in_border_color;
+		float a = v.x*p.y - v.y*p.x;
+		float b = p.x*v.w - p.y*v.z;
+		float sweep = in_shape.y > 1.0 ? 1.0 :
+		              in_shape.y > 0.0 ? max(a,b) : min(a,b);
+		float t = 0.5 * in_shape.x;
+		float ring = t - abs(length(p) - (in_half_size.x-t));
+		float alpha = smoothstep(-0.5,0.5,min(ring,sweep));
+		out_color = vec4(in_color.rgb, in_color.a * alpha);
+		return;
+	}
+
 	float radius = in_shape.x;
 	float border = in_shape.y;
 

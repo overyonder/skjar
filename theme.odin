@@ -190,6 +190,16 @@ legible :: proc(value, surface, ink: u32, minimum: f32) -> u32 {
 
 palette_for :: proc(key: string, light: bool) -> (p: Palette) {
 	s := scheme_for(key, light)
+	return scheme_palette(s, light)
+}
+
+@(private)
+scheme_palette :: proc(
+	s: ^Scheme,
+	light: bool,
+) -> (
+	p: Palette,
+) {
 	if s == nil do return light ? LIGHT : DARK
 	bg := s.background
 	white, black :: u32(0xffffff), u32(0)

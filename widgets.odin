@@ -156,6 +156,7 @@ checkbox :: proc(
 	checked: bool,
 	overridden: bool = false,
 	id: u64 = 0,
+	mixed := false,
 ) -> bool {
 	p := &ctx.theme.palette
 	state := headless.pressable(
@@ -167,7 +168,7 @@ checkbox :: proc(
 		id,
 	)
 
-	on := reaction(ctx, x, y, .Check, checked, id)
+	on := reaction(ctx, x, y, .Check, checked || mixed, id)
 	hot := reaction(ctx, x, y, .Hover, state.hovered, id)
 	tint := overridden ? p[.Override] : p[.Accent]
 	bg := mix_colour(p[.Field], tint, on)
@@ -185,7 +186,17 @@ checkbox :: proc(
 		border_w = 1,
 		border_hex = border,
 	)
-	if on > 0 {
+	if mixed {
+		push_rect(
+			ctx,
+			x + size * 0.23,
+			y + size * 0.42,
+			size * 0.54,
+			size * 0.16,
+			p[.On_Accent],
+			1,
+		)
+	} else if on > 0 {
 		// Scale the inner mark inside its fixed hit target.
 		mark_col := p[.On_Accent]
 		pad := (size - (size - 8) * on) / 2
