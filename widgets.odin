@@ -483,14 +483,105 @@ field :: proc(
 		1,
 		focused^ ? p[.Accent] : p[.Border],
 	)
-	x, y := r.x + 10, r.y + (r.h - ctx.font.cell_h) * 0.5
-	if used^ == 0 && !focused^ {
-		push_text(ctx, x, y, hint, p[.Muted], max(1, r.w - 20))
-	} else {
-		label, width := tail(ctx, string(buf[:used^]), r.w - 22)
-		push_text(ctx, x, y, label, p[.Text])
-		if focused^ do push_rect(ctx, x + width, y, 1, ctx.font.cell_h, p[.Accent])
+	y := r.y + (r.h - ctx.font.cell_h) * 0.5 + ctx.font.ascent
+	field_text(
+		ctx,
+		nil,
+		r.x + 10,
+		y,
+		r.w - 22,
+		string(buf[:used^]),
+		focused^,
+		hint = focused^ ? "" : hint,
+	)
+	return
+}
+
+// Search shares the field's caret and clipping. The application owns
+// the query and decides when to handle shortcuts and refresh results.
+search :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	value, hint: string,
+	focus: ^bool,
+	font: ^Font = nil,
+) -> (
+	state: headless.Interaction,
+	cleared: bool,
+) {
+	p := &ctx.theme.palette
+	state = headless.pressable(&ctx.frame, r.x, r.y, r.w, r.h)
+	if ctx.input.mouse_pressed do focus^ = state.pressed
+	state.focused = focus^
+	cleared =
+		state.pressed &&
+		value != "" &&
+		ctx.input.press_x > r.x + r.w - 34
+	push_rect(
+		ctx,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		p[.Field],
+		6,
+		1,
+		focus_border(ctx, r.x, r.y, state.hovered, focus^),
+	)
+	mid := r.y + r.h * 0.5
+	x := r.x + 12
+	if font != nil && r.w >= 96 {
+		size: f32 = r.h >= 40 ? 13 : 11
+		top := mid - size * 0.5 - 2
+		push_rect(
+			ctx,
+			x,
+			top,
+			size,
+			size,
+			p[.Field],
+			size * 0.5,
+			1.5,
+			p[.Secondary],
+		)
+		stroke(
+			ctx,
+			x + size - 2,
+			top + size - 2,
+			x + size + 3,
+			top + size + 3,
+			p[.Secondary],
+		)
+		x += r.h >= 40 ? 34 : 24
 	}
+	label := cleared ? "" : value
+	right := r.x + r.w
+	if label != "" {
+		caption(
+			ctx,
+			font,
+			right - 34,
+			r.y,
+			30,
+			r.h,
+			"×",
+			p[.Secondary],
+		)
+		right -= 26
+	}
+	y :=
+		font == nil ? mid - ctx.font.cell_h * 0.5 + ctx.font.ascent : mid + 5
+	field_text(
+		ctx,
+		font,
+		x,
+		y,
+		right - x - 12,
+		label,
+		focus^,
+		cursor = len(label),
+		hint = focus^ ? "" : hint,
+	)
 	return
 }
 
