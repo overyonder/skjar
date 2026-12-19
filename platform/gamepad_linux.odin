@@ -16,7 +16,7 @@ Gamepads :: struct {
 	thread:          ^thread.Thread,
 	notify:          linux.Fd,
 	lock:            sync.Mutex,
-	input:           Pad_Input,
+	using stream:    Pad_Stream,
 	generation:      u64,
 	active, closing: bool,
 }
@@ -54,14 +54,16 @@ Pad_Event  :: struct {
 	value:      i32,
 }
 Pad_Device :: struct {
-	buttons, held: Pad_Buttons,
-	axes:          [8]Pad_Axis,
-	dropped:       bool,
+	buttons, held:   Pad_Buttons,
+	axes:            [8]Pad_Axis,
+	layout:          Pad_Layout,
+	scroll:          [2]f32,
+	dropped, centre: bool,
 }
 // Navigation uses the left stick and hat. A guest console also needs
 // the independent right stick and triggers (RX, RY, Z and RZ).
 PAD_AXES :: [?]u16{0, 1, 0x10, 0x11, 3, 4, 2, 5}
-PAD_KEYS :: [Pad_Button]u16 {
+PAD_KEYS := [Pad_Button]u16 {
 	.Up            = 0x220,
 	.Down          = 0x221,
 	.Left          = 0x222,
@@ -80,15 +82,38 @@ PAD_KEYS :: [Pad_Button]u16 {
 	.Right_Trigger = 0x139,
 }
 
+// xpad reports X/Y by letter (BTN_X = BTN_NORTH).
+// hid-playstation and hid-nintendo use physical positions.
+pad_key_code :: proc(
+	layout: Pad_Layout,
+	key: Pad_Button,
+) -> u16 {
+	if layout == .Xbox {
+		if key == .North do return PAD_KEYS[.West]
+		if key == .West do return PAD_KEYS[.North]
+	}
+	return PAD_KEYS[key]
+}
+
 pad_state :: proc(d: ^Pad_Device) -> (held: Pad_Buttons) {
-	held =
-		d.buttons -
-		{
-				.Left_Stick,
-				.Right_Stick,
-				.Left_Trigger,
-				.Right_Trigger,
-			}
+	held = d.buttons
+	for a, i in d.axes[4:6] {
+		span := i64(a.high) - i64(a.low)
+		pos := 2 * i64(a.value) - i64(a.high) - i64(a.low)
+		d.scroll[i] = pad_scroll(pos, span)
+	}
+	d.centre = d.centre && d.scroll != {}
+	if d.centre do d.scroll = {}
+	for a, i in d.axes[6:] {
+		span := i64(a.high) - i64(a.low)
+		at := i64(a.value) - i64(a.low)
+		btn: Pad_Button =
+			i == 0 ? .Left_Trigger : .Right_Trigger
+		if span > 0 &&
+		   at * 10 > span * (btn in d.held ? 4 : 6) {
+			held += {btn}
+		}
+	}
 	for a, i in d.axes[:4] {
 		width := i64(a.high) - i64(a.low)
 		pos := 2 * i64(a.value) - i64(a.high) - i64(a.low)
@@ -109,8 +134,26 @@ pad_query :: proc(fd: linux.Fd, op: u32, target: ^$T) -> bool {
 pad_snapshot :: proc(fd: linux.Fd, d: ^Pad_Device) -> bool {
 	keys: [96]u8
 	if !pad_query(fd, 0x18, &keys) do return false
-	d^ = {}
-	for code, btn in PAD_KEYS {
+	d^ = {
+		centre = true,
+	}
+	// EVIOCGID: bus, vendor, product, version.
+	id: [4]u16
+	if pad_query(fd, 0x02, &id) {
+		d.layout = pad_layout(id[1], id[2])
+	}
+	if d.layout == .Generic {
+		name: [128]u8
+		if pad_query(fd, 0x06, &name) {
+			title := string(name[:])
+			if strings.contains(title, "X-Box") ||
+			   strings.contains(title, "Xbox") {
+				d.layout = .Xbox
+			}
+		}
+	}
+	for btn in Pad_Button {
+		code := pad_key_code(d.layout, btn)
 		if keys[code / 8] & (1 << uint(code % 8)) != 0 do d.buttons += {btn}
 	}
 	for code, i in PAD_AXES {
@@ -141,8 +184,8 @@ pad_events :: proc(
 			presses += held - d.held
 			d.held = held
 		case 1:
-			for code, btn in PAD_KEYS {
-				if code != e.code do continue
+			for btn in Pad_Button {
+				if pad_key_code(d.layout, btn) != e.code do continue
 				if e.value == 1 do d.buttons += {btn}
 				else if e.value == 0 do d.buttons -= {btn}
 				break
@@ -258,21 +301,35 @@ publish_pad :: proc(
 	p: ^Gamepads,
 	set: ^Pad_Set,
 	generation: u64,
+	slot: int,
 	pressed: Pad_Buttons,
+	take_over: bool,
+	refresh := false,
 ) {
-	held: Pad_Buttons
-	for &d in set.devices[:set.count] do held += d.held
 	sync.mutex_lock(&p.lock)
 	if generation != p.generation || !p.active {
 		sync.mutex_unlock(&p.lock)
 		return
 	}
-	changed :=
-		p.input.held != held ||
-		pressed != {} ||
-		p.input.connected != (set.count != 0)
-	p.input.held, p.input.connected = held, set.count != 0
-	p.input.pressed += pressed
+	report: Pad_Input
+	if set.count > 0 {
+		d := &set.devices[slot]
+		report = {
+			connected = true,
+			layout    = d.layout,
+			held      = d.held,
+			pressed   = pressed,
+			scroll    = d.scroll,
+		}
+	}
+	// Re-enumeration can reuse a slot for another device.
+	if refresh do p.input.pressed = {}
+	changed := publish_report(
+		&p.stream,
+		slot,
+		report,
+		take_over,
+	)
 	sync.mutex_unlock(&p.lock)
 	if changed do wake_window(p.window)
 }
@@ -329,7 +386,15 @@ pad_thread :: proc(p: ^Gamepads) {
 		if refresh {
 			if active do discover_pads(&set, bus)
 			else do clear_pads(&set)
-			publish_pad(p, &set, generation, {})
+			publish_pad(
+				p,
+				&set,
+				generation,
+				0,
+				{},
+				true,
+				refresh = true,
+			)
 			refresh = false
 		}
 		n, err := linux.poll(set.wait[:2 + set.count], -1)
@@ -368,7 +433,6 @@ pad_thread :: proc(p: ^Gamepads) {
 			}
 		}
 		if refresh || !active do continue
-		pressed: Pad_Buttons
 		for slot, i in set.wait[2:2 + set.count] {
 			if slot.revents == {} do continue
 			if .IN not_in slot.revents {
@@ -381,15 +445,18 @@ pad_thread :: proc(p: ^Gamepads) {
 				refresh = true
 				continue
 			}
-			edges, ok := pad_events(
-				slot.fd,
-				&set.devices[i],
-				batch,
-			)
-			if !ok do refresh = true
-			pressed += edges
+			d := &set.devices[i]
+			before := d.scroll
+			edges, ok := pad_events(slot.fd, d, batch)
+			if !ok {
+				refresh = true
+				continue
+			}
+			claim :=
+				edges != {} ||
+				d.scroll != {} && d.scroll != before
+			publish_pad(p, &set, generation, i, edges, claim)
 		}
-		publish_pad(p, &set, generation, pressed)
 	}
 }
 
