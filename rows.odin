@@ -1,0 +1,406 @@
+package skjar
+
+import "headless"
+
+// Fixed-height tables, lists, trees and grids all visit the
+// same half-open row range. The caller owns the data.
+Rows :: struct {
+	area:        headless.Rect,
+	top, stride: f32,
+	first, end:  int,
+	cols:        int,
+}
+
+rows :: proc(
+	ctx: ^Context,
+	list: ^headless.List,
+	r: headless.Rect,
+	count, stride: int,
+	cols := 1,
+	reserve := false,
+) -> (
+	v: Rows,
+) {
+	assert(cols > 0 && stride > 0)
+	lines := (max(0, count) + cols - 1) / cols
+	first, end, y := scroll_rows(
+		ctx,
+		&list.motion,
+		&list.scroll,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		stride,
+		lines,
+	)
+	area := r
+	if reserve || lines * stride > int(r.h) do area.w = max(0, r.w - SCROLL_W)
+	return {
+		area,
+		y,
+		f32(stride),
+		first * cols,
+		min(count, end * cols),
+		cols,
+	}
+}
+
+// Supply an absolute item index inside [first,end).
+row_rect :: #force_inline proc(
+	v: ^Rows,
+	i: int,
+	gap: f32 = 0,
+) -> headless.Rect {
+	if v.cols == 1 do return {v.area.x, v.top + f32(i - v.first) * v.stride, v.area.w, v.stride - gap}
+	return headless.cell(
+		v.area.x,
+		v.top,
+		v.area.w,
+		v.stride - gap,
+		v.cols,
+		i - v.first,
+		gap,
+	)
+}
+
+grouped_rows :: proc(
+	ctx: ^Context,
+	list: ^headless.List,
+	r: headless.Rect,
+	groups: []headless.Section,
+	layout: ^headless.Section_Layout,
+	stack: []int,
+) -> headless.Sections {
+	first, end, _ := scroll_rows(
+		ctx,
+		&list.motion,
+		&list.scroll,
+		r.x,
+		r.y,
+		r.w,
+		r.h,
+		1,
+		layout.total,
+	)
+	area := r
+	area.w = max(0, r.w - SCROLL_W)
+	return headless.sections(
+		layout,
+		groups,
+		area,
+		first,
+		end,
+		stack,
+	)
+}
+
+Row_Style :: enum {
+	Plain,
+	Striped,
+	Ruled,
+	Raised,
+}
+
+// Hit testing, selection and paint agree even on a partial row.
+// Caller-owned selection can include a range or a set.
+row :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	index: int,
+	selected: bool,
+	style: Row_Style = .Plain,
+	gutter: f32 = 0,
+	id: u64 = 0,
+	enabled := true,
+) -> headless.Interaction {
+	state: headless.Interaction
+	if enabled do state = headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
+	p := &ctx.theme.palette
+	over := state.hovered || state.focused
+	on := selected || state.pressed
+	key := id != 0 ? id : u64(index)
+	switch style {
+	case .Plain:
+		highlight(
+			ctx,
+			r.x,
+			r.y,
+			r.w,
+			r.h,
+			over,
+			on,
+			identity = key,
+		)
+	case .Striped, .Raised:
+		base :=
+			style == .Raised ? p[.Panel] : index % 2 == 0 ? p[.Canvas] : p[.Alternate]
+		bg := control_fill(
+			ctx,
+			r.x,
+			r.y,
+			base,
+			over,
+			on,
+			p[.Hover],
+			key,
+		)
+		push_rect(ctx, r.x, r.y, r.w, r.h, bg)
+	case .Ruled:
+		hot := reaction(ctx, r.x, r.y, .Hover, over, key)
+		active := reaction(ctx, r.x, r.y, .Select, on, key)
+		if active > 0 || hot > 0 {
+			bg := mix_colour(p[.Chip], p[.Selection], active)
+			push_rect(
+				ctx,
+				r.x,
+				r.y,
+				r.w,
+				r.h,
+				bg,
+				alpha = u8(255 * max(active, hot)),
+			)
+			if active > 0 do push_rect(ctx, r.x, r.y, 3 * active, r.h, p[.Accent])
+		} else {
+			separator(
+				ctx,
+				{
+					r.x + gutter,
+					r.y + r.h - 1,
+					r.w - 2 * gutter,
+					1,
+				},
+				.Divider,
+			)
+		}
+	}
+	return state
+}
+
+// Emit only the visible items. Matching and filtering belong
+// to the data source and never run in the draw loop.
+list_box :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	list: ^headless.List,
+	values: []string,
+	font: ^Font = nil,
+	stride := 32,
+	keys := true,
+	multiple: []bool = nil,
+	anchor: ^int = nil,
+) -> (
+	chosen: int,
+) {
+	chosen = -1
+	count := len(values)
+	assert(
+		stride > 0 &&
+		(len(multiple) == 0 || len(multiple) >= count),
+	)
+	if keys {
+		headless.scroll_keys(
+			ctx.input,
+			list,
+			count,
+			stride,
+			r.h,
+		)
+		if headless.pressed(ctx.input, .Enter) ||
+		   headless.pressed(
+			   ctx.input,
+			   .Space,
+		   ) {chosen = list.selected}
+	}
+	if chosen < 0 || chosen >= count do chosen = -1
+	v := rows(ctx, list, r, count, stride)
+	a := v.area
+	headless.push_clip(&ctx.frame, a.x, a.y, a.w, a.h)
+	defer headless.pop_clip(&ctx.frame)
+	p := &ctx.theme.palette
+	for i in v.first ..< v.end {
+		cell := row_rect(&v, i)
+		on :=
+			len(multiple) > 0 ? multiple[i] : list.selected == i
+		state := row(ctx, cell, i, on)
+		if state.pressed do chosen = i
+		if keys && len(multiple) > 0 && i == list.selected do push_rect(ctx, cell.x, cell.y + 3, 2, cell.h - 6, p[.Accent])
+		label(
+			ctx,
+			headless.inset(cell, 10, 0),
+			values[i],
+			on ? p[.Accent] : p[.Text],
+			font,
+		)
+	}
+	if chosen >= 0 {
+		if len(multiple) > 0 do headless.select_range(ctx.input, multiple[:count], chosen, anchor)
+		list.selected = chosen
+	}
+	return
+}
+
+Tree_Action :: enum {
+	None,
+	Select,
+	Toggle,
+	Check,
+}
+
+// Nodes are a flat visible range. Resolve the check target
+// before expansion, so one press cannot perform both actions.
+tree_row :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	index, depth: int,
+	selected, branch, expanded: bool,
+	checked: ^bool = nil,
+	check_space := false,
+	indent := f32(22),
+	padding := f32(15),
+	style: Row_Style = .Striped,
+) -> (
+	content: headless.Rect,
+	action: Tree_Action,
+	over: bool,
+) {
+	state := row(ctx, r, index, selected, style, padding)
+	over = state.hovered
+	x := r.x + padding + f32(depth) * indent
+	if branch {
+		disclosure(
+			ctx,
+			x,
+			r.y + r.h / 2,
+			expanded,
+			ctx.theme.palette[.Secondary],
+			u64(index),
+		)
+	}
+	x += 20
+	if state.pressed do action = branch ? .Toggle : .Select
+	if checked != nil && checkbox(ctx, x, r.y + (r.h - 16) / 2, 16, checked^) && state.pressed do action = .Check
+	if check_space || checked != nil do x += 28
+	content = {x, r.y, max(0, r.x + r.w - x), r.h}
+	return
+}
+
+// Return the press and an overflow hint for a sortable header.
+// The previous line pass already knows the advance and cut.
+sort_header :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	title: string,
+	font: ^Font,
+	active, descending: bool,
+	dragging := false,
+) -> (
+	pressed, hint: bool,
+) {
+	over, hit := headless.hit_rect(
+		&ctx.frame,
+		r.x - 2,
+		r.y,
+		r.w - 12,
+		r.h,
+	)
+	p := &ctx.theme.palette
+	ink := over || active ? p[.Text] : p[.Secondary]
+	limit := max(1, r.w - (active ? 33 : 16))
+	y := r.y + r.h / 2 + 6
+	width: f32
+	cut: bool
+	if font == nil {
+		width = min(limit, measure_text(ctx.font, title))
+		cut = label(ctx, {r.x, r.y, limit, r.h}, title, ink)
+	} else {
+		width, cut = push_line(
+			ctx,
+			font,
+			r.x,
+			y,
+			title,
+			ink,
+			max_w = limit,
+		)
+	}
+	if active {
+		at := r.x + width + 11
+		sign :=
+			2 * reaction(ctx, r.x, y, .Expand, descending) - 1
+		push_rect(ctx, at, y - 10, 1.5, 11, p[.Accent])
+		stroke(
+			ctx,
+			at - 4,
+			y - 5,
+			at,
+			y - 5 + sign * 4,
+			p[.Accent],
+		)
+		stroke(
+			ctx,
+			at + 4,
+			y - 5,
+			at,
+			y - 5 + sign * 4,
+			p[.Accent],
+		)
+	}
+	return hit && !dragging, over && cut
+}
+
+// Press a column header to sort. Pass a nil order to render
+// a fixed header, for example a tree with its own hierarchy.
+Sort :: struct {
+	column:     int,
+	descending: bool,
+}
+
+table_header :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	cols: ^headless.Columns($C),
+	titles: [C]string,
+	font: ^Font = nil,
+	sort: ^Sort = nil,
+	dragging := false,
+	inset: f32 = 0,
+) -> (
+	changed: bool,
+) {
+	for c in C {
+		width := cols.width[c]
+		if width <= 0 do continue
+		x := cols.x[c]
+		if c == C(0) {
+			x += inset
+			width -= inset
+		}
+		rect := headless.Rect{x, r.y, width, r.h}
+		if sort == nil {
+			label(
+				ctx,
+				rect,
+				titles[c],
+				ctx.theme.palette[.Secondary],
+				font,
+			)
+			continue
+		}
+		on := sort.column == int(c)
+		hit, _ := sort_header(
+			ctx,
+			rect,
+			titles[c],
+			font,
+			on,
+			sort.descending,
+			dragging,
+		)
+		if hit {
+			sort^ = {int(c), on && !sort.descending}
+			changed = true
+		}
+	}
+	return
+}
