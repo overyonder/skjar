@@ -26,6 +26,8 @@ MAX_CLIP_RECTS       :: 256
 QUAD_FLAG_GLYPH  :: u32(1)
 QUAD_FLAG_IMAGE  :: u32(2)
 QUAD_FLAG_STROKE :: u32(32) // bits 3 and 4 hold picture orientation
+QUAD_FLAG_GRADIENT :: u32(64)
+QUAD_FLAG_ARC :: u32(128)
 
 @(private = "file")
 UI_VERT_SPV :: #load("shaders/ui.vert.spv")

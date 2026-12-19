@@ -73,11 +73,21 @@ void main() {
 	out_uv = mix(q.uv.xy, q.uv.zw, tap);
 	if ((q.flags & 4u) == 0u) out_uv *= pc.atlas_texel;
 	out_color        = unpack_srgb_rgba(q.color);
-	out_border_color = unpack_srgb_rgba(q.border_color);
+	out_border_color = vec4(0);
+	if (q.border_width > 0.0) {
+		out_border_color = unpack_srgb_rgba(q.border_color);
+	}
 	out_shape        = vec2(q.corner_radius, q.border_width);
 	if ((q.flags & 2u) != 0u) {
 		out_shape.x = (q.uv.w - q.uv.y) * pc.atlas_texel.y;
 	}
 	out_clip_index   = q.clip_index;
+	// Interpolate in sRGB for exact picker channel values.
+	if ((q.flags & 64u) != 0u) {
+		out_color = mix(unpackUnorm4x8(q.color),
+		                unpackUnorm4x8(q.border_color),
+		                dot(corner, q.uv.xy));
+	}
+	if ((q.flags & 128u) != 0u) out_border_color = q.uv;
 	out_flags        = q.flags;
 }
