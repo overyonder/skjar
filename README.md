@@ -1,4 +1,4 @@
-# [![Skjár and the accent colours of 639 Tinted themes](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
+# [![Skjár, an orange window and a longship at sunset](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
 
 | List rows | Visible rows | Quads | Buffer bytes |
 | ---: | ---: | ---: | ---: |
