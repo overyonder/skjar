@@ -27,7 +27,8 @@ jobs:
           echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
       - name: Build native app
         run: |
-          odin build native -strict-style -vet -warnings-as-errors -collection:org="$GITHUB_WORKSPACE/.." -o:speed -out:"$RUNNER_TEMP/native"
+          xcrun clang -fobjc-arc -c simulation.m -o "$RUNNER_TEMP/simulation.o"
+          odin build native -extra-linker-flags:"$RUNNER_TEMP/simulation.o" -strict-style -vet -warnings-as-errors -collection:org="$GITHUB_WORKSPACE/.." -o:speed -out:"$RUNNER_TEMP/native"
       - name: AppKit and Metal with two windows
         env:
           MTL_DEBUG_LAYER: "1"
