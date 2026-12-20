@@ -48,8 +48,10 @@ input :: proc(a,b: ^ui.Window) {
 	assert(!client->hasMarkedText() && h.input_text(&a.input) == "é😀" && h.input_text(&b.input) == "")
 	fmt.println("CHECK composition")
 	win := b.native.native.window
+	win->makeKeyAndOrderFront(nil)
+	fmt.println("CHECK hit",win->isKeyWindow(),win->isVisible(),win->windowNumber(),b.native.native.view->hitTest({47,100})==b.native.native.view)
 	for kind in ([2]NS.EventType{.LeftMouseDown,.LeftMouseUp}) {
-		e := NS.Event.mouseEventWithType(kind,{47,100},{},0,win->windowNumber(),nil,0,1,1)
+		e := NS.Event.mouseEventWithType(kind,{47,100},{},NS.ProcessInfo.processInfo()->systemUptime(),win->windowNumber(),nil,10,1,1)
 		win->sendEvent(e)
 	}
 	fmt.println("CHECK mouse",b.input.press_x,b.input.press_y,b.input.mouse_pressed,b.input.mouse_released)
@@ -131,9 +133,9 @@ run :: proc() -> bool {
 			ui.present(f) or_return
 		}
 		if tick==1 {
+			gamepad(b)
 			input(a,b)
 			ui.set_title(a,"Skjár")
-			gamepad(b)
 			a.native.native.window->setContentSize({500,310})
 		}
 		if tick==6 do ui.hide(b)
