@@ -1,6 +1,10 @@
 # [![Skjár, an orange window and a longship at sunset](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
 
-**Skjár** is an immediate-mode GUI toolkit for Odin. It lays out controls in one pass and batches drawing on the GPU. On Windows and Linux it uses Vulkan 1.3. You can use your own renderer with [`skjar/headless`](headless).
+**Skjár** is a native desktop GUI toolkit for Odin. We limit the widget set to controls that fit in one layout pass and one Vulkan draw call. At 144 Hz, a frame lasts 6.94 ms. In our test with 576 controls, the GPU finished within 0.317 ms of frame start at the 99th percentile, including CPU time.
+
+Skjár leaves out flexbox. Each row or column divides its space into proportional boxes without measuring its children first. The toolkit keeps no widget tree, and its widget and layout code makes no steady-state allocations. Skjár draws text from a baked font atlas and rounds corners in the shader. That lets the Vulkan renderer batch labels, borders and controls together. When nothing changes, the window sleeps. See the [performance contract](API.md#the-performance-contract) and [run the benchmark](#run-the-tests).
+
+Skjár uses Vulkan 1.3 on Windows and Linux. You can also use [`skjar/headless`](headless) with your own renderer.
 
 [Try the theme browser](https://skjar.dev/themes/) or [build a window in Odin](https://skjar.dev/tutorial/).
 
