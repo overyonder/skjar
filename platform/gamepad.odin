@@ -28,6 +28,7 @@ Pad_Layout :: enum u8 {
 	DualShock,
 	DualSense,
 	Switch,
+	Numbered,
 }
 
 Pad_Input :: struct {
@@ -49,6 +50,24 @@ pad_cancel :: proc(layout: Pad_Layout) -> Pad_Button {
 // the two centre buttons and both pairs of shoulders.
 @(private)
 PAD_LABELS := [Pad_Layout][len(Pad_Button)]string {
+	.Numbered  = {
+		"↑",
+		"↓",
+		"←",
+		"→",
+		"B1",
+		"B2",
+		"B4",
+		"B3",
+		"B5",
+		"B6",
+		"B9",
+		"B10",
+		"B11",
+		"B12",
+		"B7",
+		"B8",
+	},
 	.Generic   = {
 		"↑",
 		"↓",

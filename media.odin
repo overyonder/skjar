@@ -143,6 +143,7 @@ transport :: proc(
 		&fraction,
 		&t.seeking,
 		quiet = true,
+		step = s.duration > 0 ? min(0.05, f32(5 / s.duration)) : 0,
 	)
 	if s.duration > 0 {
 		if dragged do s.elapsed, seek = f64(fraction) * s.duration, true

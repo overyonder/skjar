@@ -27,8 +27,8 @@ configure_mono :: proc(
 	return configure_renderer(r, win, pixels)
 }
 
-@(private = "file")
-open :: proc(
+@(private)
+open_native :: proc(
 	win: ^platform.Window,
 	title, app_id: cstring,
 	width, height: u32,
@@ -63,54 +63,64 @@ ctx.animating to request another frame. Otherwise the loop
 sleeps until an event arrives. Temporary allocations made
 in draw expire when the frame ends.
 */
-run :: proc(
+run_native :: proc(
 	title, app_id: cstring,
 	width, height: u32,
 	state: ^$T,
 	draw: proc(ctx: ^Context, state: ^T),
 	close_on_escape := true,
 ) -> bool {
-	win: platform.Window
-	if !open(&win, title, app_id, width, height) do return false
-	defer platform.close_window(&win)
+	return run_loop(
+		{title = title, id = app_id, size = {width, height}},
+		state,
+		draw,
+		close_on_escape,
+	)
+}
 
-	font := build_mono_font()
-	defer destroy_mono_font(&font)
-	ctx: Context
-	init_context(&ctx, &font)
-	defer destroy_context(&ctx)
-	r: gpu.Renderer
-	if !configure_mono(&ctx, &win, &r) do return false
-	defer gpu.destroy_renderer(&r)
+Options :: struct {
+	title, id:  cstring,
+	size:       [2]u32,
+	fixed_size: bool,
+}
 
-	input: headless.Input
-	for !win.should_close &&
-	    (!close_on_escape || !escape_pressed(&input)) {
+run :: proc {
+	run_native,
+	run_app,
+}
+
+@(private)
+run_app :: proc(
+	options: Options,
+	state: ^$T,
+	draw: proc(f: ^Frame, state: ^T),
+) -> bool {
+	return run_loop(options, state, draw, false)
+}
+
+@(private)
+run_loop :: proc(
+	options: Options,
+	state: ^$T,
+	draw: proc(f: ^Frame, state: ^T),
+	close_on_escape: bool,
+) -> bool {
+	desktop: Desktop
+	id := options.id if options.id != nil else options.title
+	if !open(&desktop, id) do return false
+	defer close(&desktop)
+	_, created := window(&desktop, options)
+	if !created do return false
+	for !desktop.quit {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		if headless.update_zoom(&ctx.frame, &input) ||
-		   win.resized {
-			if !configure_mono(&ctx, &win, &r) do return false
+		if !wait(&desktop) do return false
+		for w in ready(&desktop) {
+			if close_on_escape && escape_pressed(&w.input) do return w.renderer.validation_errs == 0
+			f, ok := begin(w)
+			if !ok do return false
+			draw(f, state)
+			if !present(f) do return false
 		}
-		if win.needs_redraw && win.timing.callback == 0 {
-			win.needs_redraw = false
-			begin_frame(&ctx, &win, &input, &r)
-			draw(&ctx, state)
-			quads, clips := end_frame(&ctx, &r)
-			result := gpu.draw_frame(&r, quads, clips)
-			headless.reset_input(&input)
-			switch result {
-			case .Presented:
-				win.needs_redraw |=
-					ctx.animating || ctx.theme.dirty
-			case .Recreated:
-				continue
-			case .Minimized:
-			case .Error:
-				return false
-			}
-		}
-		if win.should_close do break
-		if !platform.wait_events(&win, &input) do return false
 	}
-	return r.validation_errs == 0
+	return !desktop.failed
 }

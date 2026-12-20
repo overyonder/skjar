@@ -23,10 +23,12 @@ Entry :: enum {
 
 Edit :: struct {
 	changed, submitted, cancelled, full, handled: bool,
+	submitted_by:                                 Key,
 }
 
 pressed :: proc(input: ^Input, key: Key) -> bool {
-	for k in input_keys(input) do if k == key do return true
+	if key in input.consumed do return false
+	for k, i in input_keys(input) do if k == key && !stroke(input, i).repeat do return true
 	return false
 }
 
@@ -165,6 +167,24 @@ numeric :: proc(
 	return true
 }
 
+@(private)
+insert_commit :: proc(
+	buf: []u8,
+	used: ^int,
+	c: ^Caret,
+	kind: Entry,
+	lines: ^[dynamic]int,
+	text: string,
+	result: ^Edit,
+) {
+	if text == "" || kind == .Read_Only do return
+	if kind == .Integer || kind == .Decimal {
+		if !numeric(string(buf[:used^]), text, c, kind) do return
+	}
+	if replace(buf, used, c, text, lines) do result.changed = true
+	else do result.full = true
+}
+
 // Share one editor between fields, paths, queries and text areas.
 // Vertical navigation can be supplied by the visible line index.
 edit_input :: proc(
@@ -180,11 +200,47 @@ edit_input :: proc(
 	sync_caret(c, string(buf[:used^]))
 	result.handled = true
 	read_only := kind == .Read_Only
-	for key in input_keys(input) {
+	text := input_text(input)
+	if input.ctrl_down && !input.committed do text = ""
+	pos := 0
+	result.full = input.overflow
+	for key, i in input_keys(input) {
+		event := stroke(input, i)
+		end := min(len(text), int(event.offset))
+		if end > pos {
+			insert_commit(
+				buf,
+				used,
+				c,
+				kind,
+				lines,
+				text[pos:end],
+				&result,
+			)
+			pos = end
+		}
 		s := string(buf[:used^])
 		a, b := selection(c)
 		at := c.at
-		ctrl, shift := input.ctrl_down, input.shift_down
+		ctrl :=
+			.Ctrl in event.modifiers ||
+			.Command in event.modifiers
+		shift := .Shift in event.modifiers
+		#partial switch key {
+		case .Tab,
+		     .Enter,
+		     .Escape,
+		     .Space,
+		     .Left,
+		     .Right,
+		     .Backspace,
+		     .Delete,
+		     .Home,
+		     .End:
+			input.consumed += {key}
+		case .A:
+			if ctrl do input.consumed += {.A}
+		}
 		#partial switch key {
 		case .Escape:
 			result.cancelled = true
@@ -195,11 +251,12 @@ edit_input :: proc(
 				else do result.full = true
 				continue
 			}
-			result.submitted = true
+			result.submitted, result.submitted_by = true, key
 			return
 		case .Enter:
 			if kind != .Multiline || ctrl {
-				result.submitted = true
+				result.submitted, result.submitted_by =
+					true, key
 				return
 			}
 			if replace(buf, used, c, "\n", lines) do result.changed = true
@@ -238,13 +295,7 @@ edit_input :: proc(
 		}
 		set_caret(c, at, shift)
 	}
-	if read_only || input.ctrl_down || input.text_len == 0 do return
-	text := input_text(input)
-	if kind == .Integer || kind == .Decimal {
-		if !numeric(string(buf[:used^]), text, c, kind) do return
-	}
-	if replace(buf, used, c, text, lines) do result.changed = true
-	else do result.full = true
+	if pos < len(text) do insert_commit(buf, used, c, kind, lines, text[pos:], &result)
 	return
 }
 

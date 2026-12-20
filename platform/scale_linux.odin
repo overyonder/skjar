@@ -97,8 +97,7 @@ release_surface_scale :: proc(n: ^Native_Window) {
 prefer_scale :: proc(win: ^Window, scale: u32) {
 	if scale == 0 || scale == win.scale do return
 	win.scale = scale
-	win.resized = true
-	win.needs_redraw = true
+	resized(win)
 }
 
 surface_scale_event :: proc(
