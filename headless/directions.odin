@@ -6,12 +6,13 @@ import "core:math"
 // of a control's content position, never its identity. Pane
 // addresses are opaque keys, never dereferenced after layout.
 Focus :: struct {
-	id:     u64,
-	rect:   Rect,
-	pane:   [2]uintptr,
-	origin: [2]int,
-	active: [2]uintptr,
-	reveal: [2]int,
+	id:         u64,
+	rect:       Rect,
+	pane:       [2]uintptr,
+	origin:     [2]int,
+	active:     [2]uintptr,
+	reveal:     [2]int,
+	adjustable: bool,
 }
 
 Directions :: struct {
@@ -143,6 +144,27 @@ add_control :: proc(ctx: ^Frame, rect: Rect, id: u64) -> bool {
 	if !d.accept || !same_control(d.focus^, next) do return false
 	d.accept = false
 	return true
+}
+
+// Arrows along a focused track change its value. Orthogonal
+// arrows and Tab still move between neighbouring controls.
+direction_adjust :: proc(
+	ctx: ^Frame,
+	r: Rect,
+	axis: Axis,
+) -> int {
+	d := ctx.directions
+	if d == nil || d.skip do return 0
+	i := len(ctx.candidates)
+	add_control(ctx, r, 0)
+	if len(ctx.candidates) == i do return 0
+	item := &ctx.candidates[i].focus
+	item.adjustable = true
+	if !same_control(d.focus^, item^) do return 0
+	step := int(d.move == .Right) - int(d.move == .Left)
+	if axis == .Vertical do step = int(d.move == .Up) - int(d.move == .Down)
+	if step != 0 do d.move = .None
+	return step
 }
 
 @(private)

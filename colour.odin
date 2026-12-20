@@ -104,11 +104,17 @@ colour_picker :: proc(
 		n := (e.rgb >> shift) & 255
 		a, mid := r.x + 69, y + 95 + pitch * f32(i) + 16
 		grabbed := e.drag == i + 1
-		d := headless.drag(
+		bar := headless.Rect{a - 9, mid - 18, span + 18, 36}
+		d := headless.drag(ctx, bar, &grabbed)
+		if step := headless.direction_adjust(
 			ctx,
-			{a - 9, mid - 18, span + 18, 36},
-			&grabbed,
-		)
+			bar,
+			.Horizontal,
+		); step != 0 {
+			e.typing, e.replace = false, false
+			n = u32(clamp(int(n) + step, 0, 255))
+			set_colour(e, other | (n << shift))
+		}
 		if d.active && span > 0 {
 			e.drag, e.typing = grabbed ? i + 1 : 0, false
 			n = u32(clamp((d.x - a) / span, 0, 1) * 255 + 0.5)

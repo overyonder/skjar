@@ -37,11 +37,19 @@ slider :: proc(
 	held: ^bool,
 	axis: headless.Axis = .Horizontal,
 	quiet := false,
+	step := f32(0.05),
 ) -> (
 	dragged, over: bool,
 ) {
 	d := headless.drag(ctx, r, held)
 	if d.active do value^ = headless.fraction(r, axis, d.x, d.y)
+	if step > 0 {
+		n := headless.direction_adjust(ctx, r, axis)
+		if n != 0 {
+			value^ = clamp(value^ + f32(n) * step, 0, 1)
+			d.active = true
+		}
+	}
 	track(
 		ctx,
 		r,
