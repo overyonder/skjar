@@ -37,10 +37,10 @@ Image_Stream :: struct {
 
 @(private = "file")
 destroy_image :: proc(r: ^Renderer, t: ^Sampled_Image) {
-	vk.DestroySampler(r.device, t.sampler, nil)
-	vk.DestroyImageView(r.device, t.view, nil)
-	vk.DestroyImage(r.device, t.image, nil)
-	vk.FreeMemory(r.device, t.memory, nil)
+	r.fn.DestroySampler(r.device, t.sampler, nil)
+	r.fn.DestroyImageView(r.device, t.view, nil)
+	r.fn.DestroyImage(r.device, t.image, nil)
+	r.fn.FreeMemory(r.device, t.memory, nil)
 	t^ = {}
 }
 
@@ -69,7 +69,7 @@ create_image :: proc(
 		sharingMode   = .EXCLUSIVE,
 		initialLayout = .UNDEFINED,
 	}
-	if res := vk.CreateImage(
+	if res := r.fn.CreateImage(
 		r.device,
 		&img_info,
 		nil,
@@ -80,9 +80,9 @@ create_image :: proc(
 	}
 
 	reqs: vk.MemoryRequirements
-	vk.GetImageMemoryRequirements(r.device, t.image, &reqs)
+	r.fn.GetImageMemoryRequirements(r.device, t.image, &reqs)
 	mem_type, mok := find_memory_type(
-		r.physical_device,
+		r,
 		reqs.memoryTypeBits,
 		{.DEVICE_LOCAL},
 	)
@@ -96,7 +96,7 @@ create_image :: proc(
 		allocationSize  = reqs.size,
 		memoryTypeIndex = mem_type,
 	}
-	if res := vk.AllocateMemory(
+	if res := r.fn.AllocateMemory(
 		r.device,
 		&alloc_info,
 		nil,
@@ -105,7 +105,7 @@ create_image :: proc(
 		fmt.eprintf("vulkan: AllocateMemory (atlas): %v\n", res)
 		return false
 	}
-	if res := vk.BindImageMemory(
+	if res := r.fn.BindImageMemory(
 		r.device,
 		t.image,
 		t.memory,
@@ -129,7 +129,7 @@ create_image :: proc(
 			layerCount = 1,
 		},
 	}
-	if res := vk.CreateImageView(
+	if res := r.fn.CreateImageView(
 		r.device,
 		&view_info,
 		nil,
@@ -154,7 +154,7 @@ create_image :: proc(
 		addressModeV = .CLAMP_TO_EDGE,
 		addressModeW = .CLAMP_TO_EDGE,
 	}
-	if res := vk.CreateSampler(
+	if res := r.fn.CreateSampler(
 		r.device,
 		&samp_info,
 		nil,
@@ -169,7 +169,7 @@ create_image :: proc(
 
 destroy_upload :: proc(r: ^Renderer, f: ^Font_Upload) {
 	if f.texture.image != 0 do destroy_image(r, &f.texture)
-	destroy_host_buffer(r.device, &f.pixels)
+	destroy_host_buffer(r, &f.pixels)
 	f^ = {}
 }
 
@@ -181,9 +181,9 @@ destroy_images :: proc(r: ^Renderer) {
 	destroy_upload(r, &s.next)
 	for &retired, i in s.retired {
 		destroy_upload(r, &retired)
-		destroy_host_buffer(r.device, &s.buffers[i])
+		destroy_host_buffer(r, &s.buffers[i])
 	}
-	destroy_host_buffer(r.device, &s.stage)
+	destroy_host_buffer(r, &s.stage)
 	s^ = {}
 }
 
@@ -281,7 +281,7 @@ queue_picture :: proc(
 			{.TRANSFER_SRC},
 			&s.stage,
 		) {
-			destroy_host_buffer(r.device, &s.stage)
+			destroy_host_buffer(r, &s.stage)
 			return false
 		}
 	}
@@ -306,6 +306,7 @@ queue_picture :: proc(
 
 @(private = "file")
 copy_pixels :: proc(
+	r: ^Renderer,
 	cmd: vk.CommandBuffer,
 	image: vk.Image,
 	buf: vk.Buffer,
@@ -338,8 +339,8 @@ copy_pixels :: proc(
 		imageMemoryBarrierCount = 1,
 		pImageMemoryBarriers    = &barrier,
 	}
-	vk.CmdPipelineBarrier2(cmd, &dep)
-	vk.CmdCopyBufferToImage(
+	r.fn.CmdPipelineBarrier2(cmd, &dep)
+	r.fn.CmdCopyBufferToImage(
 		cmd,
 		buf,
 		image,
@@ -353,7 +354,7 @@ copy_pixels :: proc(
 		{.FRAGMENT_SHADER}, {.SHADER_SAMPLED_READ}
 	barrier.oldLayout, barrier.newLayout =
 		.TRANSFER_DST_OPTIMAL, .SHADER_READ_ONLY_OPTIMAL
-	vk.CmdPipelineBarrier2(cmd, &dep)
+	r.fn.CmdPipelineBarrier2(cmd, &dep)
 }
 
 @(private)
@@ -382,6 +383,7 @@ record_images :: proc(
 			},
 		}
 		copy_pixels(
+			r,
 			cmd,
 			s.font.image,
 			retired.pixels.buffer,
@@ -392,6 +394,7 @@ record_images :: proc(
 	}
 	if s.count > 0 {
 		copy_pixels(
+			r,
 			cmd,
 			s.pictures.image,
 			s.stage.buffer,

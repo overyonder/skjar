@@ -11,7 +11,6 @@ import "core:mem"
 import "core:os"
 import "core:slice"
 import "core:time"
-import vk "vendor:vulkan"
 
 MIXED  :: #config(SKJAR_MIXED, false)
 FRAMES :: 2880
@@ -164,7 +163,7 @@ measure :: proc() -> bool {
 		peak = max(peak, len(quads))
 		slot := r.frame_index
 		if gpu.draw_frame(&r, quads, clips) != .Presented do return false
-		if vk.WaitForFences(r.device, 1, &r.in_flight_fences[slot], true, 2_000_000_000) != .SUCCESS do return false
+		if !gpu.wait_frame(&r, slot, 2*time.Second) do return false
 		ready[i] = time.tick_since(start)
 		free_all(context.temp_allocator)
 		for t.callback != 0 ||

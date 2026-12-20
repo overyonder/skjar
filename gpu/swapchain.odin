@@ -16,7 +16,7 @@ Swapchain_State :: struct {
 }
 
 destroy_surface :: proc(r: ^Renderer) {
-	if r.surface != 0 do vk.DestroySurfaceKHR(r.instance, r.surface, nil)
+	if r.surface != 0 do r.fn.DestroySurfaceKHR(r.instance, r.surface, nil)
 	when ODIN_OS == .Linux do close_drm(r)
 }
 
@@ -25,16 +25,16 @@ supports_swapchain :: proc(
 	dev: vk.PhysicalDevice,
 ) -> bool {
 	n: u32
-	if vk.EnumerateDeviceExtensionProperties(dev, nil, &n, nil) != .SUCCESS || n == 0 do return false
+	if r.fn.EnumerateDeviceExtensionProperties(dev, nil, &n, nil) != .SUCCESS || n == 0 do return false
 	extensions := make([]vk.ExtensionProperties, n)
 	defer delete(extensions)
-	if vk.EnumerateDeviceExtensionProperties(dev, nil, &n, raw_data(extensions)) != .SUCCESS do return false
+	if r.fn.EnumerateDeviceExtensionProperties(dev, nil, &n, raw_data(extensions)) != .SUCCESS do return false
 	for &ext in extensions[:n] {
 		if cstr_buf_to_string(ext.extensionName[:]) != vk.KHR_SWAPCHAIN_EXTENSION_NAME do continue
-		if vk.GetPhysicalDeviceSurfaceFormatsKHR(dev, r.surface, &n, nil) != .SUCCESS || n == 0 do return false
+		if r.fn.GetPhysicalDeviceSurfaceFormatsKHR(dev, r.surface, &n, nil) != .SUCCESS || n == 0 do return false
 		formats := make([]vk.SurfaceFormatKHR, n)
 		defer delete(formats)
-		if vk.GetPhysicalDeviceSurfaceFormatsKHR(dev, r.surface, &n, raw_data(formats)) != .SUCCESS do return false
+		if r.fn.GetPhysicalDeviceSurfaceFormatsKHR(dev, r.surface, &n, raw_data(formats)) != .SUCCESS do return false
 		for f in formats[:n] {
 			if f.format == r.color_format && f.colorSpace == .SRGB_NONLINEAR do return true
 		}
@@ -51,16 +51,16 @@ destroy_present_ring :: proc(r: ^Renderer) {
 		}
 	}
 	for slot in r.slots {
-		if slot.view != 0 do vk.DestroyImageView(r.device, slot.view, nil)
-		if slot.sync_sem != 0 do vk.DestroySemaphore(r.device, slot.sync_sem, nil)
+		if slot.view != 0 do r.fn.DestroyImageView(r.device, slot.view, nil)
+		if slot.sync_sem != 0 do r.fn.DestroySemaphore(r.device, slot.sync_sem, nil)
 	}
 	delete(r.slots)
 	r.slots = nil
 	for &sem in r.acquired {
-		if sem != 0 do vk.DestroySemaphore(r.device, sem, nil)
+		if sem != 0 do r.fn.DestroySemaphore(r.device, sem, nil)
 		sem = 0
 	}
-	if r.swapchain != 0 do vk.DestroySwapchainKHR(r.device, r.swapchain, nil)
+	if r.swapchain != 0 do r.fn.DestroySwapchainKHR(r.device, r.swapchain, nil)
 	r.swapchain = 0
 	r.ring_ready, r.suboptimal = false, false
 }
@@ -75,7 +75,7 @@ create_present_ring :: proc(
 		if r.surface == 0 do return create_dmabuf_ring(r, width, height)
 	}
 	caps: vk.SurfaceCapabilitiesKHR
-	if res := vk.GetPhysicalDeviceSurfaceCapabilitiesKHR(
+	if res := r.fn.GetPhysicalDeviceSurfaceCapabilitiesKHR(
 		r.physical_device,
 		r.surface,
 		&caps,
@@ -123,7 +123,12 @@ create_present_ring :: proc(
 		oldSwapchain     = r.swapchain,
 	}
 	next: vk.SwapchainKHR
-	res := vk.CreateSwapchainKHR(r.device, &create, nil, &next)
+	res := r.fn.CreateSwapchainKHR(
+		r.device,
+		&create,
+		nil,
+		&next,
+	)
 	destroy_present_ring(r)
 	if res == .ERROR_OUT_OF_DATE_KHR {
 		r.win.resized, r.win.needs_redraw = true, true
@@ -135,16 +140,16 @@ create_present_ring :: proc(
 	}
 	r.swapchain, r.extent = next, extent
 	defer if !ok do destroy_present_ring(r)
-	if vk.GetSwapchainImagesKHR(r.device, next, &n, nil) != .SUCCESS || n == 0 do return false
+	if r.fn.GetSwapchainImagesKHR(r.device, next, &n, nil) != .SUCCESS || n == 0 do return false
 	images := make([]vk.Image, n)
 	defer delete(images)
-	if vk.GetSwapchainImagesKHR(r.device, next, &n, raw_data(images)) != .SUCCESS do return false
+	if r.fn.GetSwapchainImagesKHR(r.device, next, &n, raw_data(images)) != .SUCCESS do return false
 	r.slots = make([]Present_Slot, n)
 	sem_info := vk.SemaphoreCreateInfo {
 		sType = .SEMAPHORE_CREATE_INFO,
 	}
 	for &sem in r.acquired {
-		if vk.CreateSemaphore(r.device, &sem_info, nil, &sem) != .SUCCESS do return false
+		if r.fn.CreateSemaphore(r.device, &sem_info, nil, &sem) != .SUCCESS do return false
 	}
 	for &slot, i in r.slots {
 		slot.image = images[i]
@@ -159,8 +164,8 @@ create_present_ring :: proc(
 				layerCount = 1,
 			},
 		}
-		if vk.CreateImageView(r.device, &view, nil, &slot.view) != .SUCCESS do return false
-		if vk.CreateSemaphore(r.device, &sem_info, nil, &slot.sync_sem) != .SUCCESS do return false
+		if r.fn.CreateImageView(r.device, &view, nil, &slot.view) != .SUCCESS do return false
+		if r.fn.CreateSemaphore(r.device, &sem_info, nil, &slot.sync_sem) != .SUCCESS do return false
 	}
 	r.ring_ready = true
 	return true
@@ -175,7 +180,7 @@ acquire_present_slot :: proc(
 	when ODIN_OS == .Linux {
 		if r.surface == 0 do return acquire_dmabuf_slot(r)
 	}
-	res := vk.AcquireNextImageKHR(
+	res := r.fn.AcquireNextImageKHR(
 		r.device,
 		r.swapchain,
 		max(u64),
@@ -210,7 +215,7 @@ present_slot :: proc(r: ^Renderer, index: u32) -> Frame_Status {
 		pSwapchains        = &r.swapchain,
 		pImageIndices      = &i,
 	}
-	res := vk.QueuePresentKHR(r.graphics_queue, &info)
+	res := r.fn.QueuePresentKHR(r.graphics_queue, &info)
 	if res == .ERROR_OUT_OF_DATE_KHR ||
 	   res == .SUBOPTIMAL_KHR ||
 	   (res == .SUCCESS && r.suboptimal) {
