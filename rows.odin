@@ -281,7 +281,7 @@ tree_row :: proc(
 	}
 	x += arrow
 	if state.pressed do action = branch ? .Toggle : .Select
-	if checked != nil && checkbox(ctx, x, r.y + (r.h - 16) / 2, 16, checked^, mixed = mixed) && state.pressed do action = .Check
+	if checked != nil && checkbox(ctx, x, r.y + (r.h - 16) / 2, 16, checked^, mixed = mixed) && (state.pressed || ctx.directions != nil) do action = .Check
 	if check_space || checked != nil do x += 28
 	content = {x, r.y, max(0, r.x + r.w - x), r.h}
 	return
@@ -615,7 +615,7 @@ check_row :: proc(
 		id = id,
 		enabled = enabled,
 	)
-	if enabled do checkbox(ctx, r.x + 16, r.y + (r.h - 17) * 0.5, 17, on)
+	if enabled do checkbox(ctx, r.x + 16, r.y + (r.h - 17) * 0.5, 17, on, enabled = false)
 	area := headless.Rect{r.x + 52, r.y, r.w - 68, r.h}
 	if tail != "" {
 		span := min(
