@@ -42,7 +42,9 @@ input :: proc(a,b: ^ui.Window) {
 	client := (^NS.TextInputClient)(a.native.native.view)
 	client->setMarkedText(NS.AT("e"),{1,0},{})
 	assert(client->hasMarkedText() && h.input_text(&a.input) == "")
-	client->insertText(NS.AT("é😀"),{})
+	commit:=NS.String.alloc()->initWithOdinString("é😀")
+	defer commit->release()
+	client->insertText(commit,{})
 	assert(!client->hasMarkedText() && h.input_text(&a.input) == "é😀" && h.input_text(&b.input) == "")
 	fmt.println("CHECK composition")
 	win := b.native.native.window

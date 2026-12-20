@@ -3,10 +3,6 @@ package platform
 
 import "core:testing"
 
-when ODIN_OS == .Darwin {
-	import NS "vendor:darwin/AppKit"
-	import GC "vendor:darwin/GameController"
-}
 
 // A tap in one poll interval must survive the release report.
 // Hand off to another device without borrowing a held button
@@ -31,36 +27,11 @@ pad_report_stream :: proc(t: ^testing.T) {
 		)
 		publish_report(&stream, 0, end, true)
 	} else when ODIN_OS == .Darwin {
-		NS.scoped_autoreleasepool()
-		controller :=
-			GC.Controller.controllerWithExtendedGamepad()
-		g := controller->extendedGamepad()
-		g->buttonA()->setValue(1)
-		prev := mac_report(controller, .Xbox, {})
-		testing.expect(
-			t,
-			prev.connected &&
-			prev.pressed == {} &&
-			prev.held == {.South},
-		)
-		g->buttonA()->setValue(0)
-		g->buttonX()->setValue(1)
-		tap := mac_report(controller, .Xbox, prev)
-		publish_report(&stream, 0, tap, true)
-		g->buttonX()->setValue(0)
-		stick := g->rightThumbstick()
-		stick->xAxis()->setValue(1)
-		stick->yAxis()->setValue(1)
-		publish_report(
-			&stream,
-			0,
-			mac_report(controller, .Xbox, tap),
-			true,
-		)
+		snapshot_reports(t, &stream)
 	} else {
 		pad := Pad_Device {
-				layout = .Xbox,
-			}
+			layout = .Xbox,
+		}
 		for &axis in pad.axes[4:6] do axis = {
 			high  = 255,
 			value = 128,
