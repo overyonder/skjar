@@ -28,7 +28,7 @@ configure_mono :: proc(
 }
 
 @(private = "file")
-open :: proc(
+open_native :: proc(
 	win: ^platform.Window,
 	title, app_id: cstring,
 	width, height: u32,
@@ -63,7 +63,7 @@ ctx.animating to request another frame. Otherwise the loop
 sleeps until an event arrives. Temporary allocations made
 in draw expire when the frame ends.
 */
-run :: proc(
+run_native :: proc(
 	title, app_id: cstring,
 	width, height: u32,
 	state: ^$T,
@@ -71,7 +71,7 @@ run :: proc(
 	close_on_escape := true,
 ) -> bool {
 	win: platform.Window
-	if !open(&win, title, app_id, width, height) do return false
+	if !open_native(&win, title, app_id, width, height) do return false
 	defer platform.close_window(&win)
 
 	font := build_mono_font()
@@ -113,4 +113,31 @@ run :: proc(
 		if !platform.wait_events(&win, &input) do return false
 	}
 	return r.validation_errs == 0
+}
+
+Options :: struct {
+	title, id: cstring,
+	size:      [2]u32,
+}
+
+run :: proc {
+	run_native,
+	run_app,
+}
+
+@(private)
+run_app :: proc(
+	options: Options,
+	state: ^$T,
+	draw: proc(f: ^Frame, state: ^T),
+) -> bool {
+	return run_native(
+		options.title,
+		options.id,
+		options.size.x,
+		options.size.y,
+		state,
+		draw,
+		false,
+	)
 }

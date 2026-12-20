@@ -73,18 +73,21 @@ Presentation :: struct {
 OS-agnostic window state owning private native protocol state.
 */
 Window :: struct {
-	app_id:       cstring,         // Borrowed until close_window
-	focused:      bool,
-	appearance:   Appearance,
-	timing:       Presentation,    // Wayland feedback in frame measurements
-	native:       Native_Window,   // OS-specific private state
-	input:        ^headless.Input, // active input sink during pump
-	width:        u32,
-	height:       u32,
-	scale:        u32,  // pixels per SCALE_UNIT logical units
-	resized:      bool,
-	needs_redraw: bool,
-	should_close: bool,
+	app_id:        cstring,       // Borrowed until close_window
+	focused:       bool,
+	appearance:    Appearance,
+	timing:        Presentation,  // Wayland feedback in frame measurements
+	native:        Native_Window, // OS-specific private state
+	input:         ^headless.Input,
+	input_storage: headless.Input_Buffer,
+	listener:      Listener,
+	owner:         rawptr,
+	width:         u32,
+	height:        u32,
+	scale:         u32,  // pixels per SCALE_UNIT logical units
+	resized:       bool,
+	needs_redraw:  bool,
+	should_close:  bool,
 }
 
 // Signal after publishing work. The owner joins all producers before
@@ -143,6 +146,8 @@ open_window :: proc(
 Releases the native window resources. Must run after `gpu.destroy_renderer`.
 */
 close_window :: proc(win: ^Window) {
+	headless.destroy_input_buffer(&win.input_storage)
+	win.listener, win.input = nil, nil
 	_close_window(win)
 }
 
@@ -155,8 +160,9 @@ poll_events :: proc(
 	win: ^Window,
 	input: ^headless.Input = nil,
 ) -> bool {
-	win.input = input
-	defer win.input = nil
+	previous := win.input
+	if input != nil do win.input = input
+	defer win.input = previous
 	return _poll_events(win)
 }
 
@@ -171,7 +177,8 @@ wait_events :: proc(
 	input: ^headless.Input = nil,
 	timeout_ms: i32 = -1,
 ) -> bool {
-	win.input = input
-	defer win.input = nil
+	previous := win.input
+	if input != nil do win.input = input
+	defer win.input = previous
 	return _wait_events(win, timeout_ms)
 }

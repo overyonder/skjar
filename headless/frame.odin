@@ -187,16 +187,17 @@ navigate :: proc(ctx: ^Frame) {
 		}
 	}
 	if current < 0 do ctx.focus = 0
-	for key in input_keys(ctx.input) {
+	for key, i in input_keys(ctx.input) {
 		if key == .Tab {
-			if ctx.input.shift_down {
+			if .Shift in stroke(ctx.input, i).modifiers {
 				if current < 1 do current = len(order)
 				current -= 1
 			} else {
 				current = (current + 1) % len(order)
 			}
 			ctx.focus = order[current]
-		} else if key == .Enter || key == .Space {
+		} else if (key == .Enter || key == .Space) &&
+		   !stroke(ctx.input, i).repeat {
 			ctx.activated = ctx.focus
 		}
 	}

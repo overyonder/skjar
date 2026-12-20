@@ -8,11 +8,11 @@ import "headless"
 // A proportional face at one size. Several fonts can share
 // an atlas. The fallback font borrows the same texture.
 Font :: struct {
-	latin:          [256]Letter,
+	latin:           [256]Letter,
 	ascent, descent: f32,
-	extended:       map[rune]Letter,
-	fallback:       ^Font,
-	fallback_scale: f32,
+	extended:        map[rune]Letter,
+	fallback:        ^Font,
+	fallback_scale:  f32,
 }
 
 // Select extended characters by Unicode code point. A nil
@@ -340,7 +340,7 @@ field_text :: proc(
 
 // Prefer a display face for a short heading. The prepared paragraph
 // supplies both the scroll extent and the fallback for long titles.
-heading :: proc(
+heading_at :: proc(
 	ctx: ^Context,
 	x, y: f32,
 	block: Paragraph,

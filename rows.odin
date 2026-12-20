@@ -11,7 +11,7 @@ Rows :: struct {
 	cols:        int,
 }
 
-rows :: proc(
+rows_at :: proc(
 	ctx: ^Context,
 	list: ^headless.List,
 	r: headless.Rect,
@@ -104,7 +104,7 @@ Row_Style :: enum {
 
 // Hit testing, selection and paint agree even on a partial row.
 // Caller-owned selection can include a range or a set.
-row :: proc(
+row_at :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
 	index: int,

@@ -5,6 +5,7 @@ import "../headless"
 import "base:runtime"
 import "core:sync"
 import w "core:sys/windows"
+import "core:unicode/utf16"
 
 _VULKAN_LOADER_LIB :: "vulkan-1.dll"
 
@@ -23,6 +24,7 @@ Appearance :: struct {
 
 Native_Window :: struct {
 	hwnd:      w.HWND,
+	surrogate: rune,
 	instance:  w.HINSTANCE,
 	pixels:    [2]u32,
 	wake:      u32,
@@ -88,6 +90,7 @@ _output_size :: proc(win: ^Window) -> (width, height: int) {
 }
 
 virtual_key :: proc(key: w.WPARAM) -> headless.Key {
+	if key >= w.VK_F1 && key <= w.VK_F24 do return headless.Key(int(headless.Key.F1) + int(key - w.VK_F1))
 	switch key {
 	case w.VK_ESCAPE:
 		return .Escape
@@ -117,13 +120,40 @@ virtual_key :: proc(key: w.WPARAM) -> headless.Key {
 		return .Page_Up
 	case w.VK_NEXT:
 		return .Page_Down
-	case w.VK_A:
-		return .A
-	case w.VK_F:
-		return .F
-	case w.VK_F5:
-		return .F5
+	case w.VK_SHIFT:
+		return .Shift
+	case w.VK_CONTROL:
+		return .Ctrl
+	case w.VK_MENU:
+		return .Alt
+	case w.VK_LWIN, w.VK_RWIN:
+		return .Command
+	case w.VK_INSERT:
+		return .Insert
+	case w.VK_OEM_MINUS, w.VK_SUBTRACT:
+		return .Minus
+	case w.VK_OEM_PLUS, w.VK_ADD:
+		return .Plus
+	case w.VK_OEM_COMMA:
+		return .Comma
+	case w.VK_OEM_PERIOD:
+		return .Period
+	case w.VK_OEM_1:
+		return .Semicolon
+	case w.VK_OEM_2:
+		return .Slash
+	case w.VK_OEM_3:
+		return .Grave
+	case w.VK_OEM_4:
+		return .Bracket_Left
+	case w.VK_OEM_5:
+		return .Backslash
+	case w.VK_OEM_6:
+		return .Bracket_Right
+	case w.VK_OEM_7:
+		return .Quote
 	}
+	if key >= '0' && key <= '9' || key >= 'A' && key <= 'Z' do return character_key(rune(key))
 	return .None
 }
 
@@ -155,9 +185,9 @@ window_proc :: proc "system" (
 		if win.native.pads != nil {
 			read_hid_pad(win.native.pads, msg, wp, lp)
 		}
-		// WM_INPUT cleanup belongs to DefWindowProc.
+	// WM_INPUT cleanup belongs to DefWindowProc.
 	case w.WM_CLOSE:
-		win.should_close = true
+		close_request(win)
 		return 0
 	case w.WM_NCDESTROY:
 		w.SetWindowLongPtrW(hwnd, w.GWLP_USERDATA, 0)
@@ -172,13 +202,13 @@ window_proc :: proc "system" (
 	case w.WM_ERASEBKGND:
 		return 1
 	case w.WM_SETFOCUS, w.WM_KILLFOCUS:
-		win.focused = msg == w.WM_SETFOCUS
+		keyboard_focus(win, msg == w.WM_SETFOCUS)
 		if input != nil {
 			input.ctrl_down =
 				win.focused && w.GetKeyState(w.VK_CONTROL) < 0
 			input.shift_down =
 				win.focused && w.GetKeyState(w.VK_SHIFT) < 0
-			if !win.focused do input.mouse_down = false
+			if !win.focused do win.native.surrogate = 0
 		}
 		win.needs_redraw = true
 	case w.WM_SIZE:
@@ -256,23 +286,39 @@ window_proc :: proc "system" (
 			win.needs_redraw = true
 		}
 		return 0
-	case w.WM_CHAR:
-		if input != nil &&
-		   !input.ctrl_down &&
-		   wp >= 32 &&
-		   wp < 127 &&
-		   int(input.text_len) < len(input.text_buf) {
-			input.text_buf[input.text_len] = u8(wp)
-			input.text_len += 1
-			win.needs_redraw = true
-		}
+	case w.WM_UNICHAR:
+		if wp == 0xffff do return 1
+		commit_rune(win, rune(wp))
 		return 0
-	case w.WM_KEYDOWN, w.WM_KEYUP:
-		if input == nil do return 0
+	case w.WM_CHAR:
+		ch := rune(wp)
+		if ch >= 0xd800 && ch <= 0xdbff {
+			win.native.surrogate = ch
+			return 0
+		}
+		if high := win.native.surrogate; high != 0 {
+			win.native.surrogate = 0
+			ch = utf16.decode_surrogate_pair(high, ch)
+		}
+		for _ in 0 ..< max(1, int(u16(lp))) do commit_rune(win, ch)
+		return 0
+	case w.WM_KEYDOWN,
+	     w.WM_KEYUP,
+	     w.WM_SYSKEYDOWN,
+	     w.WM_SYSKEYUP:
+		if input == nil do break
 		input.ctrl_down = w.GetKeyState(w.VK_CONTROL) < 0
 		input.shift_down = w.GetKeyState(w.VK_SHIFT) < 0
-		if msg == w.WM_KEYUP do return 0
-		input.key_pressed, win.needs_redraw = true, true
+		input.alt_down = w.GetKeyState(w.VK_MENU) < 0
+		down := msg == w.WM_KEYDOWN || msg == w.WM_SYSKEYDOWN
+		key_event(
+			win,
+			virtual_key(wp),
+			down,
+			down && lp & (1 << 30) != 0,
+		)
+		if msg == w.WM_SYSKEYUP || msg == w.WM_SYSKEYDOWN do break
+		if !down do return 0
 		if input.ctrl_down {
 			switch wp {
 			case w.VK_OEM_PLUS, w.VK_ADD:
@@ -282,12 +328,6 @@ window_proc :: proc "system" (
 			case '0', w.VK_NUMPAD0:
 				input.zoom_reset, input.zoom_steps = true, 0
 			}
-		}
-		if k := virtual_key(wp);
-		   k != .None &&
-		   int(input.key_count) < len(input.keys) {
-			input.keys[input.key_count] = k
-			input.key_count += 1
 		}
 		return 0
 	}
