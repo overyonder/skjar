@@ -1,0 +1,51 @@
+name: Native Mac
+on:
+  push:
+    branches: [test/skjar-macos-20261220]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Odin
+        run: |
+          sw_vers
+          uname -m
+          system_profiler SPDisplaysDataType
+          cd "$RUNNER_TEMP"
+          curl -fLsS --retry 2 https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-macos-arm64-dev-2026-12.tar.gz -o odin.tar.gz
+          echo "bb143e9cfcab34212fe431d40d8b728d75e6d1fd6491d7c0fa91cf97e07ec1fe  odin.tar.gz" | shasum -a 256 --check
+          mkdir odin
+          tar xzf odin.tar.gz --strip-components=1 -C odin
+          chmod +x odin/odin
+          ./odin/odin version
+          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
+      - name: Build native app
+        run: |
+          odin build native -strict-style -vet -warnings-as-errors -collection:org="$GITHUB_WORKSPACE/.." -o:speed -out:"$RUNNER_TEMP/native"
+      - name: AppKit and Metal with two windows
+        env:
+          MTL_DEBUG_LAYER: "1"
+        run: |
+          ulimit -c 0
+          "$RUNNER_TEMP/native"
+      - name: Metal pixels
+        if: ${{ !cancelled() }}
+        env:
+          MTL_DEBUG_LAYER: "1"
+        run: |
+          odin test gpu -strict-style -vet -warnings-as-errors -o:speed -define:SKJAR_TEST_DISPLAY=true
+      - name: GameController
+        if: ${{ !cancelled() }}
+        run: odin test platform -strict-style -vet -warnings-as-errors -o:speed
+      - name: Examples and headless tests
+        if: ${{ !cancelled() }}
+        run: |
+          odin run example -o:speed -strict-style -vet -warnings-as-errors -- --measure
+          odin test . -strict-style -vet -warnings-as-errors -o:speed
+          odin test headless -strict-style -vet -warnings-as-errors -o:speed

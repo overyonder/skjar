@@ -1,0 +1,406 @@
+package platform
+
+import "base:intrinsics"
+import "base:runtime"
+import "core:strings"
+import "core:sync"
+import ObjC "core:sys/darwin/ObjectiveC"
+import NS "vendor:darwin/AppKit"
+
+// AppKit dispatches on the main thread. The content view is also the
+// window delegate and first responder. Its one extra word points straight
+// to the window, even when the event loop was entered for another window.
+Native_Window :: struct {
+	window:    ^NS.Window,
+	view:      ^NS.View,
+	ctx:       runtime.Context,
+	minimized: bool,
+	pixels:    [2]u32,
+	wake:      u32,
+	marked:    ^NS.String,
+	selection: NS.Range,
+	marquee:   Marquee_Output,
+}
+
+Native_Dispatcher :: struct {
+	wake: u32,
+}
+
+@(private)
+app_started: bool
+
+@(private)
+appkit :: proc() -> ^NS.Application {
+	app := NS.Application.sharedApplication()
+	if !app_started {
+		app->setActivationPolicy(.Regular)
+		app->finishLaunching()
+		app_started = true
+	}
+	return app
+}
+
+@(private)
+owner :: #force_inline proc "contextless" (
+	view: ObjC.id,
+) -> ^Window {
+	return (^^Window)(ObjC.object_getIndexedIvars(view))^
+}
+
+@(private)
+geometry :: proc(win: ^Window) {
+	n := &win.native
+	scale := n.window->backingScaleFactor()
+	frame := n.view->bounds()
+	size := frame.size
+	back := n.view->convertRectToBacking(frame).size
+	resolution := [2]u32 {
+		u32(back.width + 0.5),
+		u32(back.height + 0.5),
+	}
+	points := [2]u32 {
+		u32(size.width + 0.5),
+		u32(size.height + 0.5),
+	}
+	minimized :=
+		n.window->isMiniaturized() ||
+		resolution.x == 0 ||
+		resolution.y == 0
+	factor := u32(scale * SCALE_UNIT + 0.5)
+	if n.pixels == resolution && n.minimized == minimized && win.scale == factor && win.width == points.x && win.height == points.y do return
+	n.minimized, n.pixels = minimized, resolution
+	win.width, win.height, win.scale =
+		points.x, points.y, factor
+	resized(win)
+}
+
+@(private)
+appearance :: proc(win: ^Window) {
+	name := win.native.view->effectiveAppearance()->name()->odinString(
+		
+	)
+	win.appearance.scheme =
+		strings.contains(name, "Dark") ? .Dark : .Light
+	win.needs_redraw = true
+}
+
+@(private)
+mac_change :: proc "c" (
+	self: ObjC.id,
+	_: ObjC.SEL,
+	_: ^NS.Notification,
+) {
+	w := owner(self)
+	if w == nil do return
+	context = w.native.ctx
+	geometry(w)
+	w.needs_redraw = true
+}
+
+@(private)
+mac_focus :: proc "c" (
+	self: ObjC.id,
+	_: ObjC.SEL,
+	_: ^NS.Notification,
+) {
+	w := owner(self)
+	if w == nil do return
+	context = w.native.ctx
+	keyboard_focus(w, w.native.window->isKeyWindow())
+}
+
+@(private)
+mac_fullscreen :: proc "c" (
+	self: ObjC.id,
+	_: ObjC.SEL,
+	_: ^NS.Notification,
+) {
+	w := owner(self)
+	if w == nil do return
+	context = w.native.ctx
+	w.fullscreen = .FullScreen in w.native.window->styleMask()
+	geometry(w)
+}
+
+@(private)
+mac_appearance :: proc "c" (self: ObjC.id, _: ObjC.SEL) {
+	w := owner(self)
+	if w == nil do return
+	context = w.native.ctx
+	appearance(w)
+}
+
+@(private)
+mac_close :: proc "c" (
+	self: ObjC.id,
+	_: ObjC.SEL,
+	_: ^NS.Window,
+) -> bool {
+	if w := owner(self); w != nil {
+		context = w.native.ctx
+		close_request(w)
+	}
+	// Keep the underlying view alive until the application accepts.
+	return false
+}
+
+@(private)
+mac_yes :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> bool {return(
+		true \
+	)}
+
+@(private)
+view_method :: proc(
+	cls: ObjC.Class,
+	selector: cstring,
+	fn: ObjC.IMP,
+	encoding: cstring,
+) {
+	ok := ObjC.class_addMethod(
+		cls,
+		ObjC.sel_registerName(selector),
+		fn,
+		encoding,
+	)
+	assert(ok)
+}
+
+@(private)
+view_class :: proc() -> ObjC.Class {
+	if cls := ObjC.objc_lookUpClass("SkjarView"); cls != nil do return cls
+	cls := ObjC.objc_allocateClassPair(
+		intrinsics.objc_find_class("NSView"),
+		"SkjarView",
+		0,
+	)
+	view_method(cls, "isFlipped", auto_cast mac_yes, "B@:")
+	view_method(
+		cls,
+		"acceptsFirstResponder",
+		auto_cast mac_yes,
+		"B@:",
+	)
+	view_method(
+		cls,
+		"windowShouldClose:",
+		auto_cast mac_close,
+		"B@:@",
+	)
+	view_method(
+		cls,
+		"viewDidChangeEffectiveAppearance",
+		auto_cast mac_appearance,
+		"v@:",
+	)
+	for name in ([6]cstring{"windowDidResize:", "windowDidChangeScreen:", "windowDidChangeBackingProperties:", "windowDidMiniaturize:", "windowDidDeminiaturize:", "windowDidExpose:"}) {
+		view_method(cls, name, auto_cast mac_change, "v@:@")
+	}
+	view_method(
+		cls,
+		"windowDidBecomeKey:",
+		auto_cast mac_focus,
+		"v@:@",
+	)
+	view_method(
+		cls,
+		"windowDidResignKey:",
+		auto_cast mac_focus,
+		"v@:@",
+	)
+	view_method(
+		cls,
+		"windowDidEnterFullScreen:",
+		auto_cast mac_fullscreen,
+		"v@:@",
+	)
+	view_method(
+		cls,
+		"windowDidExitFullScreen:",
+		auto_cast mac_fullscreen,
+		"v@:@",
+	)
+	register_input(cls)
+	ObjC.objc_registerClassPair(cls)
+	return cls
+}
+
+_output_size :: proc(win: ^Window) -> (width, height: int) {
+	NS.scoped_autoreleasepool()
+	appkit()
+	screen := NS.Screen.mainScreen()
+	if win != nil && win.native.window != nil do screen = win.native.window->screen()
+	if screen == nil do return
+	s := screen->frame().size
+	z := screen->backingScaleFactor()
+	return int(s.width * z), int(s.height * z)
+}
+
+_open_window :: proc(
+	win: ^Window,
+	title, app_id: cstring,
+	width, height: u32,
+) -> Window_Error {
+	NS.scoped_autoreleasepool()
+	app := appkit()
+	if app == nil || NS.Screen.mainScreen() == nil do return .Connect_Failed
+	win^ = {
+		width        = width,
+		height       = height,
+		scale        = SCALE_UNIT,
+		needs_redraw = true,
+	}
+	n := &win.native
+	n.ctx = context
+	frame := NS.Rect {
+		size = {f64(width), f64(height)},
+	}
+	n.window = NS.Window.alloc()->initWithContentRect(
+		frame,
+		{.Titled, .Closable, .Resizable, .Miniaturizable},
+		.Buffered,
+		false,
+	)
+	if n.window == nil do return .Surface_Failed
+	n.window->setReleasedWhenClosed(false)
+	n.view = (^NS.View)(
+		ObjC.class_createInstance(
+			view_class(),
+			size_of(^Window),
+		),
+	)
+	n.view = n.view->initWithFrame(frame)
+	if n.view == nil {
+		n.window->close()
+		n.window->release()
+		return .Surface_Failed
+	}
+	(^^Window)(ObjC.object_getIndexedIvars(n.view))^ = win
+	n.window->setContentView(n.view)
+	n.window->setDelegate((^NS.WindowDelegate)(n.view))
+	n.window->setAcceptsMouseMovedEvents(true)
+	n.window->makeFirstResponder(n.view)
+	mac_register_drop(n.view)
+	name := NS.String.alloc()->initWithOdinString(string(title))
+	n.window->setTitle(name)
+	name->release()
+	n.window->center()
+	n.window->makeKeyAndOrderFront(nil)
+	app->activate()
+	geometry(win)
+	appearance(win)
+	win.focused = n.window->isKeyWindow()
+	return .None
+}
+
+_close_window :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	n := &win.native
+	if n.window == nil do return
+	release_marquee(n)
+	n.window->setDelegate(nil)
+	(^^Window)(ObjC.object_getIndexedIvars(n.view))^ = nil
+	n.window->close()
+	if n.marked != nil do n.marked->release()
+	n.view->release()
+	n.window->release()
+	n^ = {}
+}
+
+_set_title :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	name := NS.String.alloc()->initWithOdinString(
+		string(win.caption),
+	)
+	win.native.window->setTitle(name)
+	name->release()
+}
+
+_set_visible :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	if win.hidden do win.native.window->orderOut(nil)
+	else do win.native.window->makeKeyAndOrderFront(nil)
+}
+
+_set_fullscreen :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	w := win.native.window
+	if win.fullscreen != (.FullScreen in w->styleMask()) do w->toggleFullScreen(nil)
+}
+
+_fix_size :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	w := win.native.window
+	w->setStyleMask(w->styleMask() - {.Resizable})
+}
+
+_open_dispatcher :: proc(d: ^Dispatcher) -> bool {
+	NS.scoped_autoreleasepool()
+	return appkit() != nil
+}
+
+_close_dispatcher   :: proc(d: ^Dispatcher) {}
+_reserve_dispatcher :: proc(d: ^Dispatcher) {}
+
+@(private)
+post_wake :: proc(flag: ^u32) {
+	if sync.atomic_exchange(flag, 1) != 0 do return
+	NS.scoped_autoreleasepool()
+	wake := NS.Event.otherEventWithType(
+		.ApplicationDefined,
+		{},
+		{},
+		0,
+		0,
+		nil,
+		0,
+		0,
+		0,
+	)
+	NS.Application.sharedApplication()->postEvent(wake, false)
+}
+
+_wake_window     :: proc(w: ^Window) {post_wake(&w.native.wake)}
+_wake_dispatcher :: proc(d: ^Dispatcher) {post_wake(
+		&d.native.wake,
+	)}
+
+@(private)
+app_events :: proc(
+	windows: []^Window,
+	timeout_ms: i32,
+) -> bool {
+	NS.scoped_autoreleasepool()
+	app := NS.Application.sharedApplication()
+	until := NS.Date.distantFuture()
+	if timeout_ms >= 0 do until = NS.Date.dateWithTimeIntervalSinceNow(NS.TimeInterval(timeout_ms) / 1000)
+	for {
+		event := app->nextEventMatchingMask(
+			NS.EventMaskAny,
+			until,
+			NS.DefaultRunLoopMode,
+			true,
+		)
+		if event == nil do break
+		until = nil
+		app->sendEvent(event)
+	}
+	app->updateWindows()
+	for w in windows {
+		if sync.atomic_exchange(&w.native.wake, 0) != 0 && w.redraw_on_wake do w.needs_redraw = true
+	}
+	return true
+}
+
+_poll_events :: proc(
+	win: ^Window,
+) -> bool {return _wait_events(win, 0)}
+
+_wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
+	windows := [1]^Window{win}
+	return app_events(windows[:], timeout_ms)
+}
+
+_dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
+	if sync.atomic_exchange(&d.native.wake, 0) != 0 do return app_events(d.windows[:], 0)
+	return app_events(d.windows[:], timeout_ms)
+}

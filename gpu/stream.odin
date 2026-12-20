@@ -219,46 +219,14 @@ accept_font :: proc(r: ^Renderer, f: ^Font_Upload) {
 }
 
 @(private)
-queue_font :: proc(
-	r: ^Renderer,
-	width: u32,
-	pixels: []u8,
-) -> bool {
-	f: Font_Upload
-	if !prepare_font(r, &f, width, pixels) do return false
-	r.stream.width = width
-	accept_font(r, &f)
-	return true
-}
-
-picture_room :: proc(r: ^Renderer) -> int {
-	if r.stream.count == len(r.stream.regions) do return 0
-	return PICTURE_BUDGET - r.stream.bytes
-}
-
-// A pending frame can survive a redraw or surface resize. Don't let two
-// copies target the same pixels in a single buffer-to-image operation.
-picture_fits :: proc(r: ^Renderer, x, y, w, h: int) -> bool {
-	if x < 0 ||
-	   y < 0 ||
-	   w <= 0 ||
-	   h <= 0 ||
-	   w > PICTURE_SIDE - x ||
-	   h > PICTURE_SIDE - y ||
-	   w * h * 4 > picture_room(r) {
-		return false
-	}
-	for &copy in r.stream.regions[:r.stream.count] {
-		left, top :=
-			int(copy.imageOffset.x), int(copy.imageOffset.y)
-		if x < left + int(copy.imageExtent.width) &&
-		   y < top + int(copy.imageExtent.height) &&
-		   left < x + w &&
-		   top < y + h {
-			return false
-		}
-	}
-	return true
+picture_bounds :: #force_inline proc(
+	region: ^vk.BufferImageCopy,
+) -> (
+	x, y, w, h: int,
+) {
+	return int(
+		region.imageOffset.x,
+	), int(region.imageOffset.y), int(region.imageExtent.width), int(region.imageExtent.height)
 }
 
 // A producer keeps ownership of the source bytes. Copy only accepted
