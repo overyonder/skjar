@@ -12,6 +12,11 @@ import p "org:skjar/platform"
 import gpu "org:skjar/gpu"
 import h "org:skjar/headless"
 
+foreign import fake "system:GameController.framework"
+foreign fake {
+	deliver :: proc "c" (profile: ^GC.ExtendedGamepad, value: ^GC.ControllerElement) ---
+}
+
 send_key :: proc(w: ^ui.Window, text: ^NS.String, code: u16) {
 	win := w.native.native.window
 	for kind in ([2]NS.EventType{.KeyDown,.KeyUp}) {
@@ -20,7 +25,7 @@ send_key :: proc(w: ^ui.Window, text: ^NS.String, code: u16) {
 	}
 }
 
-input :: proc(a,b: ^ui.Window) {
+input :: proc(a,b: ^ui.Window) -> bool {
 	NS.scoped_autoreleasepool()
 	h.reset_input(&a.input)
 	h.reset_input(&b.input)
@@ -55,7 +60,7 @@ input :: proc(a,b: ^ui.Window) {
 		win->sendEvent(e)
 	}
 	fmt.println("CHECK mouse",b.input.press_x,b.input.press_y,b.input.mouse_pressed,b.input.mouse_released)
-	assert(b.input.mouse_pressed && b.input.mouse_released && b.input.press_x == 47 && b.input.press_y == f32(b.native.height)-100 && !a.input.mouse_pressed)
+	return b.input.mouse_pressed && b.input.mouse_released && b.input.press_x == 47 && b.input.press_y == f32(b.native.height)-100 && !a.input.mouse_pressed
 }
 
 gamepad :: proc(w: ^ui.Window) {
@@ -72,10 +77,13 @@ gamepad :: proc(w: ^ui.Window) {
 	assert(state.connected && state.pressed == {})
 	g:=pad->extendedGamepad()
 	g->buttonA()->setValue(1)
+	deliver(g,auto_cast g->buttonA())
 	g->rightThumbstick()->xAxis()->setValue(0.875)
 	g->rightThumbstick()->yAxis()->setValue(-0.75)
 	g->leftTrigger()->setValue(1)
+	deliver(g,auto_cast g->leftTrigger())
 	g->buttonA()->setValue(0)
+	deliver(g,auto_cast g->buttonA())
 	start:=time.tick_now()
 	for {
 		assert(p.wait_events(&w.native,timeout_ms=20))
@@ -108,6 +116,7 @@ run :: proc() -> bool {
 	keys,texts,buttons,composed,resizes:=0,0,0,0,0
 	notify:=Notify{d=&d}
 	sent:=false
+	mouse:=false
 	start:=time.tick_now()
 	for tick in 0..<400 {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -133,8 +142,8 @@ run :: proc() -> bool {
 			ui.present(f) or_return
 		}
 		if tick==1 {
+			mouse=input(a,b)
 			gamepad(b)
-			input(a,b)
 			ui.set_title(a,"Skjár")
 			a.native.native.window->setContentSize({500,310})
 		}
@@ -143,7 +152,7 @@ run :: proc() -> bool {
 		if tick==24 {
 			fmt.println("CHECK frames",counts,"events",keys,texts,buttons,composed,resizes)
 			assert(a.native.width==500 && a.native.height==310 && resizes>0)
-			assert(keys==4 && texts==3 && buttons==2 && composed>0)
+			assert(keys==4 && texts==3 && buttons==2 && composed>0 && mouse)
 			assert(a.native.native.window->title()->odinString()=="Skjár")
 			worker:=thread.create(wake)
 			worker.data=&notify
