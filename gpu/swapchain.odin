@@ -44,6 +44,7 @@ supports_swapchain :: proc(
 }
 
 destroy_present_ring :: proc(r: ^Renderer) {
+	r.reserved = false
 	when ODIN_OS == .Linux {
 		if r.surface == 0 {
 			destroy_dmabuf_ring(r)
@@ -173,21 +174,30 @@ create_present_ring :: proc(
 
 acquire_present_slot :: proc(
 	r: ^Renderer,
+	block: bool,
 ) -> (
 	index: u32,
 	ok: bool,
 ) {
+	if r.reserved {
+		r.reserved = false
+		return r.slot, true
+	}
 	when ODIN_OS == .Linux {
-		if r.surface == 0 do return acquire_dmabuf_slot(r)
+		if r.surface == 0 do return acquire_dmabuf_slot(r, block)
 	}
 	res := r.fn.AcquireNextImageKHR(
 		r.device,
 		r.swapchain,
-		max(u64),
+		max(u64) if block else 0,
 		r.acquired[r.frame_index],
 		0,
 		&index,
 	)
+	if !block && (res == .NOT_READY || res == .TIMEOUT) {
+		r.busy = true
+		return 0, false
+	}
 	if res == .ERROR_OUT_OF_DATE_KHR {
 		r.ring_ready, r.win.resized = false, true
 		return 0, false

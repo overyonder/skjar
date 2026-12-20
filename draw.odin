@@ -56,7 +56,8 @@ Context :: struct {
 	quads:              [dynamic]gpu.UI_Quad,
 	scratch:            [dynamic]gpu.UI_Quad,
 	font:               ^Mono_Font,
-	owns_font: bool,
+	owns_font:          bool,
+	window:             ^Window,
 	lines:              [dynamic]string,
 	density:            [2]f32, // device pixels per unit
 	pixel:              [2]f32, // logical size of one pixel
@@ -104,10 +105,10 @@ destroy_context :: proc(ctx: ^Context) {
 	restore_quads(ctx)
 	delete(ctx.quads)
 	delete(ctx.lines)
-    if ctx.owns_font {
-        destroy_mono_font(ctx.font)
-        free(ctx.font)
-    }
+	if ctx.owns_font {
+		destroy_mono_font(ctx.font)
+		free(ctx.font)
+	}
 	headless.destroy_frame(&ctx.frame)
 	ctx^ = {}
 }
@@ -141,38 +142,55 @@ begin_frame :: proc(
 	r: ^gpu.Renderer = nil,
 ) {
 	width, height := platform.buffer_size(win)
-    start_frame(ctx, input, {f32(win.width), f32(win.height)}, {f32(width),f32(height)}, time.tick_now(), win.appearance.scheme == .Light, r)
+	start_frame(
+		ctx,
+		input,
+		{f32(win.width), f32(win.height)},
+		{f32(width), f32(height)},
+		time.tick_now(),
+		win.appearance.scheme == .Light,
+		r,
+	)
 }
 
 // A zero context lazily owns the default face. To share a baked face,
 // pass an initialized context. In both cases destroy_context releases
 // the frame's storage without touching a caller-owned face.
-frame :: proc(ctx: ^Context, size: [2]f32, input: ^Input, now: time.Tick) -> ^Frame {
-    if raw_data(ctx.quads) == nil && raw_data(ctx.scratch) == nil {
-        font := new(Mono_Font)
-        font^ = build_mono_font()
-        init_context(ctx, font)
-        ctx.owns_font = true
-    }
-    if ctx.owns_font && ctx.font.scale != ctx.zoom.scale do delete(bake_mono(ctx.font, ctx.zoom.scale))
-    start_frame(ctx, input, size, size, now, false, nil)
-    return ctx
+frame :: proc(
+	ctx: ^Context,
+	size: [2]f32,
+	input: ^Input,
+	now: time.Tick,
+) -> ^Frame {
+	if raw_data(ctx.quads) == nil &&
+	   raw_data(ctx.scratch) == nil {
+		font := new(Mono_Font)
+		font^ = build_mono_font()
+		init_context(ctx, font)
+		ctx.owns_font = true
+	}
+	if ctx.owns_font && ctx.font.scale != ctx.zoom.scale do delete(bake_mono(ctx.font, ctx.zoom.scale))
+	start_frame(ctx, input, size, size, now, false, nil)
+	return ctx
 }
 
 @(private)
-start_frame :: #force_inline proc(ctx: ^Context, input: ^Input, size, pixels: [2]f32, now: time.Tick, light: bool, r: ^gpu.Renderer) {
-    set_palette(&ctx.theme, light)
-    restore_quads(ctx)
+start_frame :: #force_inline proc(
+	ctx: ^Context,
+	input: ^Input,
+	size, pixels: [2]f32,
+	now: time.Tick,
+	light: bool,
+	r: ^gpu.Renderer,
+) {
+	set_palette(&ctx.theme, light)
+	restore_quads(ctx)
 	clear(&ctx.quads)
 	if r != nil && raw_data(ctx.quads) != nil {
 		if dst := gpu.map_quads(r); dst != nil do borrow_quads(ctx, dst)
 	}
 	clear(&ctx.lines)
-	headless.begin_frame(
-		&ctx.frame,
-		input,
-		size.x, size.y, now,
-	)
+	headless.begin_frame(&ctx.frame, input, size.x, size.y, now)
 	ctx.sequence = 0
 	ctx.motion.sequence += 1
 	ctx.motion.scene = 0

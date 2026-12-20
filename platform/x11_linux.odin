@@ -254,10 +254,8 @@ x11_configure :: proc(win: ^Window, w, h: i32) {
 	if w <= 0 || h <= 0 do return
 	n := &win.native.x11
 	size := [2]u32{u32(w), u32(h)}
-	if win.native.pixels != size {
-		win.native.pixels = size
-		win.resized, win.needs_redraw = true, true
-	}
+	changed := win.native.pixels != size || win.resized
+	win.native.pixels = size
 	win.width = max(
 		1,
 		(size.x * SCALE_UNIT + win.scale / 2) / win.scale,
@@ -266,6 +264,7 @@ x11_configure :: proc(win: ^Window, w, h: i32) {
 		1,
 		(size.y * SCALE_UNIT + win.scale / 2) / win.scale,
 	)
+	if changed do resized(win)
 	outputs := win.native.scaling.outputs[:]
 	if len(outputs) <= 1 {
 		if len(outputs) == 1 do outputs[0].inside = true
@@ -302,6 +301,12 @@ pump_x11 :: proc(win: ^Window, timeout_ms: i32) -> bool {
 		timeout,
 	)
 	if !ok do return false
+	dispatch_x11(win)
+	return true
+}
+
+dispatch_x11 :: proc(win: ^Window) {
+	d := win.native.x11.display
 	for x.Pending(d) != 0 {
 		event: x.XEvent
 		x.NextEvent(d, &event)
@@ -313,7 +318,6 @@ pump_x11 :: proc(win: ^Window, timeout_ms: i32) -> bool {
 		x11_event(win, &event)
 		if win.should_close do break
 	}
-	return true
 }
 
 x11_event :: proc(win: ^Window, e: ^x.XEvent) {
@@ -355,7 +359,8 @@ x11_event :: proc(win: ^Window, e: ^x.XEvent) {
 	case .DestroyNotify:
 		n.window, win.should_close = 0, true
 	case .MapNotify:
-		win.native.minimized, win.needs_redraw = false, true
+		win.native.minimized = false
+		resized(win)
 	case .UnmapNotify:
 		win.native.minimized = true
 	case .ConfigureNotify:
@@ -406,40 +411,34 @@ x11_pointer :: proc(
 		m.y >= 0 &&
 		m.x < i32(win.native.pixels.x) &&
 		m.y < i32(win.native.pixels.y)
-	if e.type != .ButtonPress && e.type != .ButtonRelease do return
+	if e.type != .ButtonPress && e.type != .ButtonRelease {
+		motion_event(win)
+		return
+	}
 	down := e.type == .ButtonPress
+	ctrl := .ControlMask in e.xbutton.state
 	switch e.xbutton.button {
 	case .Button1:
-		if down && !input.mouse_down {
-			input.press_x, input.press_y =
-				input.mouse_x, input.mouse_y
-			input.press_ctrl = .ControlMask in e.xbutton.state
-			input.mouse_pressed = true
-		} else if !down && input.mouse_down {
-			input.release_x, input.release_y =
-				input.mouse_x, input.mouse_y
-			input.mouse_released = true
-		}
-		input.mouse_down = down
+		button_event(win, .Left, down, ctrl)
 	case .Button2:
-		return
+		button_event(win, .Middle, down, ctrl)
 	case .Button3:
-		if down {
-			input.context_x, input.context_y =
-				input.mouse_x, input.mouse_y
-			input.context_pressed = true
-		}
+		button_event(win, .Right, down, ctrl)
 	case .Button4, .Button5:
 		if down {
-			input.ctrl_down = .ControlMask in e.xbutton.state
+			input.ctrl_down = ctrl
 			input.shift_down = .ShiftMask in e.xbutton.state
-			input.scroll_y +=
-				-10 if e.xbutton.button == .Button4 else 10
+			scroll_event(
+				win,
+				{
+					0,
+					-10 if e.xbutton.button == .Button4 else 10,
+				},
+			)
 		}
 	case:
-		// X11 maps a lateral wheel to buttons six and seven.
 		id := int(e.xbutton.button)
-		if down && (id == 6 || id == 7) do input.scroll_x += id == 6 ? -10 : 10
+		if down && (id == 6 || id == 7) do scroll_event(win, {-10 if id == 6 else 10, 0})
 	}
 }
 

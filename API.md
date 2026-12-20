@@ -105,9 +105,9 @@ library := ui.window(&desktop, {
 }) or_return
 
 settings := ui.window(&desktop, {
-    title     = "Settings",
-    size      = {640, 480},
-    resizable = false,
+    title      = "Settings",
+    size       = {640, 480},
+    fixed_size = true,
 }) or_return
 
 for !desktop.quit {
@@ -139,7 +139,7 @@ ui.redraw(library)
 ui.wake(&desktop)
 ```
 
-`redraw` requests a frame for one window. A worker can use `wake` to interrupt the desktop wait when it has a result. With no work pending, `wait` sleeps until an event, a wakeup or the earliest requested deadline. A hidden or minimised window must never force a polling loop.
+`redraw` requests a frame for one window. A worker can use `wake` to interrupt the desktop wait when it has a result. With no work pending, `wait` sleeps until an event, a wakeup or the earliest requested deadline. Hidden and minimised windows sleep until they can draw again. Call `redraw_after(w, delay)` to schedule a draw. Multiple requests keep the earliest deadline. Keep the desktop and its application ID alive at a stable address. Use the opening thread for dispatch and drawing. Join workers before closing the desktop.
 
 ## 4. Platform events and input
 
@@ -150,7 +150,7 @@ if ui.pressed(f, .Escape) do close_menu(app)
 if ui.held(f, .Shift) do extend_selection(app)
 if ui.shortcut(f, {.Ctrl, .S}) do save(app)
 
-mouse := f.input.mouse
+mouse := ui.mouse(f)
 
 if mouse.left.pressed {
     select_at(mouse.position)
@@ -159,11 +159,11 @@ if mouse.left.pressed {
 scroll(app, mouse.scroll.y)
 ```
 
-Applications that need the sequence of changes can read typed events. Each carries its destination and preserves its position in the native event stream.
+Use `ui.open(&desktop, "archivist", events = true)` to collect typed events. The default loop allocates no event log. Read the events after `wait`, before drawing the ready windows. Each carries its destination and preserves its position in the native event stream.
 
 ```odin
 for event in ui.events(&desktop) {
-    switch e in event.data {
+    #partial switch e in event.data {
     case ui.Key_Down:
         handle_key(e.key, e.modifiers)
 
@@ -174,12 +174,12 @@ for event in ui.events(&desktop) {
         import_files(e.paths)
 
     case ui.Close_Request:
-        confirm_close(event.window)
+        if confirm_close(event.window) do ui.close(event.window)
     }
 }
 ```
 
-The snapshot and event stream describe the same input. Reading an event doesn’t apply it again. A window keeps pending input until it can process it. Text and dropped paths are borrowed during event handling. Copy them before handing them to a worker or keeping them beyond that lifetime.
+The snapshot and event stream describe the same input. Reading an event doesn’t apply it again. A window keeps pending input until it can process it. The event slice, text and paths are borrowed until the next `wait` or desktop close. Copy them before handing them to a worker. When logging is enabled, ignoring a close request leaves the window open. Otherwise `wait` handles the request automatically.
 
 Text editing uses native keyboard layouts, Unicode input, composition and clipboard operations. Preserve the order of committed text, key transitions and changes of focus. With `Ka` in a field, typing `i` and pressing Enter must submit `Kai` whether both events arrive together or in separate batches. Reversing the events must submit `Ka`.
 

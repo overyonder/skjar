@@ -30,13 +30,14 @@ Focus_Changed  :: struct {
 Pointer_Moved  :: struct {
 	position: [2]f32,
 }
+Button         :: enum u8 {
+	Left,
+	Right,
+	Middle,
+}
 Pointer_Button :: struct {
 	position: [2]f32,
-	button:   enum {
-		Left,
-		Right,
-		Middle,
-	},
+	button:   Button,
 	down:     bool,
 }
 Scrolled       :: struct {
@@ -150,4 +151,56 @@ character_key :: proc(ch: rune) -> headless.Key {
 		return .Grave
 	}
 	return .None
+}
+
+@(private)
+resized :: proc(win: ^Window) {
+	win.resized, win.needs_redraw = true, true
+	if win.listener != nil do win.listener(win, Resized{{win.width, win.height}, win.scale})
+}
+
+@(private)
+motion_event :: #force_inline proc(win: ^Window) {
+	win.needs_redraw = true
+	if win.listener != nil {
+		i := win.input
+		win.listener(win, Pointer_Moved{{i.mouse_x, i.mouse_y}})
+	}
+}
+
+@(private)
+button_event :: proc(
+	win: ^Window,
+	button: Button,
+	down, ctrl: bool,
+) {
+	i := win.input
+	if i == nil do return
+	if button == .Left {
+		if down && !i.mouse_down {
+			i.press_x, i.press_y = i.mouse_x, i.mouse_y
+			i.press_ctrl, i.mouse_pressed = ctrl, true
+		} else if !down && i.mouse_down {
+			i.release_x, i.release_y = i.mouse_x, i.mouse_y
+			i.mouse_released = true
+		}
+		i.mouse_down = down
+	} else if button == .Right && down {
+		i.context_x, i.context_y = i.mouse_x, i.mouse_y
+		i.context_pressed = true
+	}
+	win.needs_redraw = true
+	if win.listener != nil do win.listener(win, Pointer_Button{{i.mouse_x, i.mouse_y}, button, down})
+}
+
+@(private)
+scroll_event :: #force_inline proc(
+	win: ^Window,
+	delta: [2]f32,
+) {
+	i := win.input
+	i.scroll_x += delta.x
+	i.scroll_y += delta.y
+	win.needs_redraw = true
+	if win.listener != nil do win.listener(win, Scrolled{delta})
 }

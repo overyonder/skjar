@@ -61,6 +61,8 @@ Native_Window :: struct {
 	pointer_id:      u32,
 	keyboard_id:     u32,
 	sync_cb_id:      u32,
+	unmap_cb:        u32,
+	mapped:          bool,
 	pending_w:       u32,
 	pending_h:       u32,
 	xrgb_mod_count:  u32,
@@ -430,11 +432,14 @@ _close_window :: proc(win: ^Window) {
 }
 
 _wake_window :: proc(win: ^Window) {
-	if win == nil || !win.native.can_wake do return
+	if win != nil && win.native.can_wake do signal_fd(win.native.wake_fd)
+}
+
+signal_fd :: proc(fd: linux.Fd) {
 	value := u64(1)
 	for {
 		_, issue := linux.write(
-			win.native.wake_fd,
+			fd,
 			mem.byte_slice(&value, size_of(value)),
 		)
 		if issue == .EINTR do continue
@@ -724,6 +729,7 @@ _present_dmabuf :: proc(
 	) {
 		return false
 	}
+	n.mapped = true
 	return wl_wire_flush(w)
 }
 
@@ -801,6 +807,11 @@ pump_wayland_socket :: proc(
 		return false
 	}
 	if !readable do return true
+	return receive_wayland(win)
+}
+
+receive_wayland :: proc(win: ^Window) -> bool {
+	w := &win.native.wire
 	for {
 		got, received := wl_wire_recv(w, nonblock = true)
 		if !received {
@@ -825,16 +836,26 @@ poll_display :: proc(
 	readable, ok: bool,
 ) {
 	pfd: [3]linux.Poll_Fd
+	count := prepare_display(win, fd, pfd[:])
+	n, perr := linux.poll(pfd[:count], timeout_ms)
+	if perr == .EINTR || n <= 0 do return false, perr == .NONE || perr == .EINTR
+	return service_display(win, pfd[:count])
+}
+
+prepare_display :: proc(
+	win: ^Window,
+	fd: linux.Fd,
+	pfd: []linux.Poll_Fd,
+) -> int {
 	pfd[0] = {
 		fd     = fd,
 		events = {.IN},
 	}
 	count := 1
 	if win.appearance.bus != nil {
-		pfd[1] = win.appearance.fd
+		pfd[count] = win.appearance.fd
 		count += 1
 	}
-	wake := count
 	if win.native.can_wake {
 		pfd[count] = {
 			fd     = win.native.wake_fd,
@@ -842,19 +863,29 @@ poll_display :: proc(
 		}
 		count += 1
 	}
-	n, perr := linux.poll(pfd[:count], timeout_ms)
-	if perr == .EINTR || n <= 0 {
-		return false, perr == .NONE || perr == .EINTR
-	}
+	return count
+}
 
-	if win.appearance.bus != nil && pfd[1].revents != {} do process_appearance(win)
-	if win.native.can_wake && .IN in pfd[wake].revents {
-		value: u64
+drain_fd :: proc(fd: linux.Fd) -> bool {
+	value: u64
+	for {
 		_, problem := linux.read(
-			win.native.wake_fd,
+			fd,
 			mem.byte_slice(&value, size_of(value)),
 		)
-		if problem != .NONE && problem != .EAGAIN && problem != .EINTR do return false, false
+		if problem != .EINTR do return problem == .NONE || problem == .EAGAIN
+	}
+}
+
+service_display :: proc(
+	win: ^Window,
+	pfd: []linux.Poll_Fd,
+) -> (
+	readable, ok: bool,
+) {
+	if win.appearance.bus != nil && pfd[1].revents != {} do process_appearance(win)
+	if win.native.can_wake && .IN in pfd[len(pfd) - 1].revents {
+		if !drain_fd(win.native.wake_fd) do return false, false
 	}
 	revents := pfd[0].revents
 	if (.ERR in revents) ||
@@ -866,7 +897,6 @@ poll_display :: proc(
 	return .IN in revents, true
 }
 
-@(private = "file")
 dispatch_buffered_messages :: proc(win: ^Window) {
 	w := &win.native.wire
 	consumed := 0
@@ -947,6 +977,17 @@ dispatch_event :: proc(
 			win.should_close = true
 		}
 		return
+	}
+
+	if n.unmap_cb != 0 {
+		if obj_id == n.unmap_cb &&
+		   opcode == WL_CALLBACK_EVT_DONE {
+			n.unmap_cb = 0
+			return
+		}
+		// An in-flight configure belongs to the previous mapping.
+		// Acknowledging its serial after unmap is a protocol error.
+		if obj_id == n.xdg_surface_id || (obj_id == n.xdg_toplevel_id && opcode == XDG_TOPLEVEL_EVT_CONFIGURE) do return
 	}
 
 	if obj_id == n.sync_cb_id && n.sync_cb_id != 0 {
@@ -1201,7 +1242,7 @@ handle_xdg_surface_event :: proc(
 		   n.pending_h != win.height {
 			win.width = n.pending_w
 			win.height = n.pending_h
-			win.resized = true
+			resized(win)
 		}
 	}
 	n.pending_w = 0
@@ -1437,7 +1478,7 @@ handle_pointer_event :: proc(
 			inp.mouse_inside = true
 			inp.mouse_x = f32(fx) / 256.0
 			inp.mouse_y = f32(fy) / 256.0
-			win.needs_redraw = true
+			motion_event(win)
 		}
 	case WL_POINTER_EVT_LEAVE:
 		inp.mouse_inside = false
@@ -1450,7 +1491,7 @@ handle_pointer_event :: proc(
 		if ok1 && ok2 {
 			inp.mouse_x = f32(fx) / 256.0
 			inp.mouse_y = f32(fy) / 256.0
-			win.needs_redraw = true
+			motion_event(win)
 		}
 	case WL_POINTER_EVT_BUTTON:
 		_, _ = wl_read_u32(payload, &off) // serial
@@ -1459,26 +1500,14 @@ handle_pointer_event :: proc(
 		state, ok2 := wl_read_u32(payload, &off)
 		if ok1 &&
 		   ok2 &&
-		   btn == EVDEV_BTN_RIGHT &&
-		   state == WL_POINTER_BUTTON_PRESSED {
-			inp.context_x, inp.context_y =
-				inp.mouse_x, inp.mouse_y
-			inp.context_pressed, win.needs_redraw = true, true
-		}
-		if ok1 && ok2 && btn == EVDEV_BTN_LEFT {
-			pressed := state == WL_POINTER_BUTTON_PRESSED
-			if pressed && !inp.mouse_down {
-				inp.press_x, inp.press_y =
-					inp.mouse_x, inp.mouse_y
-				inp.press_ctrl = inp.ctrl_down
-				inp.mouse_pressed = true
-			} else if !pressed && inp.mouse_down {
-				inp.release_x, inp.release_y =
-					inp.mouse_x, inp.mouse_y
-				inp.mouse_released = true
-			}
-			inp.mouse_down = pressed
-			win.needs_redraw = true
+		   btn >= EVDEV_BTN_LEFT &&
+		   btn <= EVDEV_BTN_LEFT + 2 {
+			button_event(
+				win,
+				Button(btn - EVDEV_BTN_LEFT),
+				state == WL_POINTER_BUTTON_PRESSED,
+				inp.ctrl_down,
+			)
 		}
 	case WL_POINTER_EVT_AXIS_SOURCE:
 		source, ok := wl_read_u32(payload, &off)
@@ -1488,13 +1517,11 @@ handle_pointer_event :: proc(
 		axis, ok1 := wl_read_u32(payload, &off)
 		val, ok2 := wl_read_i32(payload, &off)
 		if ok1 && ok2 && axis == WL_POINTER_AXIS_HORIZONTAL {
-			inp.scroll_x += f32(val) / 256.0
-			win.needs_redraw = true
+			scroll_event(win, {f32(val) / 256.0, 0})
 		} else if ok1 &&
 		   ok2 &&
 		   axis == WL_POINTER_AXIS_VERTICAL {
-			inp.scroll_y += f32(val) / 256.0
-			win.needs_redraw = true
+			scroll_event(win, {0, f32(val) / 256.0})
 		}
 	}
 }

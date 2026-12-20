@@ -1067,6 +1067,7 @@ wait_slot_ready :: proc(
 @(private)
 acquire_dmabuf_slot :: proc(
 	r: ^Renderer,
+	block: bool,
 ) -> (
 	idx: u32,
 	ok: bool,
@@ -1078,6 +1079,10 @@ acquire_dmabuf_slot :: proc(
 				r.ring_cursor = (cand + 1) % RING_BUFFERS
 				return cand, true
 			}
+		}
+		if !block {
+			r.busy = true
+			return 0, false
 		}
 		cand := r.ring_cursor
 		if !wait_slot_ready(r.drm_fd, &r.slots[cand]) {
@@ -1102,11 +1107,22 @@ acquire_dmabuf_slot :: proc(
 							events = {.OUT},
 						},
 					}
-					_, _ = linux.poll(pfd[:], -1)
+					n_ready, issue := linux.poll(
+						pfd[:],
+						-1 if block else 0,
+					)
+					if issue == .EINTR do continue
+					if issue != .NONE do return 0, false
+					if n_ready == 0 do continue
+					if .OUT not_in pfd[0].revents do return 0, false
 				}
 				r.ring_cursor = (cand + 1) % RING_BUFFERS
 				return cand, true
 			}
+		}
+		if !block {
+			r.busy = true
+			return 0, false
 		}
 		if !platform.wait_events(r.win, nil, 16) {
 			return 0, false

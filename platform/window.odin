@@ -3,6 +3,7 @@
 package platform
 
 import "../headless"
+import "core:strings"
 
 // ==============================================================
 // Platform constants and error types
@@ -80,21 +81,24 @@ Presentation :: struct {
 OS-agnostic window state owning private native protocol state.
 */
 Window :: struct {
-	app_id:        cstring,       // Borrowed until close_window
-	focused:       bool,          // Compositor keyboard focus
-	appearance:    Appearance,    // Desktop theme preference
-	timing:        Presentation,  // Wayland feedback in frame measurements
-	native:        Native_Window, // OS-specific private state
-	input:         ^headless.Input,
-	input_storage: headless.Input_Buffer,
-	listener:      Listener,
-	owner:         rawptr,
-	width:         u32, // logical surface dimensions
-	height:        u32,
-	scale:         u32,  // pixels per SCALE_UNIT logical units
-	resized:       bool, // dimensions or scale changed
-	needs_redraw:  bool, // compositor needs a frame
-	should_close:  bool, // close requested by WM
+	app_id:             cstring,       // Borrowed until close_window
+	focused:            bool,          // Compositor keyboard focus
+	appearance:         Appearance,    // Desktop theme preference
+	timing:             Presentation,  // Wayland feedback in frame measurements
+	native:             Native_Window, // OS-specific private state
+	input:              ^headless.Input,
+	input_storage:      headless.Input_Buffer,
+	listener:           Listener,
+	owner:              rawptr,
+	caption:            cstring,
+	fixed_size:         [2]u32,
+	hidden, fullscreen: bool,
+	width:              u32, // logical surface dimensions
+	height:             u32,
+	scale:              u32,  // pixels per SCALE_UNIT logical units
+	resized:            bool, // dimensions or scale changed
+	needs_redraw:       bool, // compositor needs a frame
+	should_close:       bool, // close requested by WM
 }
 
 // Signal after publishing work. The owner joins all producers before
@@ -148,7 +152,10 @@ open_window :: proc(
 	height: u32,
 ) -> Window_Error {
 	err := _open_window(win, title, app_id, width, height)
-	if err == .None do win.app_id = app_id
+	if err == .None {
+		win.app_id = app_id
+		win.caption = strings.clone_to_cstring(string(title))
+	}
 	return err
 }
 
@@ -159,6 +166,8 @@ close_window :: proc(win: ^Window) {
 	headless.destroy_input_buffer(&win.input_storage)
 	win.listener, win.input = nil, nil
 	_close_window(win)
+	delete(win.caption)
+	win.caption = nil
 }
 
 /*
@@ -191,4 +200,36 @@ wait_events :: proc(
 	if input != nil do win.input = input
 	defer win.input = previous
 	return _wait_events(win, timeout_ms)
+}
+
+configured :: #force_inline proc(win: ^Window) -> bool {
+	when ODIN_OS == .Linux do return win.native.x11.display != nil || win.native.configured
+	else do return true
+}
+
+set_title :: proc(win: ^Window, title: string) {
+	if title == string(win.caption) do return
+	previous := win.caption
+	win.caption = strings.clone_to_cstring(title)
+	delete(previous)
+	_set_title(win)
+}
+
+set_fullscreen :: proc(win: ^Window, on: bool) {
+	if win.fullscreen == on do return
+	win.fullscreen = on
+	_set_fullscreen(win)
+	win.needs_redraw = true
+}
+
+fix_size :: proc(win: ^Window) {
+	win.fixed_size = {win.width, win.height}
+	_fix_size(win)
+}
+
+set_visible :: proc(win: ^Window, visible: bool) {
+	if win.hidden != visible do return
+	win.hidden = !visible
+	_set_visible(win)
+	if visible do win.needs_redraw = true
 }

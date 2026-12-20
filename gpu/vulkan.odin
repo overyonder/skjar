@@ -80,6 +80,8 @@ Renderer :: struct {
 	validation_on:    bool,
 	explicit_sync:    bool,
 	ring_ready:       bool,
+	reserved, busy:   bool,
+	slot:             u32,
 }
 
 // ==============================================================
@@ -313,12 +315,27 @@ wait_frame :: #force_inline proc(
 	)
 }
 
+// Multiplexed windows reserve both a completed buffer and an image
+// without waiting for a slower window's presentation queue. A single
+// window keeps the direct path and can overlap CPU work with the GPU.
+try_frame :: proc(r: ^Renderer) -> (available, ok: bool) {
+	if r.reserved do return true, true
+	if r.win.native.minimized || !r.ring_ready do return false, true
+	fence := &r.in_flight_fences[r.frame_index]
+	result := r.fn.WaitForFences(r.device, 1, fence, true, 0)
+	if result == .TIMEOUT do return false, true
+	if result != .SUCCESS do return false, false
+	r.busy = false
+	r.slot, r.reserved = acquire_present_slot(r, false)
+	return r.reserved, r.reserved || r.busy || r.win.resized
+}
+
 // Borrow the mapped quad buffer only if the previous submission is done.
 // A busy slot can keep rendering while the CPU builds its next frame.
 map_quads :: proc(r: ^Renderer) -> []UI_Quad {
 	i := r.frame_index
 	if !r.ring_ready do return nil
-	if !wait_frame(r, i, 0) do return nil
+	if !r.reserved && !wait_frame(r, i, 0) do return nil
 	// Keep one overflow slot so draw_frame can reject an oversized frame.
 	return slice.from_ptr(
 		cast(^UI_Quad)r.quad_bufs[i].mapped,
@@ -362,7 +379,7 @@ draw_frame :: proc(
 		}
 	}
 
-	slot_idx, slot_ok := acquire_present_slot(r)
+	slot_idx, slot_ok := acquire_present_slot(r, true)
 	if !slot_ok {
 		if r.win.resized do return .Recreated
 		return .Error
