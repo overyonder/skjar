@@ -1,5 +1,6 @@
 package skjar
 
+import "core:math"
 import "core:strconv"
 import "core:time"
 import "headless"
@@ -17,6 +18,55 @@ fade_in :: proc(
 	return u8(255 * (1 - t * t))
 }
 
+// Stored pan is relative to the centre. Scroll targets measure from the
+// top left, while drawing follows the displayed thumbs during animation.
+// A facing spread keeps the gap between pages at a fixed screen width.
+@(private)
+viewer_region :: proc(
+	ctx: ^Context,
+	r: headless.Rect,
+	g: ^headless.Pan,
+	width, height: f32,
+	gap: f32 = 0,
+	start_top := false,
+) -> (view, region: headless.Rect) {
+	if g.zoom <= 0 do g.zoom = 1
+	before := g.zoom
+	w, h := width * before + gap, height * before
+	view = headless.scroll_view(r, int(w), int(h))
+	input := ctx.input
+	wheel := input.scroll_y
+	defer input.scroll_y = wheel
+	// A mouse wheel over the image zooms about the pointer. Trackpads,
+	// Shift+wheel and the scrollbar gutters scroll the page.
+	over, _ := headless.hit_rect(ctx, view.x, view.y, view.w, view.h)
+	zoom := over && !input.direct_scroll && !input.shift_down && input.scroll_x == 0
+	headless.pan_gesture(ctx, g, view, zoom)
+	if zoom do input.scroll_y = 0
+	if before != g.zoom {
+		w, h = width * g.zoom + gap, height * g.zoom
+		next := headless.scroll_view(r, int(w), int(h))
+		g.dx += (view.w - next.w) * 0.5
+		g.dy += (view.h - next.h) * 0.5
+		view = next
+	}
+	p := &g.pane
+	cx := f32(max(0, int(w) - int(view.w))) * 0.5
+	cy := f32(max(0, int(h) - int(view.h))) * 0.5
+	if start_top && !p.vertical.ready && g.dy == 0 && g.zoom == 1 do g.dy = cy
+	p.x, p.y = int(math.round(cx - g.dx)), int(math.round(cy - g.dy))
+	x, y: int
+	view, x, y = scroll_pane(ctx, p, r, int(w), int(h))
+	g.dx, g.dy = cx - f32(p.x), cy - f32(p.y)
+	region = {
+		view.x + max(0, (view.w - w) / 2) - f32(x),
+		view.y + max(0, (view.h - h) / 2) - f32(y),
+		w,
+		h,
+	}
+	return
+}
+
 image_viewer :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
@@ -29,8 +79,8 @@ image_viewer :: proc(
 	w, h := image.w, image.h
 	if turns & 1 != 0 do w, h = h, w
 	scale := min(r.w / w, r.h / h)
-	a := headless.viewport(ctx, pan, r, w * scale, h * scale)
-	headless.push_clip(ctx, r.x, r.y, r.w, r.h)
+	view, a := viewer_region(ctx, r, pan, w * scale, h * scale)
+	headless.push_clip(ctx, view.x, view.y, view.w, view.h)
 	push_image(ctx, image, a.x, a.y, a.w, a.h, turns, opacity)
 	headless.pop_clip(ctx)
 	return true
@@ -127,17 +177,15 @@ page_spread :: proc(
 	b :=
 		len(pages) == 2 ? page_aspect(pages[1].image, turns) : 0
 	height := (r.w - gap) / (a + b)
-	if !fit_width do height = min(height, r.h)
-	if fit_width && pan.dy == 0 && pan.zoom == 1 && height > r.h && !pan.panning do pan.dy = (height - r.h) / 2
-	region := headless.viewport(
-		ctx,
-		pan,
-		r,
-		height * (a + b),
-		height,
-	)
-	left := region.x - gap / 2
-	headless.push_clip(ctx, r.x, r.y, r.w, r.h)
+	if !fit_width {
+		height = min(height, r.h)
+	} else if height > r.h {
+		// Fit to the usable width once the vertical track is present.
+		height = max(r.h, (r.w - gap - SCROLL_W) / (a + b))
+	}
+	view, region := viewer_region(ctx, r, pan, height * (a + b), height, gap, fit_width)
+	left := region.x
+	headless.push_clip(ctx, view.x, view.y, view.w, view.h)
 	defer headless.pop_clip(ctx)
 	for page, i in pages {
 		w := (i == 0 ? a : b) * region.h
@@ -163,7 +211,7 @@ page_spread :: proc(
 		} else {
 			label(
 				ctx,
-				{left, r.y, w, r.h},
+				{left, view.y, w, view.h},
 				page.placeholder,
 				ctx.theme.palette[.Secondary],
 				font,

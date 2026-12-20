@@ -532,7 +532,9 @@ scroll_rows :: proc(
 
 // The header owns all widths. Rows only read the resulting spans.
 // Column IDs are consecutive, starting at zero. Offsets belong to
-// the caller and are written only on reset or release.
+// the caller and are written only on reset or release. For a scrolling
+// table, pass the full width, the narrower viewport and the displayed
+// pixel offset. The first column and its resize handle stay pinned.
 columns :: proc(
 	ctx: ^Context,
 	drag: ^headless.Column_Drag,
@@ -544,6 +546,8 @@ columns :: proc(
 	pager: f32,
 	base: int = 0,
 	right_offsets := false,
+	viewport: f32 = 0,
+	scroll_x: int = 0,
 ) -> (
 	cols: headless.Columns(C),
 	over, changed: bool,
@@ -580,6 +584,7 @@ columns :: proc(
 	}
 	// Resolve a shared edge as each new column starts. Offsets
 	// can belong to either neighbour when a column disappears.
+	scrolling := viewport > 0 && viewport < width
 	previous := pin
 	cols.x[pin] = x
 	unit := sum > 0 ? room / sum : 0
@@ -594,19 +599,28 @@ columns :: proc(
 		want := math.round(natural)
 		lo := min(end, left + scale * floor[previous])
 		hi := end - scale * reserve
+		if scrolling && previous == pin do hi = min(hi, x + max(floor[pin], viewport * 0.6))
 		edge := clamp(want, lo, max(lo, hi))
 		if drag != nil {
+			shift: f32
+			if scrolling && previous != pin {
+				shift = f32(scroll_x)
+				fixed := cols.width[pin]
+				headless.push_clip(ctx, x + fixed, y, viewport - fixed, 40)
+			}
+			defer if scrolling && previous != pin do headless.pop_clip(ctx)
 			hot, moved: bool
 			edge, hot, moved = column_edge(
 				ctx,
 				drag,
 				base + index,
 				&offsets[index],
-				want,
-				lo,
-				hi,
+				want - shift,
+				lo - shift,
+				hi - shift,
 				y,
 			)
+			edge += shift
 			over |= hot
 			changed |= moved
 		}
@@ -617,6 +631,9 @@ columns :: proc(
 		previous = col
 	}
 	cols.width[previous] = max(0, end - cols.x[previous])
+	if scrolling {
+		for col in visible do cols.x[col] -= f32(scroll_x)
+	}
 	return
 }
 
