@@ -57,6 +57,49 @@ ease_out :: #force_inline proc(value: f32) -> f32 {
 	return 1 - x * x * x
 }
 
+// An independent scalar transition. Its initial value defaults to zero.
+// A new target starts at the current point, including between draws.
+Tween :: struct {
+	value:    f32,
+	from:     f32,
+	target:   f32,
+	start:    time.Tick,
+	duration: time.Duration,
+}
+
+animate :: proc(
+	f: ^Frame,
+	t: ^Tween,
+	target: f32,
+	duration: time.Duration,
+) -> f32 {
+	if f.reduced_motion || duration <= 0 {
+		t^ = {
+			value  = target,
+			target = target,
+		}
+		return target
+	}
+	if t.duration > 0 {
+		elapsed := time.tick_diff(t.start, f.now)
+		if elapsed >= t.duration {
+			t.value, t.duration = t.target, 0
+		} else {
+			t.value =
+				t.from +
+				(t.target - t.from) *
+					ease_out(f32(elapsed) / f32(t.duration))
+		}
+	}
+	if t.target != target ||
+	   (t.duration == 0 && t.value != target) {
+		t.from, t.target, t.start = t.value, target, f.now
+		t.duration = duration if t.value != target else 0
+	}
+	if t.duration > 0 do f.animating = true
+	return t.value
+}
+
 reaction :: proc(
 	ctx: ^Context,
 	x, y: f32,

@@ -35,6 +35,7 @@ sheet_complete :: proc "c" (
 	}
 	r.chosen = response == NS.ModalResponseOK
 	r.ready = true
+	r.window.needs_redraw = true
 	wake_window(r.window)
 }
 

@@ -32,6 +32,9 @@ Buffer_Track :: struct {
 Native_Window :: struct {
 	wire:            Wl_Wire,
 	x11:             X11_Window,
+	queue:           ^Paste_Queue,
+	transfer:        Wayland_Transfer,
+	ime:             Wayland_IME,
 	pixels:          [2]u32,
 	minimized:       bool,
 	wake_fd:         linux.Fd,
@@ -186,6 +189,27 @@ _open_window :: proc(
 		return .Missing_Protocol
 	}
 
+	if n.seat_id != 0 {
+		if t := &n.transfer; t.manager != 0 {
+			t.device = wl_alloc_id(w)
+			wl_send_words(
+				w,
+				t.manager,
+				1,
+				[]u32{t.device, n.seat_id},
+			)
+		}
+		if n.ime.manager != 0 {
+			n.ime.id = wl_alloc_id(w)
+			wl_send_words(
+				w,
+				n.ime.manager,
+				1,
+				[]u32{n.ime.id, n.seat_id},
+			)
+		}
+	}
+
 	// Second roundtrip collects seat capabilities and v3 dmabuf
 	// modifier events emitted right after binding globals.
 	if !wayland_roundtrip(win) {
@@ -309,6 +333,7 @@ _close_window :: proc(win: ^Window) {
 	n := &win.native
 	w := &n.wire
 
+	close_transfers(n)
 	release_marquee(n)
 	if n.x11.display != nil do close_x11(n)
 	if w.sock >= 0 && !w.errored {
@@ -835,9 +860,10 @@ poll_display :: proc(
 ) -> (
 	readable, ok: bool,
 ) {
-	pfd: [3]linux.Poll_Fd
+	pfd: [DISPLAY_FDS]linux.Poll_Fd
+	timeout := paste_timeout(win, timeout_ms)
 	count := prepare_display(win, fd, pfd[:])
-	n, perr := linux.poll(pfd[:count], timeout_ms)
+	n, perr := linux.poll(pfd[:count], timeout)
 	if perr == .EINTR || n <= 0 do return false, perr == .NONE || perr == .EINTR
 	return service_display(win, pfd[:count])
 }
@@ -856,6 +882,7 @@ prepare_display :: proc(
 		pfd[count] = win.appearance.fd
 		count += 1
 	}
+	count += prepare_pipes(win, pfd[count:])
 	if win.native.can_wake {
 		pfd[count] = {
 			fd     = win.native.wake_fd,
@@ -883,11 +910,13 @@ service_display :: proc(
 ) -> (
 	readable, ok: bool,
 ) {
-	if win.appearance.bus != nil && pfd[1].revents != {} do process_appearance(win)
+	has_bus := win.appearance.bus != nil
+	if has_bus && pfd[1].revents != {} do process_appearance(win)
 	if win.native.can_wake && .IN in pfd[len(pfd) - 1].revents {
 		if !drain_fd(win.native.wake_fd) do return false, false
 		win.needs_redraw |= win.redraw_on_wake
 	}
+	if len(win.native.transfer.pipes) > 0 do service_pipes(win, pfd[1 + int(has_bus):])
 	revents := pfd[0].revents
 	if (.ERR in revents) ||
 	   (.HUP in revents) ||
@@ -1051,6 +1080,11 @@ dispatch_event :: proc(
 		handle_keyboard_event(win, opcode, payload)
 		return
 	}
+	if obj_id == n.ime.id && n.ime.id != 0 {
+		text_input_event(win, opcode, payload)
+		return
+	}
+	if n.transfer.device != 0 && transfer_event(win, obj_id, opcode, payload) do return
 	if n.marquee.shell != 0 && marquee_event(win, obj_id, opcode, payload) do return
 	if opcode <= WL_OUTPUT_EVT_NAME &&
 	   len(n.scaling.outputs) > 0 {
@@ -1204,6 +1238,27 @@ handle_registry_event :: proc(
 			iface,
 			v,
 			n.syncobj_mgr_id,
+		)
+	case "wl_data_device_manager":
+		t := &n.transfer
+		t.manager, t.version = wl_alloc_id(w), min(3, ver)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			t.version,
+			t.manager,
+		)
+	case "zwp_text_input_manager_v3":
+		n.ime.manager = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			1,
+			n.ime.manager,
 		)
 	case "wl_seat":
 		if n.seat_id == 0 {
@@ -1495,7 +1550,10 @@ handle_pointer_event :: proc(
 			motion_event(win)
 		}
 	case WL_POINTER_EVT_BUTTON:
-		_, _ = wl_read_u32(payload, &off) // serial
+		win.native.transfer.serial, _ = wl_read_u32(
+			payload,
+			&off,
+		)                                 // serial
 		_, _ = wl_read_u32(payload, &off) // time
 		btn, ok1 := wl_read_u32(payload, &off)
 		state, ok2 := wl_read_u32(payload, &off)
@@ -1567,7 +1625,7 @@ handle_keyboard_event :: proc(
 		keyboard_focus(win, true)
 	case WL_KEYBOARD_EVT_LEAVE:
 		keyboard_focus(win, false)
-		if n.keyboard.compose != nil do compose_state_reset(n.keyboard.compose)
+		reset_compose(win)
 	case WL_KEYBOARD_EVT_MODIFIERS:
 		_, _ = wl_read_u32(payload, &off)
 		depressed, a := wl_read_u32(payload, &off)
@@ -1617,7 +1675,7 @@ handle_keyboard_event :: proc(
 				0
 		}
 	case WL_KEYBOARD_EVT_KEY:
-		_, _ = wl_read_u32(payload, &off)
+		n.transfer.serial, _ = wl_read_u32(payload, &off)
 		_, _ = wl_read_u32(payload, &off)
 		code, a := wl_read_u32(payload, &off)
 		state, b := wl_read_u32(payload, &off)

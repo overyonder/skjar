@@ -175,7 +175,9 @@ text_area :: proc(
 	)
 	view := headless.inset(r, 6, 6)
 	if area.focus &&
-	   (input.key_count > 0 || input.text_len > 0) {
+	   (input.key_count > 0 ||
+			   input.text_len > 0 ||
+			   input.committed) {
 		vertical_caret(
 			area,
 			text,
@@ -201,6 +203,9 @@ text_area :: proc(
 			max(0, min(y + stride - int(view.h), y)),
 			y,
 		)
+	}
+	when ODIN_OS == .Linux {
+		if area.focus && !read_only do ctx.text_target = uintptr(c)
 	}
 	v := rows(ctx, &area.list, view, len(area.starts), stride)
 	body := v.area

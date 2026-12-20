@@ -5,12 +5,14 @@ import "../headless"
 import "core:c/libc"
 import "core:sync"
 import "core:sys/linux"
+import "core:unicode/utf8"
 import x "vendor:x11/xlib"
 
 // Wayland supplies an XKB map for the seat. Keep the layout, groups,
 // modifier state and compose sequence with the owning connection.
 Keyboard :: struct {
 	state, compose: rawptr,
+	preview:        [dynamic]u8,
 }
 
 foreign import xkb "system:xkbcommon"
@@ -24,6 +26,7 @@ foreign xkb {
 	state_unref                   :: proc(state: rawptr) ---
 	state_update_mask             :: proc(state: rawptr, depressed, latched, locked, down_group, latch_group, group: u32) -> u32 ---
 	state_mod_name_is_active      :: proc(state: rawptr, name: cstring, mask: u32) -> i32 ---
+	keysym_to_utf32               :: proc(sym: u32) -> u32 ---
 	state_key_get_one_sym         :: proc(state: rawptr, key: u32) -> u32 ---
 	state_key_get_utf8            :: proc(state: rawptr, key: u32, buf: [^]u8, size: uint) -> i32 ---
 	compose_table_new_from_locale :: proc(ctx: rawptr, name: cstring, flags: u32) -> rawptr ---
@@ -39,6 +42,7 @@ foreign xkb {
 close_keyboard :: proc(k: ^Keyboard) {
 	if k.compose != nil do compose_state_unref(k.compose)
 	if k.state != nil do state_unref(k.state)
+	delete(k.preview)
 	k^ = {}
 }
 
@@ -145,8 +149,9 @@ desktop_key :: proc(
 	down: bool,
 ) -> bool {
 	key := layout_key(sym)
-	key_event(win, key, down)
 	i := win.input
+	if down && key == .V && i != nil && (i.ctrl_down || i.command_down) && !i.alt_down do request_paste(win)
+	key_event(win, key, down)
 	if !down || i == nil do return false
 	if i.ctrl_down {
 		#partial switch key {
@@ -162,6 +167,44 @@ desktop_key :: proc(
 	return !i.command_down
 }
 
+// When no input method takes a key, XKB can still compose it locally.
+// Dead symbols have no Unicode value until the next key is pressed.
+preview_key :: proc(win: ^Window, sym: u32) {
+	if win.listener == nil do return
+	accents := [?]rune {
+		'\u0060',
+		'´',
+		'^',
+		'~',
+		'¯',
+		'˘',
+		'˙',
+		'¨',
+		'˚',
+		'˝',
+		'ˇ',
+		'¸',
+		'˛',
+	}
+	ch := rune(keysym_to_utf32(sym))
+	first := u32(x.KeySym.XK_dead_grave)
+	if sym >= first && sym - first < len(accents) do ch = accents[sym - first]
+	if ch < 32 || ch == 127 do return
+	buf := &win.native.keyboard.preview
+	bytes, count := utf8.encode_rune(ch)
+	append(buf, ..bytes[:count])
+	composition(win, string(buf^[:]))
+}
+
+reset_compose :: proc(win: ^Window) {
+	k := &win.native.keyboard
+	if k.compose != nil do compose_state_reset(k.compose)
+	if len(k.preview) > 0 {
+		clear(&k.preview)
+		composition(win, "")
+	}
+}
+
 wayland_key :: proc(win: ^Window, code: u32, down: bool) {
 	k := &win.native.keyboard
 	if k.state == nil do return
@@ -174,18 +217,19 @@ wayland_key :: proc(win: ^Window, code: u32, down: bool) {
 	   compose_state_feed(k.compose, sym) == 1 {
 		switch compose_state_get_status(k.compose) {
 		case 1:
-			return // composing
+			preview_key(win, sym)
+			return
 		case 2:
 			n := compose_state_get_utf8(
 				k.compose,
 				raw_data(bytes[:]),
 				len(bytes),
 			)
-			compose_state_reset(k.compose)
+			reset_compose(win)
 			if n > 0 && n < len(bytes) do commit_text(win, string(bytes[:n]))
 			return
 		case 3:
-			compose_state_reset(k.compose)
+			reset_compose(win)
 			return
 		}
 	}

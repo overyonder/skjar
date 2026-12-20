@@ -170,6 +170,9 @@ for event in ui.events(&desktop) {
     case ui.Text_Input:
         insert_text(e.text)
 
+    case ui.Composition:
+        show_preedit(e.text) // "" clears the preedit
+
     case ui.Files_Dropped:
         import_files(e.paths)
 
@@ -182,6 +185,14 @@ for event in ui.events(&desktop) {
 The snapshot and event stream describe the same input. Reading an event doesn’t apply it again. A window keeps pending input until it can process it. The event slice, text and paths are borrowed until the next `wait` or desktop close. Copy them before handing them to a worker. When logging is enabled, ignoring a close request leaves the window open. Otherwise `wait` handles the request automatically.
 
 Text editing uses native keyboard layouts, Unicode input, composition and clipboard operations. Preserve the order of committed text, key transitions and changes of focus. With `Ka` in a field, typing `i` and pressing Enter must submit `Kai` whether both events arrive together or in separate batches. Reversing the events must submit `Ka`.
+
+Focused fields handle and consume `Ctrl` or `Cmd` with `C`, `X` and `V` (without `Alt`). `.Read_Only` allows copy only. `.Password` blocks copy and cut. Single-line fields paste up to the first `\r` or `\n`. Cut deletes the selection only if writing to the native clipboard succeeds.
+
+| Linux clipboard | Limit |
+|---|---|
+| Wait for another client, with later edits queued | 2 seconds |
+| UTF-8 per transfer | 16 MiB, or the X11 server’s smaller request limit on copy |
+| Selection ownership | Until the window closes or another client takes ownership |
 
 When a focused field consumes Enter, the same press cannot also activate a default button or an application shortcut.
 
@@ -271,7 +282,7 @@ The application supplies a stable data ID. Focus and selection follow the record
 | Tooltips | `ui.tooltip(f, "Launch the selected game")` |
 | Dialogs | `ui.confirm(f, &dialog, "Delete game?")` |
 | File pickers | `ui.choose_folder(window, &request)` |
-| Animation | `ui.animate(f, &motion, target, duration)` |
+| Animation | `ui.animate(f, &tween, target, duration)` |
 | Focus | `ui.focus(f, Search_Field)` |
 | Scheduling | `ui.redraw_after(window, duration)` |
 | Custom drawing | `ui.line(f, a, b, .Border, width = 2)` |
@@ -280,6 +291,42 @@ The application supplies a stable data ID. Focus and selection follow the record
 Themes and drawing use typed values. Dialogs, file requests and motion keep their state in caller-owned storage. Animation schedules the next redraw only while active. A headless frame accepts explicit size, input and time so the same control logic can run deterministically without a native window or GPU.
 
 Keep direct access to the renderer, mapped quad buffers, font baking, image streaming and platform facilities. Backend-specific implementation details stay private.
+
+### File pickers
+
+Use `ui.choose_folder(w, &app.picker, dir = "")`, `ui.choose_file(w, &app.picker, dir = "")` or `ui.save_file(w, &app.picker, suggested, dir = "")`. Each returns `""` on success or an error message if the picker can’t open.
+
+Keep `File_Request` at a stable address until `ui.finish` returns `done == true`, you call `ui.cancel(&app.picker)` or the owning window closes. A window permits one open picker at a time.
+
+```odin
+// App field — picker: ui.File_Request
+w := f.window
+
+if ui.button(&c, "Open folder") {
+    if issue := ui.choose_folder(w, &app.picker, app.last_dir); issue != "" {
+        app.status = issue
+    }
+}
+
+if done, path, issue := ui.finish(&app.picker); done {
+    if issue != "" {
+        app.status = issue
+    } else if path != "" {
+        set_folder(app, strings.clone(path))
+    }
+}
+```
+
+Completion wakes the owning window. `path == ""` with `issue == ""` means the user cancelled. Skjár allocates the path in `context.temp_allocator`. Copy it if it must outlive the frame.
+
+### Animation
+
+Keep a `ui.Tween` in application state (starting at `0` when zero-initialised) and call `ui.animate(f, &tween, target, duration)` each draw.
+
+```odin
+// App field — opacity: ui.Tween
+alpha := ui.animate(f, &app.opacity, app.open ? 1 : 0, 150 * time.Millisecond)
+```
 
 ## The performance contract
 

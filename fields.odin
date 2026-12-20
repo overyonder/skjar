@@ -217,6 +217,9 @@ entry_content :: proc(
 		)
 	}
 	if focus {
+		when ODIN_OS == .Linux {
+			if kind != .Read_Only do ctx.text_target, ctx.text_password = uintptr(c), mask
+		}
 		d := headless.drag(ctx, r, &c.dragging)
 		if d.active {
 			if !d.started && d.x < r.x && first > 0 {

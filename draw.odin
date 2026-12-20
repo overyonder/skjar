@@ -58,6 +58,8 @@ Context :: struct {
 	font:               ^Mono_Font,
 	owns_font:          bool,
 	window:             ^Window,
+	text_target:        uintptr,
+	text_password:      bool,
 	controller:         ^Controller,
 	lines:              [dynamic]string,
 	density:            [2]f32, // device pixels per unit
@@ -194,6 +196,7 @@ start_frame :: #force_inline proc(
 	clear(&ctx.lines)
 	headless.begin_frame(&ctx.frame, input, size.x, size.y, now)
 	ctx.sequence = 0
+	when ODIN_OS == .Linux do ctx.text_target, ctx.text_password = 0, false
 	ctx.motion.sequence += 1
 	ctx.motion.scene = 0
 	ctx.density = {pixels.x / ctx.width, pixels.y / ctx.height}
@@ -212,6 +215,9 @@ end_frame :: proc(
 	quads: []gpu.UI_Quad,
 	clips: []headless.Rect,
 ) {
+	when ODIN_OS == .Linux {
+		if renderer.win != nil do platform.text_input(renderer.win, ctx.text_target, ctx.text_password)
+	}
 	renderer.clear_color = ctx.theme.clear
 	quads = ctx.quads[:]
 	restore_quads(ctx)

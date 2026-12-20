@@ -295,6 +295,16 @@ window_proc :: proc "system" (
 			win.needs_redraw = true
 		}
 		return 0
+	case w.WM_DROPFILES:
+		drop_files(win, w.HDROP(uintptr(wp)))
+		return 0
+	case w.WM_IME_COMPOSITION:
+		ime_preedit(win, lp)
+	case w.WM_IME_ENDCOMPOSITION:
+		if win.listener != nil {
+			win.listener(win, Composition{""})
+			win.needs_redraw = true
+		}
 	case w.WM_UNICHAR:
 		if wp == 0xffff do return 1
 		commit_rune(win, rune(wp))

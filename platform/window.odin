@@ -3,6 +3,7 @@
 package platform
 
 import "../headless"
+import "base:runtime"
 import "core:strings"
 
 // ==============================================================
@@ -90,6 +91,7 @@ Window :: struct {
 	native:             Native_Window, // OS-specific private state
 	input:              ^headless.Input,
 	input_storage:      headless.Input_Buffer,
+	paste:              [dynamic]u8,
 	listener:           Listener,
 	owner:              rawptr,
 	caption:            cstring,
@@ -157,6 +159,12 @@ open_window :: proc(
 	err := _open_window(win, title, app_id, width, height)
 	if err == .None {
 		win.app_id = app_id
+		win.paste.allocator = runtime.heap_allocator()
+		win.input_storage.clipboard = {
+			win,
+			read_clipboard,
+			write_clipboard,
+		}
 		win.caption = strings.clone_to_cstring(string(title))
 	}
 	return err
@@ -167,6 +175,7 @@ Releases the native window resources. Must run after `gpu.destroy_renderer`.
 */
 close_window :: proc(win: ^Window) {
 	headless.destroy_input_buffer(&win.input_storage)
+	delete(win.paste)
 	win.listener, win.input = nil, nil
 	_close_window(win)
 	delete(win.caption)
@@ -183,7 +192,7 @@ poll_events :: proc(
 	input: ^headless.Input = nil,
 ) -> bool {
 	previous := win.input
-	if input != nil do win.input = input
+	if input != nil do bind_input(win, input)
 	defer win.input = previous
 	return _poll_events(win)
 }
@@ -200,7 +209,7 @@ wait_events :: proc(
 	timeout_ms: i32 = -1,
 ) -> bool {
 	previous := win.input
-	if input != nil do win.input = input
+	if input != nil do bind_input(win, input)
 	defer win.input = previous
 	return _wait_events(win, timeout_ms)
 }

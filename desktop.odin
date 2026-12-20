@@ -31,6 +31,7 @@ Window :: struct {
 	drawing:     bool,
 	pending_gpu: bool,
 	pad:         ^Native_Controller,
+	picker:      ^File_Request,
 }
 
 open :: proc(
@@ -76,7 +77,7 @@ window :: proc(
 		w.pad.state.mode = options.controller
 		w.native.redraw_on_wake = true
 	}
-	if d.log != nil do w.native.listener = record_event
+	if d.log != nil do platform.listen(&w.native, record_event)
 	platform.attach(&d.dispatcher, &w.native)
 	reserve(&d.batch, len(d.dispatcher.windows))
 	d.quit = false
@@ -101,6 +102,7 @@ release_closed :: proc(d: ^Desktop) {
 close_native_window :: proc(w: ^Window) {
 	if w == nil || w.desktop == nil do return
 	d := w.desktop
+	if w.picker != nil do cancel(w.picker)
 	platform.detach(&d.dispatcher, &w.native)
 	w.native.listener = nil
 	if w.pad != nil {
