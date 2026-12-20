@@ -1,4 +1,4 @@
-# [![Skjár, an orange window and a longship at sunset](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
+# [![Skjár, a blue window and a longship at dusk](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
 
 **Skjár** is a native desktop GUI toolkit for Odin. We limit the widget set to controls that fit in one layout pass and one Vulkan draw call. At 144 Hz, a frame lasts 6.94 ms. In our test with 576 controls, the GPU finished within 0.317 ms of frame start at the 99th percentile, including CPU time.
 
