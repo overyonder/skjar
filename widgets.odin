@@ -530,29 +530,17 @@ scroll_rows :: proc(
 	return
 }
 
-// Pair a horizontal strip with independently virtualised rows. Leave
-// vertical wheel input to the rows except for Shift or the bottom gutter.
-// Each axis of a diagonal trackpad gesture is handled exactly once.
+// Pair a horizontal strip with independently virtualised rows.
 scroll_columns :: proc(
 	ctx: ^Context,
 	s: ^headless.Scroll,
 	r: headless.Rect,
 	extra: int,
 	initial := 0,
+	pinned: f32 = 0,
 ) -> int {
-	if extra <= 0 || r.w <= 0 || r.h <= 0 {
-		s^ = {}
-		return 0
-	}
-	input := ctx.input
-	over, _ := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
-	across := over && input.scroll_x == 0 &&
-	          (input.shift_down || input.mouse_y >= r.y + r.h - SCROLL_W)
-	wheel := input.scroll_y
-	if !across do input.scroll_y = 0
-	target := s.ready ? s.target : initial
-	dx := scroll_area(ctx, s, &target, r.x, r.y, r.w, r.h, int(r.w) + extra, .Horizontal)
-	input.scroll_y = across ? 0 : wheel
+	dx, bar := headless.scroll_columns(ctx, s, r, extra, initial, pinned)
+	draw_scrollbar(ctx, r, bar, .Horizontal, SCROLL_W)
 	return dx
 }
 
@@ -657,6 +645,7 @@ columns :: proc(
 				horizontal,
 				{edge, y, x + width - edge, height},
 				int(need) - int(width),
+				pinned = edge - x,
 			)
 		}
 		cols.width[previous] = max(0, edge - left)

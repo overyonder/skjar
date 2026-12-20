@@ -112,6 +112,10 @@ scroll_to :: proc(
 }
 
 SCROLL_W :: 17
+@(private = "file")
+SCROLL_MARGIN :: 9
+@(private = "file")
+SCROLL_MIN_THUMB :: 32
 
 Scrollbar :: struct {
 	track, thumb, position: f32,
@@ -127,8 +131,8 @@ scroll_area :: proc(
 	x, y, w, h: f32,
 	total: int,
 	gutter: f32 = SCROLL_W,
-	margin: f32 = 9,
-	minimum: f32 = 32,
+	margin: f32 = SCROLL_MARGIN,
+	minimum: f32 = SCROLL_MIN_THUMB,
 	axis: Axis = .Vertical,
 ) -> (
 	current: int,
@@ -147,6 +151,43 @@ scroll_area :: proc(
 		minimum,
 		axis,
 		wheel,
+	)
+}
+
+// Leave vertical motion for the rows. Trackpad deltas and Shift+wheel
+// also work over the pinned cells, but the thumb spans only moving cells.
+scroll_columns :: proc(
+	ctx: ^Frame,
+	s: ^Scroll,
+	r: Rect,
+	extra: int,
+	initial := 0,
+	pinned: f32 = 0,
+) -> (current: int, bar: Scrollbar) {
+	if extra <= 0 || r.w <= 0 || r.h <= 0 {
+		s^ = {}
+		return
+	}
+	input := ctx.input
+	over, _ := hit_rect(ctx, r.x - pinned, r.y, r.w + pinned, r.h)
+	wheel := input.scroll_x
+	if over && wheel == 0 &&
+	   (input.shift_down || input.mouse_y >= r.y + r.h - SCROLL_W) {
+		wheel, input.scroll_y = input.scroll_y, 0
+	}
+	target := s.ready ? s.target : initial
+	return scroll_axis(
+		ctx,
+		s,
+		&target,
+		r,
+		int(r.w) + extra,
+		SCROLL_W,
+		SCROLL_MARGIN,
+		SCROLL_MIN_THUMB,
+		.Horizontal,
+		wheel,
+		over,
 	)
 }
 
@@ -180,8 +221,8 @@ scroll_pane :: proc(
 	r: Rect,
 	width, height: int,
 	gutter: f32 = SCROLL_W,
-	margin: f32 = 9,
-	minimum: f32 = 32,
+	margin: f32 = SCROLL_MARGIN,
+	minimum: f32 = SCROLL_MIN_THUMB,
 ) -> (
 	view: Rect,
 	x, y: int,
@@ -244,6 +285,7 @@ scroll_axis :: proc(
 	gutter, margin, minimum: f32,
 	axis: Axis,
 	wheel: f32,
+	over_pinned := false,
 ) -> (
 	current: int,
 	bar: Scrollbar,
@@ -267,7 +309,7 @@ scroll_axis :: proc(
 		target,
 		limit,
 		extent,
-		over,
+		over || over_pinned,
 		wheel,
 	)
 	defer if len(ctx.surfaces) != count do ctx.surfaces[count].offset = current

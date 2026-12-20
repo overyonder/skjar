@@ -1182,6 +1182,7 @@ scrolling_columns_roundtrip :: proc(t: ^testing.T) {
 			switch step {
 			case 0:
 			case 1:
+				input.mouse_x = 56 * z
 				input.scroll_x, input.scroll_y = 17, 9
 			case 2:
 				press = (cols.x[.System] - 8) * z
@@ -1193,6 +1194,7 @@ scrolling_columns_roundtrip :: proc(t: ^testing.T) {
 				input.release_y = 20*z
 			case 4:
 				saved = cols
+				input.mouse_x = 56 * z
 				input.shift_down, input.scroll_y = true, 200
 			case 5:
 				input.scroll_x = -200
