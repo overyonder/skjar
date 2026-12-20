@@ -2,9 +2,9 @@
 
 **Skjár** is an immediate-mode GUI toolkit for Odin. It lays out controls in one pass and batches drawing on the GPU. On Windows and Linux it uses Vulkan 1.3. You can use your own renderer with [`skjar/headless`](headless).
 
-We built Skjár for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product), our game launcher. The other two tools we built for Archivist are [**Hashr**](https://github.com/overyonder/hashr) and [**Kambr**](https://github.com/overyonder/kambr). [See how they work together](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme). [Try the theme browser](https://skjar.dev/themes/) or [build a window in Odin](https://skjar.dev/tutorial/).
+[Try the theme browser](https://skjar.dev/themes/) or [build a window in Odin](https://skjar.dev/tutorial/).
 
-The [native theme browser](example) has 641 entries. We repeated them to see how much work Skjár would do with a million rows. In a 688 × 432 viewport it still draws just the nine visible rows and the scrollbar.
+Skjár lays out and draws only the rows in view. In the [native theme browser](example), drawing nine rows and a scrollbar takes the same work whether the list holds 641 entries or a million.
 
 | List rows | Visible rows | Quads | Buffer bytes |
 | ---: | ---: | ---: | ---: |
@@ -18,7 +18,7 @@ The [native theme browser](example) has 641 entries. We repeated them to see how
 
 Run `git clone https://github.com/overyonder/skjar.git` in an empty directory, then `odin run skjar/example`. Choose **1,000,000 rows** and hit **End** to jump to the bottom.
 
-The window runs on Windows and Linux (Wayland or X11). It needs a Vulkan 1.3 GPU with dynamic rendering and synchronization2. The Wayland backend shares DMA-BUF images with the compositor. On Linux, install the development libraries for systemd, X11, Xrandr, Xext and Xrender. Gamepad support also uses libudev.
+Skjár’s window backend runs on Windows and Linux (Wayland or X11). It needs a Vulkan 1.3 GPU with dynamic rendering and `synchronization2`. On Linux, install the development libraries for systemd, X11, Xrandr, Xext and Xrender. Gamepad support also uses libudev.
 
 We ship the compiled shaders and the font. To reproduce the table without opening a window, run `odin run skjar/example -- --measure`. The list produces 220 quads of 64 bytes each and two 16-byte clip rectangles, one for the window and one for the rows.
 
@@ -32,11 +32,11 @@ In [**Palettes**](.github/palettes.png), drag either scrollbar, use **Shift** wi
 
 The [example](example/widgets.odin) keeps a `headless.Scroll_Pane` and passes the sheet’s width and height to `skjar.scroll_pane`. It returns the viewport and two pixel offsets. The gallery clips to that viewport and calls `headless.visible_rows` on each axis to find the cards to draw. Both scrollbars together use four quads.
 
-All the widgets share one Vulkan draw. [Time 576 controls on your GPU](#run-the-tests).
+All the widgets in the gallery share one Vulkan draw call. [Time 576 controls on your GPU](#run-the-tests).
 
 ## Minimal example
 
-The examples here use the current API. See [Skjár’s API and performance contracts](API.md) for the proposed form, window loop and input handling.
+The [counter tutorial](tutorial/counter) uses `ui.run` with an application struct and a draw procedure. This example uses the lower-level interface to place the controls directly. See [the API and performance contracts](API.md) for the design of both interfaces.
 
 Save this as `main.odin` beside the `skjar` directory and run `odin run .`. Click the button or press **Tab** and **Enter**. Press **Esc** to close the window.
 
@@ -150,16 +150,18 @@ Read about [the Vulkan renderer in Archivist](https://archivist.over-yonder.tech
 
 ## ArcPLATO and Tinted Theming
 
-[Skjár](https://www.germanic-lexicon-project.org/html/oi_cleasbyvigfusson/b0552.html) is an Old Norse word for a window. The four panes on the sail are Skjár’s window. The [theme browser](https://skjar.dev/themes/) pairs ArcPLATO Dark and Light with 639 [Tinted Theming](https://github.com/tinted-theming/schemes) presets.
+Skjár includes ArcPLATO Dark and Light and 639 [Tinted Theming](https://github.com/tinted-theming/schemes) presets. [Preview all 641 themes](https://skjar.dev/themes/).
 
 For Nord, call `skjar.use_preset(&ctx.theme, "base16/nord", false)` in `draw`. The window changes colour on the next frame. You can look up the key and the `light` flag for any other preset in `skjar.TINTED`. Pass an empty key for ArcPLATO.
 
 ## Run the tests
 
-We used Odin `dev-2026-12`. Inside the `skjar` directory, run `odin test headless -o:speed` and `odin test . -o:speed`. The tests cover scrolling and selection at different zoom levels, keyboard and pointer input across two windows, and text contrast across the Tinted themes.
+Inside the `skjar` directory, run `odin test headless -o:speed` and `odin test . -o:speed` (tested with Odin `dev-2026-12`). The tests cover scrolling and selection at different zoom levels, keyboard and pointer input across two windows, and text contrast across the Tinted themes.
 
 On a Wayland display with presentation feedback, use at least 1440 × 900 logical pixels at 144 Hz or faster. From the Skjár directory, run `odin run bench -o:speed -define:PROFILE_UI=true`. Add `-define:SKJAR_MIXED=true` for twelve kinds of controls, including plots, range sliders and spinners.
 
 Both [benchmarks](bench) redraw 576 controls for 2,880 frames and disable allocations in the widget loop after 72 frames. They measure CPU time to build the frame, elapsed time from frame start until the GPU fence signals and the interval between presentations. A discarded frame or a sample over 1/144 second fails the run.
+
+We built Skjár for [Archivist](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product). [See how Archivist uses Skjár, Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme).
 
 [Skjár licence](LICENSE) · [Tinted Theming licence](tinted.odin) · [DejaVu Sans Mono licence](fonts/LICENSE)
