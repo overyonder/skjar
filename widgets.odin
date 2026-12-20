@@ -530,11 +530,36 @@ scroll_rows :: proc(
 	return
 }
 
+// Pair a horizontal strip with independently virtualised rows. Leave
+// vertical wheel input to the rows except for Shift or the bottom gutter.
+// Each axis of a diagonal trackpad gesture is handled exactly once.
+scroll_columns :: proc(
+	ctx: ^Context,
+	s: ^headless.Scroll,
+	r: headless.Rect,
+	extra: int,
+	initial := 0,
+) -> int {
+	if extra <= 0 || r.w <= 0 || r.h <= 0 {
+		s^ = {}
+		return 0
+	}
+	input := ctx.input
+	over, _ := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
+	across := over && input.scroll_x == 0 &&
+	          (input.shift_down || input.mouse_y >= r.y + r.h - SCROLL_W)
+	wheel := input.scroll_y
+	if !across do input.scroll_y = 0
+	target := s.ready ? s.target : initial
+	dx := scroll_area(ctx, s, &target, r.x, r.y, r.w, r.h, int(r.w) + extra, .Horizontal)
+	input.scroll_y = across ? 0 : wheel
+	return dx
+}
+
 // The header owns all widths. Rows only read the resulting spans.
 // Column IDs are consecutive, starting at zero. Offsets belong to
-// the caller and are written only on reset or release. For a scrolling
-// table, pass the full width, the narrower viewport and the displayed
-// pixel offset. The first column and its resize handle stay pinned.
+// the caller and are written only on reset or release. Pass a horizontal
+// scroll and the table height to pan the columns after the pinned one.
 columns :: proc(
 	ctx: ^Context,
 	drag: ^headless.Column_Drag,
@@ -546,8 +571,8 @@ columns :: proc(
 	pager: f32,
 	base: int = 0,
 	right_offsets := false,
-	viewport: f32 = 0,
-	scroll_x: int = 0,
+	horizontal: ^headless.Scroll = nil,
+	height: f32 = 0,
 ) -> (
 	cols: headless.Columns(C),
 	over, changed: bool,
@@ -557,8 +582,10 @@ columns :: proc(
 	visible := active - {pin}
 	need := minimum[pin]
 	for col in visible do need += minimum[col]
-	if need <= width || C(start^) not_in visible do start^ = 0
-	end := x + width - (need > width ? pager : 0)
+	scrolling := horizontal != nil && need > width
+	if horizontal != nil && !scrolling do horizontal^ = {}
+	if horizontal != nil || need <= width || C(start^) not_in visible do start^ = 0
+	end := x + (scrolling ? need : width - (need > width ? pager : 0))
 	room := end - x - minimum[pin]
 	sum := weight[pin]
 	last := pin
@@ -572,7 +599,7 @@ columns :: proc(
 		}
 		if first < 0 do first = int(col)
 		else if second < 0 do second = int(col)
-		if minimum[col] > room && last != pin && pager > 0 {
+		if minimum[col] > room && last != pin && pager > 0 && !scrolling {
 			cols.next = second
 			break
 		}
@@ -584,7 +611,7 @@ columns :: proc(
 	}
 	// Resolve a shared edge as each new column starts. Offsets
 	// can belong to either neighbour when a column disappears.
-	scrolling := viewport > 0 && viewport < width
+	scroll_x: int
 	previous := pin
 	cols.x[pin] = x
 	unit := sum > 0 ? room / sum : 0
@@ -599,14 +626,14 @@ columns :: proc(
 		want := math.round(natural)
 		lo := min(end, left + scale * floor[previous])
 		hi := end - scale * reserve
-		if scrolling && previous == pin do hi = min(hi, x + max(floor[pin], viewport * 0.6))
+		if scrolling && previous == pin do hi = min(hi, x + max(floor[pin], width * 0.6))
 		edge := clamp(want, lo, max(lo, hi))
 		if drag != nil {
 			shift: f32
 			if scrolling && previous != pin {
 				shift = f32(scroll_x)
 				fixed := cols.width[pin]
-				headless.push_clip(ctx, x + fixed, y, viewport - fixed, 40)
+				headless.push_clip(ctx, x + fixed, y, width - fixed, 40)
 			}
 			defer if scrolling && previous != pin do headless.pop_clip(ctx)
 			hot, moved: bool
@@ -623,6 +650,14 @@ columns :: proc(
 			edge += shift
 			over |= hot
 			changed |= moved
+		}
+		if scrolling && previous == pin {
+			scroll_x = scroll_columns(
+				ctx,
+				horizontal,
+				{edge, y, x + width - edge, height},
+				int(need) - int(width),
+			)
 		}
 		cols.width[previous] = max(0, edge - left)
 		cols.x[col] = edge

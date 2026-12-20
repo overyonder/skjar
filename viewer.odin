@@ -34,6 +34,10 @@ viewer_region :: proc(
 	before := g.zoom
 	w, h := width * before + gap, height * before
 	view = headless.scroll_view(r, int(w), int(h))
+	// Preserve the point being read when a sidebar opens or the window
+	// changes size. Keep fractions out of the integer thumb round trip.
+	if g.limits.x > 0 do g.dx *= f32(max(0, int(w) - int(view.w))) * 0.5 / g.limits.x
+	if g.limits.y > 0 do g.dy *= f32(max(0, int(h) - int(view.h))) * 0.5 / g.limits.y
 	input := ctx.input
 	wheel := input.scroll_y
 	defer input.scroll_y = wheel
@@ -54,10 +58,14 @@ viewer_region :: proc(
 	cx := f32(max(0, int(w) - int(view.w))) * 0.5
 	cy := f32(max(0, int(h) - int(view.h))) * 0.5
 	if start_top && !p.vertical.ready && g.dy == 0 && g.zoom == 1 do g.dy = cy
-	p.x, p.y = int(math.round(cx - g.dx)), int(math.round(cy - g.dy))
+	g.limits = {cx, cy}
+	wanted_x, wanted_y := int(math.round(cx - g.dx)), int(math.round(cy - g.dy))
+	p.x, p.y = wanted_x, wanted_y
 	x, y: int
 	view, x, y = scroll_pane(ctx, p, r, int(w), int(h))
-	g.dx, g.dy = cx - f32(p.x), cy - f32(p.y)
+	if p.x != wanted_x do g.dx = cx - f32(p.x)
+	if p.y != wanted_y do g.dy = cy - f32(p.y)
+	g.dx, g.dy = clamp(g.dx, -cx, cx), clamp(g.dy, -cy, cy)
 	region = {
 		view.x + max(0, (view.w - w) / 2) - f32(x),
 		view.y + max(0, (view.h - h) / 2) - f32(y),

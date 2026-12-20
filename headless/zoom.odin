@@ -74,6 +74,7 @@ Pan :: struct {
 	zoom, dx, dy, grab_x, grab_y: f32,
 	panning:                      bool,
 	pane:                         Scroll_Pane,
+	limits:                       [2]f32,
 }
 
 // Both free canvases and bounded viewers grab the content, never a gutter.

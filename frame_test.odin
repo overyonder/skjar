@@ -1099,6 +1099,12 @@ viewer_pan_roundtrip :: proc(t: ^testing.T) {
 			variant := max(1, 2 * count)
 			input: headless.Input
 			last: [4]f32
+			for zoom in ([?]f32{1, 1.25, 1.5625, 2.3, 4.8, 6}) {
+				g.zoom = zoom
+				begin_frame(&ctx, &win, &input)
+				image_viewer(&ctx, r, &g, pages[0].image, rotation)
+				if !testing.expect(t, g.dx == 0 && g.dy == 0) do return
+			}
 			for step in 0 ..< 7 {
 				input = {mouse_inside = true}
 				if step > 0 && step < 5 {
@@ -1138,6 +1144,64 @@ viewer_pan_roundtrip :: proc(t: ^testing.T) {
 				if step == 5 do testing.expect(t, q.rect == last)
 				last = q.rect
 			}
+		}
+	}
+}
+// Recover the same column after dragging its divider, panning all the
+// way across the table and returning. Vertical motion belongs to the rows.
+@(test)
+scrolling_columns_roundtrip :: proc(t: ^testing.T) {
+	Col :: enum {Title, Year, System, Notes}
+	ctx: Context
+	init_context(&ctx, nil)
+	defer destroy_context(&ctx)
+	ctx.reduced_motion = true
+	win := platform.Window{width = 1280, height = 960, scale = 120}
+	for percent in headless.ZOOM_STOPS {
+		z := f32(percent) / 100
+		ctx.zoom = {percent = percent, scale = z}
+		start: int
+		drag: headless.Column_Drag
+		offsets: [len(Col)]i16
+		x: headless.Scroll
+		list: headless.List
+		cols, saved: headless.Columns(Col)
+		press: f32
+		for step in 0 ..< 7 {
+			input := headless.Input{mouse_inside = true, mouse_x = 245*z, mouse_y = 140*z}
+			switch step {
+			case 0:
+			case 1:
+				input.scroll_x, input.scroll_y = 17, 9
+			case 2:
+				press = (cols.x[.System] - 8) * z
+				input.mouse_pressed, input.mouse_down = true, true
+				input.press_x, input.mouse_x = press, press
+				input.press_y, input.mouse_y = 20*z, 20*z
+			case 3:
+				input.mouse_released, input.release_x = true, press + 19*z
+				input.release_y = 20*z
+			case 4:
+				saved = cols
+				input.shift_down, input.scroll_y = true, 200
+			case 5:
+				input.scroll_x = -200
+			case 6:
+				input.scroll_x = 17
+			}
+			begin_frame(&ctx, &win, &input)
+			cols, _, _ = columns(
+				&ctx, &drag, offsets[:], 0, 0, 416, ~bit_set[Col]{}, &start,
+				{.Title = 142, .Year = 114, .System = 177, .Notes = 155}, {},
+				{.Title = 85, .Year = 65, .System = 86, .Notes = 78}, 0,
+				horizontal = &x, height = 380,
+			)
+			scroll_rows(&ctx, &list.motion, &list.scroll, 0, 40, 433, 323, 32, 200)
+			if !testing.expect(t, drag.active == (step == 2) && len(ctx.clip_stack) == 0) do return
+			if !testing.expect(t, list.scroll == (step == 0 ? 0 : 27)) do return
+			if !testing.expect(t, cols.x[.Title] == 0 && cols.width[.Title] == 142) do return
+			if step == 4 do testing.expect(t, cols.x[.Notes] + cols.width[.Notes] == 416)
+			if step == 6 do testing.expect(t, cols == saved && offsets[1] == 19)
 		}
 	}
 }
