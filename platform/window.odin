@@ -93,6 +93,7 @@ Window :: struct {
 	caption:            cstring,
 	fixed_size:         [2]u32,
 	hidden, fullscreen: bool,
+	redraw_on_wake:     bool,
 	width:              u32, // logical surface dimensions
 	height:             u32,
 	scale:              u32,  // pixels per SCALE_UNIT logical units

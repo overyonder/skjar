@@ -68,6 +68,135 @@ replay_entrances :: proc(t: ^testing.T) {
 	}
 }
 
+// Replay both input orderings across every frame boundary. The layout
+// and editor conveniences must emit exactly the direct form's geometry.
+@(test)
+form_replay :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	for order in 0 ..< 2 {
+		for split in 0 ..< 4 {
+			views: [2]Context
+			for &v in views do init_context(&v, &font)
+			defer for &v in views do destroy_context(&v)
+			editors: [2]Editor(64)
+			clicks, submits: [2]int
+			sequence := [3]string{"Ka", "i", "\n"}
+			if order == 1 do sequence[1], sequence[2] = sequence[2], sequence[1]
+			for step in 0 ..< 5 {
+				for &ctx, i in views {
+					input: Input
+					e := &editors[i]
+					switch step {
+					case 0:
+					case 1:
+						input.mouse_inside, input.mouse_pressed =
+							true, true
+						input.press_x, input.press_y = 40, 35
+					case 2, 3:
+						start, stop := 0, split
+						if step == 3 do start, stop = split, len(sequence)
+						for part in sequence[start:stop] {
+							if part == "\n" {
+								headless.key_event(
+									&input,
+									.Enter,
+									true,
+								)
+								headless.key_event(
+									&input,
+									.Enter,
+									false,
+								)
+							} else {
+								headless.commit_text(
+									&input,
+									part,
+								)
+							}
+						}
+					case 4:
+						input.mouse_inside, input.mouse_pressed =
+							true, true
+						input.press_x, input.press_y = 40, 90
+					}
+					{
+						context.allocator =
+							mem.panic_allocator() if step > 0 else context.allocator
+						context.temp_allocator =
+							mem.panic_allocator() if step > 0 else context.temp_allocator
+						f := frame(&ctx, {420, 260}, &input, {})
+						edit: headless.Edit
+						saved: bool
+						if i == 0 {
+							body := column(
+								f,
+								padding = 24,
+								gap = 12,
+							)
+							edit = field(
+								&body,
+								e,
+								"Name",
+								id = 1,
+							)
+							saved = button(
+								&body,
+								"Save",
+								.Primary,
+								id = 2,
+							)
+						} else {
+							edit = field(
+								f,
+								{24, 24, 372, 36},
+								e.buffer[:],
+								&e.used,
+								&e.focused,
+								&e.caret,
+								"Name",
+								id = 1,
+							)
+							saved = button(
+								f,
+								24,
+								72,
+								372,
+								36,
+								"Save",
+								true,
+								id = 2,
+							)
+						}
+						if saved do clicks[i] += 1
+						if edit.submitted {
+							submits[i] += 1
+							assert(!pressed(f, .Enter))
+						}
+					}
+				}
+				a, b := &views[0], &views[1]
+				if !testing.expect(t, editors[0] == editors[1] && a.focus == b.focus && a.activated == b.activated) do return
+				if !testing.expect(t, len(a.quads) == len(b.quads) && len(a.clips) == len(b.clips)) do return
+				for q, n in a.quads do if !testing.expect(t, q == b.quads[n]) do return
+				for r, n in a.clips do if !testing.expect(t, r == b.clips[n]) do return
+			}
+			testing.expect(
+				t,
+				submits == [2]int{1, 1} &&
+				clicks == [2]int{1, 1},
+			)
+			testing.expect(
+				t,
+				value(&editors[0]) ==
+				("Kai" if order == 0 else "Ka"),
+			)
+		}
+	}
+}
+
 // Applications that bake all of their own faces can omit the default
 // font. An icon-only strip must emit the same geometry with either atlas.
 @(test)

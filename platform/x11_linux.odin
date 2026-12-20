@@ -359,7 +359,8 @@ x11_event :: proc(win: ^Window, e: ^x.XEvent) {
 	case .DestroyNotify:
 		n.window, win.should_close = 0, true
 	case .MapNotify:
-		win.native.minimized, win.needs_redraw = false, true
+		win.native.minimized = false
+		resized(win)
 	case .UnmapNotify:
 		win.native.minimized = true
 	case .ConfigureNotify:

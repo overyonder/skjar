@@ -61,6 +61,8 @@ Native_Window :: struct {
 	pointer_id:      u32,
 	keyboard_id:     u32,
 	sync_cb_id:      u32,
+	unmap_cb:        u32,
+	mapped:          bool,
 	pending_w:       u32,
 	pending_h:       u32,
 	xrgb_mod_count:  u32,
@@ -727,6 +729,7 @@ _present_dmabuf :: proc(
 	) {
 		return false
 	}
+	n.mapped = true
 	return wl_wire_flush(w)
 }
 
@@ -883,6 +886,7 @@ service_display :: proc(
 	if win.appearance.bus != nil && pfd[1].revents != {} do process_appearance(win)
 	if win.native.can_wake && .IN in pfd[len(pfd) - 1].revents {
 		if !drain_fd(win.native.wake_fd) do return false, false
+		win.needs_redraw |= win.redraw_on_wake
 	}
 	revents := pfd[0].revents
 	if (.ERR in revents) ||
@@ -974,6 +978,17 @@ dispatch_event :: proc(
 			win.should_close = true
 		}
 		return
+	}
+
+	if n.unmap_cb != 0 {
+		if obj_id == n.unmap_cb &&
+		   opcode == WL_CALLBACK_EVT_DONE {
+			n.unmap_cb = 0
+			return
+		}
+		// An in-flight configure belongs to the previous mapping.
+		// Acknowledging its serial after unmap is a protocol error.
+		if obj_id == n.xdg_surface_id || (obj_id == n.xdg_toplevel_id && opcode == XDG_TOPLEVEL_EVT_CONFIGURE) do return
 	}
 
 	if obj_id == n.sync_cb_id && n.sync_cb_id != 0 {

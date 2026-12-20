@@ -105,9 +105,9 @@ library := ui.window(&desktop, {
 }) or_return
 
 settings := ui.window(&desktop, {
-    title     = "Settings",
-    size      = {640, 480},
-    resizable = false,
+    title      = "Settings",
+    size       = {640, 480},
+    fixed_size = true,
 }) or_return
 
 for !desktop.quit {
@@ -139,7 +139,7 @@ ui.redraw(library)
 ui.wake(&desktop)
 ```
 
-`redraw` requests a frame for one window. A worker can use `wake` to interrupt the desktop wait when it has a result. With no work pending, `wait` sleeps until an event, a wakeup or the earliest requested deadline. A hidden or minimised window must never force a polling loop.
+`redraw` requests a frame for one window. A worker can use `wake` to interrupt the desktop wait when it has a result. With no work pending, `wait` sleeps until an event, a wakeup or the earliest requested deadline. Hidden and minimised windows sleep until they can draw again. Call `redraw_after(w, delay)` to schedule a draw. Multiple requests keep the earliest deadline. Keep the desktop and its application ID alive at a stable address. Use the opening thread for dispatch and drawing. Join workers before closing the desktop.
 
 ## 4. Platform events and input
 
@@ -150,7 +150,7 @@ if ui.pressed(f, .Escape) do close_menu(app)
 if ui.held(f, .Shift) do extend_selection(app)
 if ui.shortcut(f, {.Ctrl, .S}) do save(app)
 
-mouse := f.input.mouse
+mouse := ui.mouse(f)
 
 if mouse.left.pressed {
     select_at(mouse.position)
@@ -159,11 +159,11 @@ if mouse.left.pressed {
 scroll(app, mouse.scroll.y)
 ```
 
-Applications that need the sequence of changes can read typed events. Each carries its destination and preserves its position in the native event stream.
+Use `ui.open(&desktop, "archivist", events = true)` to collect typed events. The default loop allocates no event log. Read the events after `wait`, before drawing the ready windows. Each carries its destination and preserves its position in the native event stream.
 
 ```odin
 for event in ui.events(&desktop) {
-    switch e in event.data {
+    #partial switch e in event.data {
     case ui.Key_Down:
         handle_key(e.key, e.modifiers)
 
@@ -174,12 +174,12 @@ for event in ui.events(&desktop) {
         import_files(e.paths)
 
     case ui.Close_Request:
-        confirm_close(event.window)
+        if confirm_close(event.window) do ui.close(event.window)
     }
 }
 ```
 
-The snapshot and event stream describe the same input. Reading an event doesn’t apply it again. A window keeps pending input until it can process it. Text and dropped paths are borrowed during event handling. Copy them before handing them to a worker or keeping them beyond that lifetime.
+The snapshot and event stream describe the same input. Reading an event doesn’t apply it again. A window keeps pending input until it can process it. The event slice, text and paths are borrowed until the next `wait` or desktop close. Copy them before handing them to a worker. When logging is enabled, ignoring a close request leaves the window open. Otherwise `wait` handles the request automatically.
 
 Text editing uses native keyboard layouts, Unicode input, composition and clipboard operations. Preserve the order of committed text, key transitions and changes of focus. With `Ka` in a field, typing `i` and pressing Enter must submit `Kai` whether both events arrive together or in separate batches. Reversing the events must submit `Ka`.
 
@@ -187,7 +187,7 @@ When a focused field consumes Enter, the same press cannot also activate a defau
 
 ## 5. Controllers
 
-A game can read physical button positions, triggers and sticks directly.
+Set `controller = .Input` in the window options to read physical button positions, triggers and sticks. The default `.Disabled` opens no devices and starts no controller worker. The focused window receives the active device's report. Stick coordinates run from −1 to 1, positive right and down. The two `triggers` values run from released (0) to fully depressed (1).
 
 ```odin
 pad := ui.active_controller(f)
@@ -224,15 +224,18 @@ bindings := [Action]ui.Binding{
 The application supplies the typed binding table once for the action scope shared by `f` and `footer`. Both action handling and visible hints use that table. Changing a binding or switching devices updates the prompt and the control together.
 
 ```odin
-if ui.take_action(f, .Search) do open_search(app)
-if ui.take_action(f, .Launch) do launch_selected(app)
-if ui.take_action(f, .Back) do go_back(app)
+a := ui.actions(f, &bindings)
+if ui.take_action(a, .Search) do open_search(app)
+if ui.take_action(a, .Launch) do launch_selected(app)
+if ui.take_action(a, .Back) do go_back(app)
 
-ui.hint(&footer, .Search, "Search")
-ui.hint(&footer, .Launch, "Play")
+ui.hint(&footer, a, .Search, "Search")
+ui.hint(&footer, a, .Launch, "Play")
 ```
 
-`take_action` consumes an activation once. Focused controls get the first opportunity to handle input. Skjár manages focus navigation, repeat timing and device changes, including disconnection while a button is held. Repeat applies to navigation without repeatedly launching the selected item. Applications can opt into an onscreen keyboard that uses the same editor and text input path.
+The action scope borrows the frame and the binding table. Check actions after drawing the controls that get first use of input. `take_action` consumes a matching activation once. Use `.Navigate` for automatic directional focus and right-stick scrolling. Arrows repeat after 335 ms, then every 85 ms. An activation does not repeat. Disconnecting a controller clears the held state. Keyboard or pointer input switches the hints back to keys.
+
+`.Keyboard` also opens the onscreen keyboard when a controller selects a field. The keyboard sends edits through the same input stream. Embedded apps can call `controller_input(f, &state, sample, .Keyboard)` after starting a frame and `finish_controller(f)` after drawing. A headless test can supply the same sample and timestamp.
 
 ## 6. Lists, tables and large datasets
 

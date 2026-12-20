@@ -197,9 +197,11 @@ _set_visible :: proc(win: ^Window) {
 	}
 	// xdg-shell discards the surface's role state on unmap. Repeat
 	// the empty commit and await a fresh configure before attaching.
-	n.configured = false
-	win.timing.callback = 0
 	if win.hidden {
+		if !n.mapped do return
+		n.configured, n.mapped = false, false
+		n.pending_w, n.pending_h = 0, 0
+		win.timing.callback = 0
 		empty: [3]u32
 		wl_send_words(
 			&n.wire,
@@ -208,6 +210,7 @@ _set_visible :: proc(win: ^Window) {
 			empty[:],
 		)
 	} else {
+		if n.configured do return
 		_set_title(win)
 		wl_send_string(
 			&n.wire,
@@ -224,5 +227,17 @@ _set_visible :: proc(win: ^Window) {
 		WL_SURFACE_REQ_COMMIT,
 		nil,
 	)
+	if win.hidden {
+		// Fence off configure events already queued by the compositor
+		// without stopping dispatch for any other window.
+		n.unmap_cb = wl_alloc_id(&n.wire)
+		args := [1]u32{n.unmap_cb}
+		wl_send_words(
+			&n.wire,
+			WL_DISPLAY_ID,
+			WL_DISPLAY_REQ_SYNC,
+			args[:],
+		)
+	}
 	wl_wire_flush(&n.wire)
 }
