@@ -6,7 +6,7 @@
 | 10,000 | 9 | 220 | 14,112 |
 | **1,000,000** | **9** | **220** | **14,112** |
 
-**Skjár is an immediate-mode GUI toolkit for Odin.** We built it for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=skjar&utm_content=readme-archivist), our game launcher. A shelf can hold hundreds of thousands of games. When you scroll, we work out which rows fit in the window and draw just those.
+**Skjár is an immediate-mode GUI toolkit for Odin.** We built it for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product), our game launcher. A shelf can hold hundreds of thousands of games. When you scroll, we work out which rows fit in the window and draw just those.
 
 [Try the theme browser](https://skjar.dev/) or [build a window in Odin](https://skjar.dev/tutorial/). We built Skjár alongside [Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme) while optimising Archivist.
 
@@ -146,7 +146,7 @@ main :: proc() {
 
 Keep the scroll offset in whole pixels. At row one million, the list is 48 million pixels tall and a 32-bit float can no longer distinguish adjacent pixels. `visible_rows` does the division in integers and returns a small floating-point offset for the first visible row.
 
-Read about [the Vulkan renderer in Archivist](https://archivist.over-yonder.tech/vulkan-and-odin?utm_source=github&utm_medium=organic-social&utm_campaign=skjar&utm_content=readme-renderer#raw-vulkan) or see how we put custom rows alongside stock buttons in [the browser’s draw loop](example/main.odin).
+Read about [the Vulkan renderer in Archivist](https://archivist.over-yonder.tech/vulkan-and-odin?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-renderer#raw-vulkan) or see how we put custom rows alongside stock buttons in [the browser’s draw loop](example/main.odin).
 
 ## ArcPLATO and Tinted Theming
 
