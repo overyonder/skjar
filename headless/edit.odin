@@ -1,6 +1,7 @@
 package headless
 
 import "core:slice"
+import "core:strings"
 import "core:unicode/utf8"
 
 // All offsets are UTF-8 byte boundaries. Keep this state beside
@@ -345,6 +346,27 @@ edit_range :: proc(
 			continue
 		case .A:
 			if ctrl do c.mark, c.at = 0, len(s)
+			continue
+		case .C, .X, .V:
+			if !ctrl || .Alt in event.modifiers || input.buffer == nil do continue
+			board := &input.buffer.clipboard
+			if key == .V {
+				if read_only || board.read == nil do continue
+				input.consumed += {.V}
+				clip := board.read(board.user)
+				if kind != .Multiline {
+					if newline := strings.index_any(clip, "\r\n"); newline >= 0 do clip = clip[:newline]
+				}
+				insert_commit(buf, used, c, kind, lines, clip, &result)
+			} else {
+				if board.write == nil do continue
+				input.consumed += {key}
+				if kind == .Password || a == b || (key == .X && read_only) do continue
+				if board.write(board.user, s[a:b]) && key == .X {
+					replace(buf, used, c, "", lines)
+					result.changed = true
+				}
+			}
 			continue
 		case .Home:
 			if lines != nil && !ctrl {
