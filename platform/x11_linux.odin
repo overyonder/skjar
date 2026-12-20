@@ -305,6 +305,10 @@ pump_x11 :: proc(win: ^Window, timeout_ms: i32) -> bool {
 	for x.Pending(d) != 0 {
 		event: x.XEvent
 		x.NextEvent(d, &event)
+		if event.type == .MappingNotify {
+			x.RefreshKeyboardMapping(&event.xmapping)
+			continue
+		}
 		if x.FilterEvent(&event, 0) do continue
 		x11_event(win, &event)
 		if win.should_close do break
