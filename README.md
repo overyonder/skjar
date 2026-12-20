@@ -150,7 +150,7 @@ Read about [the Vulkan renderer in Archivist](https://archivist.over-yonder.tech
 
 ## ArcPLATO and Tinted Theming
 
-[Skjár](https://www.germanic-lexicon-project.org/html/oi_cleasbyvigfusson/b0552.html) is an Old Norse word for a window. Each stripe beside the window in the banner shows the original accent colour of one of the 639 [Tinted Theming](https://github.com/tinted-theming/schemes) presets. ArcPLATO Dark and Light bring the total to 641.
+[Skjár](https://www.germanic-lexicon-project.org/html/oi_cleasbyvigfusson/b0552.html) is an Old Norse word for a window. The four panes on the sail are Skjár’s window. The [theme browser](https://skjar.dev/themes/) pairs ArcPLATO Dark and Light with 639 [Tinted Theming](https://github.com/tinted-theming/schemes) presets.
 
 For Nord, call `skjar.use_preset(&ctx.theme, "base16/nord", false)` in `draw`. The window changes colour on the next frame. You can look up the key and the `light` flag for any other preset in `skjar.TINTED`. Pass an empty key for ArcPLATO.
 
