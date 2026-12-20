@@ -14,14 +14,6 @@ foreign user32 {
 	MsgWaitForMultipleObjectsEx :: proc(count: u32, handles: [^]w.HANDLE, ms, mask, flags: u32) -> u32 ---
 }
 
-Appearance :: struct {
-	scheme: enum u32 {
-		Default,
-		Dark,
-		Light,
-	},
-}
-
 Native_Window :: struct {
 	hwnd:           w.HWND,
 	placement:      w.WINDOWPLACEMENT,

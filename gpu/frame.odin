@@ -82,3 +82,45 @@ Frame_Status :: enum u8 {
 	Minimized, // zero-sized extent; skipped draw
 	Error,     // unrecoverable GPU or presentation failure
 }
+
+@(private)
+queue_font :: proc(
+	r: ^Renderer,
+	width: u32,
+	pixels: []u8,
+) -> bool {
+	f: Font_Upload
+	if !prepare_font(r, &f, width, pixels) do return false
+	r.stream.width = width
+	accept_font(r, &f)
+	return true
+}
+
+picture_room :: proc(r: ^Renderer) -> int {
+	if r.stream.count == len(r.stream.regions) do return 0
+	return PICTURE_BUDGET - r.stream.bytes
+}
+
+// A pending frame can survive a redraw or surface resize. Don't let two
+// copies target the same pixels in a single buffer-to-image operation.
+picture_fits :: proc(r: ^Renderer, x, y, w, h: int) -> bool {
+	if x < 0 ||
+	   y < 0 ||
+	   w <= 0 ||
+	   h <= 0 ||
+	   w > PICTURE_SIDE - x ||
+	   h > PICTURE_SIDE - y ||
+	   w * h * 4 > picture_room(r) {
+		return false
+	}
+	for &region in r.stream.regions[:r.stream.count] {
+		left, top, width, height := picture_bounds(&region)
+		if x < left + width &&
+		   y < top + height &&
+		   left < x + w &&
+		   top < y + h {
+			return false
+		}
+	}
+	return true
+}
