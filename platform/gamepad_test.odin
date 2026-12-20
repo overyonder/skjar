@@ -3,6 +3,7 @@ package platform
 
 import "core:testing"
 
+
 // A tap in one poll interval must survive the release report.
 // Hand off to another device without borrowing a held button
 // from the first, then remove it with a queued event.
@@ -25,6 +26,8 @@ pad_report_stream :: proc(t: ^testing.T) {
 			&centre,
 		)
 		publish_report(&stream, 0, end, true)
+	} else when ODIN_OS == .Darwin {
+		snapshot_reports(t, &stream)
 	} else {
 		pad := Pad_Device {
 			layout = .Xbox,

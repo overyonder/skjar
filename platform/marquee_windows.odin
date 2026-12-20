@@ -11,14 +11,6 @@ Display :: struct {
 	used:    int,
 }
 
-Marquee_Frame :: struct {
-	reserved: u32,
-	pixels:   []u32,
-	w, h:     int,
-	key:      u64,
-	inner:    [2]int,
-}
-
 Marquee_Output :: struct {
 	frames:  [3]Marquee_Frame,
 	pending: ^Marquee_Frame,
@@ -109,11 +101,6 @@ marquee_target :: proc(
 			""
 	}
 	return {}, "Waiting for this display to reconnect."
-}
-
-map_marquee :: proc(f: ^Marquee_Frame) -> bool {
-	if f.pixels == nil do f.pixels = make([]u32, MARQUEE_BYTES / 4, runtime.heap_allocator())
-	return f.pixels != nil
 }
 
 marquee_proc :: proc "system" (
