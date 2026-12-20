@@ -9,10 +9,11 @@ import w "core:sys/windows"
 // Switch Pro. Opt in on the window that owns gamepad input.
 // Do not register for keyboard, pointer or joystick traffic.
 HID_Pad :: struct {
-	device: w.HANDLE,
-	layout: Pad_Layout,
-	last:   Pad_Input,
-	centre: bool,
+	device:   w.HANDLE,
+	layout:   Pad_Layout,
+	numbered: ^Numbered_Pad,
+	last:     Pad_Input,
+	centre:   bool,
 }
 
 register_hid_pads :: proc(p: ^Gamepads, enable: bool) {
@@ -23,6 +24,7 @@ register_hid_pads :: proc(p: ^Gamepads, enable: bool) {
 		dwFlags     = w.RIDEV_DEVNOTIFY,
 		hwndTarget  = win.native.hwnd,
 	}
+	if enable && p.background do d.dwFlags |= w.RIDEV_INPUTSINK
 	if !enable {
 		if win.native.pads != p do return
 		d.dwFlags, d.hwndTarget = w.RIDEV_REMOVE, nil
@@ -63,6 +65,12 @@ hid_pad_slot :: proc(p: ^Gamepads, device: w.HANDLE) -> int {
 		device = device,
 		layout = layout,
 	}
+	if layout == .Generic {
+		if d := numbered_pad(device); d != nil {
+			p.raw[free_at].numbered = d
+			p.raw[free_at].layout = .Numbered
+		}
+	}
 	return free_at
 }
 
@@ -87,12 +95,19 @@ hid_pad_report :: proc(
 	next: Pad_Input,
 	valid: bool,
 ) {
-	if len(data) < 9 do return
+	if len(data) < 9 && pad.layout != .Numbered do return
 	held: Pad_Buttons
 	hat := u8(8)
 	axes: [4]i64
 	span: i64
 	switch pad.layout {
+	case .Numbered:
+		held, hat, axes, valid = numbered_report(
+			pad.numbered,
+			data,
+		)
+		if !valid do return
+		span = 32768
 	case .Generic, .Xbox:
 		return
 	case .DualShock, .DualSense:
@@ -236,6 +251,7 @@ read_hid_pad :: proc(
 		if wp != 2 do return // GIDC_REMOVAL
 		for &pad, i in p.raw {
 			if pad.device != w.HANDLE(uintptr(lp)) do continue
+			free_numbered_pad(pad.numbered)
 			pad = {}
 			sync.mutex_lock(&p.lock)
 			if p.owner == w.XUSER_MAX_COUNT + i {

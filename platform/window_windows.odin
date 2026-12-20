@@ -5,6 +5,7 @@ import "../headless"
 import "base:runtime"
 import "core:sync"
 import w "core:sys/windows"
+import "core:unicode/utf16"
 
 _VULKAN_LOADER_LIB :: "vulkan-1.dll"
 
@@ -22,14 +23,17 @@ Appearance :: struct {
 }
 
 Native_Window :: struct {
-	hwnd:      w.HWND,
-	instance:  w.HINSTANCE,
-	pixels:    [2]u32,
-	wake:      u32,
-	minimized: bool,
-	outputs:   [dynamic]Display,
-	marquee:   Marquee_Output,
-	pads:      ^Gamepads,
+	hwnd:           w.HWND,
+	placement:      w.WINDOWPLACEMENT,
+	windowed_style: w.LONG_PTR,
+	surrogate:      rune,
+	instance:       w.HINSTANCE,
+	pixels:         [2]u32,
+	wake:           u32,
+	minimized:      bool,
+	outputs:        [dynamic]Display,
+	marquee:        Marquee_Output,
+	pads:           ^Gamepads,
 }
 
 read_appearance :: proc(win: ^Window) {
@@ -67,7 +71,7 @@ client_size :: proc(win: ^Window) {
 		(u32(rect.bottom) * SCALE_UNIT + win.scale / 2) /
 		win.scale,
 	)
-	win.resized, win.needs_redraw = true, true
+	resized(win)
 }
 
 _output_size :: proc(win: ^Window) -> (width, height: int) {
@@ -88,6 +92,7 @@ _output_size :: proc(win: ^Window) -> (width, height: int) {
 }
 
 virtual_key :: proc(key: w.WPARAM) -> headless.Key {
+	if key >= w.VK_F1 && key <= w.VK_F24 do return headless.Key(int(headless.Key.F1) + int(key - w.VK_F1))
 	switch key {
 	case w.VK_ESCAPE:
 		return .Escape
@@ -117,13 +122,40 @@ virtual_key :: proc(key: w.WPARAM) -> headless.Key {
 		return .Page_Up
 	case w.VK_NEXT:
 		return .Page_Down
-	case w.VK_A:
-		return .A
-	case w.VK_F:
-		return .F
-	case w.VK_F5:
-		return .F5
+	case w.VK_SHIFT:
+		return .Shift
+	case w.VK_CONTROL:
+		return .Ctrl
+	case w.VK_MENU:
+		return .Alt
+	case w.VK_LWIN, w.VK_RWIN:
+		return .Command
+	case w.VK_INSERT:
+		return .Insert
+	case w.VK_OEM_MINUS, w.VK_SUBTRACT:
+		return .Minus
+	case w.VK_OEM_PLUS, w.VK_ADD:
+		return .Plus
+	case w.VK_OEM_COMMA:
+		return .Comma
+	case w.VK_OEM_PERIOD:
+		return .Period
+	case w.VK_OEM_1:
+		return .Semicolon
+	case w.VK_OEM_2:
+		return .Slash
+	case w.VK_OEM_3:
+		return .Grave
+	case w.VK_OEM_4:
+		return .Bracket_Left
+	case w.VK_OEM_5:
+		return .Backslash
+	case w.VK_OEM_6:
+		return .Bracket_Right
+	case w.VK_OEM_7:
+		return .Quote
 	}
+	if key >= '0' && key <= '9' || key >= 'A' && key <= 'Z' do return character_key(rune(key))
 	return .None
 }
 
@@ -155,9 +187,9 @@ window_proc :: proc "system" (
 		if win.native.pads != nil {
 			read_hid_pad(win.native.pads, msg, wp, lp)
 		}
-		// WM_INPUT cleanup belongs to DefWindowProc.
+	// WM_INPUT cleanup belongs to DefWindowProc.
 	case w.WM_CLOSE:
-		win.should_close = true
+		close_request(win)
 		return 0
 	case w.WM_NCDESTROY:
 		w.SetWindowLongPtrW(hwnd, w.GWLP_USERDATA, 0)
@@ -172,13 +204,13 @@ window_proc :: proc "system" (
 	case w.WM_ERASEBKGND:
 		return 1
 	case w.WM_SETFOCUS, w.WM_KILLFOCUS:
-		win.focused = msg == w.WM_SETFOCUS
+		keyboard_focus(win, msg == w.WM_SETFOCUS)
 		if input != nil {
 			input.ctrl_down =
 				win.focused && w.GetKeyState(w.VK_CONTROL) < 0
 			input.shift_down =
 				win.focused && w.GetKeyState(w.VK_SHIFT) < 0
-			if !win.focused do input.mouse_down = false
+			if !win.focused do win.native.surrogate = 0
 		}
 		win.needs_redraw = true
 	case w.WM_SIZE:
@@ -209,7 +241,10 @@ window_proc :: proc "system" (
 	case w.WM_MOUSEMOVE,
 	     w.WM_LBUTTONDOWN,
 	     w.WM_LBUTTONUP,
-	     w.WM_RBUTTONDOWN:
+	     w.WM_RBUTTONDOWN,
+	     w.WM_RBUTTONUP,
+	     w.WM_MBUTTONDOWN,
+	     w.WM_MBUTTONUP:
 		if input == nil do return 0
 		scale := pixel_scale(win)
 		x := f32(i16(u16(lp))) / scale
@@ -224,31 +259,43 @@ window_proc :: proc "system" (
 			w.TrackMouseEvent(&track)
 			input.mouse_inside = true
 		}
-		if msg == w.WM_RBUTTONDOWN {
-			input.context_x, input.context_y = x, y
-			input.context_pressed = true
-		} else if msg == w.WM_LBUTTONDOWN {
+		ctrl := wp & w.MK_CONTROL != 0
+		switch msg {
+		case w.WM_LBUTTONDOWN:
 			w.SetCapture(hwnd)
-			input.press_x, input.press_y = x, y
-			input.press_ctrl = wp & w.MK_CONTROL != 0
-			input.mouse_down, input.mouse_pressed = true, true
-		} else if msg == w.WM_LBUTTONUP {
-			input.release_x, input.release_y = x, y
-			input.mouse_down, input.mouse_released = false, true
+			button_event(win, .Left, true, ctrl)
+		case w.WM_LBUTTONUP:
+			button_event(win, .Left, false, ctrl)
 			w.ReleaseCapture()
+		case w.WM_RBUTTONDOWN, w.WM_RBUTTONUP:
+			button_event(
+				win,
+				.Right,
+				msg == w.WM_RBUTTONDOWN,
+				ctrl,
+			)
+		case w.WM_MBUTTONDOWN, w.WM_MBUTTONUP:
+			button_event(
+				win,
+				.Middle,
+				msg == w.WM_MBUTTONDOWN,
+				ctrl,
+			)
+		case:
+			motion_event(win)
 		}
-		win.needs_redraw = true
 		return 0
 	case w.WM_MOUSELEAVE:
 		if input != nil do input.mouse_inside = false
 		win.needs_redraw = true
 	case w.WM_CAPTURECHANGED:
-		if input != nil do input.mouse_down = false
+		if input != nil && input.mouse_down do button_event(win, .Left, false, false)
 	case w.WM_MOUSEWHEEL, w.WM_MOUSEHWHEEL:
 		if input != nil {
 			delta := i16(u16(wp >> 16))
-			if msg == w.WM_MOUSEHWHEEL do input.scroll_x += f32(delta) * 10 / w.WHEEL_DELTA
-			else do input.scroll_y -= f32(delta) * 10 / w.WHEEL_DELTA
+			units := f32(delta) * 10 / w.WHEEL_DELTA
+			if msg == w.WM_MOUSEHWHEEL do scroll_event(win, {units, 0})
+			else do scroll_event(win, {0, -units})
 			input.direct_scroll =
 				abs(i32(delta)) < w.WHEEL_DELTA
 			input.ctrl_down = wp & w.MK_CONTROL != 0
@@ -256,23 +303,39 @@ window_proc :: proc "system" (
 			win.needs_redraw = true
 		}
 		return 0
-	case w.WM_CHAR:
-		if input != nil &&
-		   !input.ctrl_down &&
-		   wp >= 32 &&
-		   wp < 127 &&
-		   int(input.text_len) < len(input.text_buf) {
-			input.text_buf[input.text_len] = u8(wp)
-			input.text_len += 1
-			win.needs_redraw = true
-		}
+	case w.WM_UNICHAR:
+		if wp == 0xffff do return 1
+		commit_rune(win, rune(wp))
 		return 0
-	case w.WM_KEYDOWN, w.WM_KEYUP:
-		if input == nil do return 0
+	case w.WM_CHAR:
+		ch := rune(wp)
+		if ch >= 0xd800 && ch <= 0xdbff {
+			win.native.surrogate = ch
+			return 0
+		}
+		if high := win.native.surrogate; high != 0 {
+			win.native.surrogate = 0
+			ch = utf16.decode_surrogate_pair(high, ch)
+		}
+		for _ in 0 ..< max(1, int(u16(lp))) do commit_rune(win, ch)
+		return 0
+	case w.WM_KEYDOWN,
+	     w.WM_KEYUP,
+	     w.WM_SYSKEYDOWN,
+	     w.WM_SYSKEYUP:
+		if input == nil do break
 		input.ctrl_down = w.GetKeyState(w.VK_CONTROL) < 0
 		input.shift_down = w.GetKeyState(w.VK_SHIFT) < 0
-		if msg == w.WM_KEYUP do return 0
-		input.key_pressed, win.needs_redraw = true, true
+		input.alt_down = w.GetKeyState(w.VK_MENU) < 0
+		down := msg == w.WM_KEYDOWN || msg == w.WM_SYSKEYDOWN
+		key_event(
+			win,
+			virtual_key(wp),
+			down,
+			down && lp & (1 << 30) != 0,
+		)
+		if msg == w.WM_SYSKEYUP || msg == w.WM_SYSKEYDOWN do break
+		if !down do return 0
 		if input.ctrl_down {
 			switch wp {
 			case w.VK_OEM_PLUS, w.VK_ADD:
@@ -282,12 +345,6 @@ window_proc :: proc "system" (
 			case '0', w.VK_NUMPAD0:
 				input.zoom_reset, input.zoom_steps = true, 0
 			}
-		}
-		if k := virtual_key(wp);
-		   k != .None &&
-		   int(input.key_count) < len(input.keys) {
-			input.keys[input.key_count] = k
-			input.key_count += 1
 		}
 		return 0
 	}
@@ -397,26 +454,33 @@ _wake_window :: proc(win: ^Window) {
 }
 
 _poll_events :: proc(win: ^Window) -> bool {
+	return dispatch_messages({win}, 0)
+}
+
+// A FIFO swapchain paces animation. Do not block waiting for a message
+// when the last frame requested another one.
+_wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
+	timeout := timeout_ms
+	if win.should_close || (win.needs_redraw && !win.native.minimized) do timeout = 0
+	return dispatch_messages({win}, timeout)
+}
+
+dispatch_messages :: proc(
+	windows: []^Window,
+	timeout_ms: i32,
+) -> bool {
+	if timeout_ms != 0 {
+		MWMO_INPUTAVAILABLE :: 4
+		if MsgWaitForMultipleObjectsEx(0, nil, u32(timeout_ms), w.QS_ALLINPUT, MWMO_INPUTAVAILABLE) == w.WAIT_FAILED do return false
+	}
 	msg: w.MSG
 	for w.PeekMessageW(&msg, nil, 0, 0, w.PM_REMOVE) {
 		if msg.message == w.WM_QUIT {
-			win.should_close = true
+			for win in windows do win.should_close = true
 			break
 		}
 		w.TranslateMessage(&msg)
 		w.DispatchMessageW(&msg)
 	}
 	return true
-}
-
-// A FIFO swapchain paces animation. Do not block waiting for a message
-// when the last frame requested another one.
-_wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
-	if timeout_ms != 0 &&
-	   !win.should_close &&
-	   (!win.needs_redraw || win.native.minimized) {
-		MWMO_INPUTAVAILABLE :: 4
-		if MsgWaitForMultipleObjectsEx(0, nil, u32(timeout_ms), w.QS_ALLINPUT, MWMO_INPUTAVAILABLE) == w.WAIT_FAILED do return false
-	}
-	return _poll_events(win)
 }

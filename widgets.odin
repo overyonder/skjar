@@ -3,7 +3,7 @@ package skjar
 import "core:math"
 import "headless"
 
-button :: proc(
+button_xy :: proc(
 	ctx: ^Context,
 	x, y, w, h: f32,
 	label: string,
@@ -140,13 +140,14 @@ caption :: proc(
 	)
 }
 
-checkbox :: proc(
+checkbox_xy :: proc(
 	ctx: ^Context,
 	x, y, size: f32,
 	checked: bool,
 	overridden: bool = false,
 	id: u64 = 0,
 	mixed := false,
+	enabled := true,
 ) -> bool {
 	p := &ctx.theme.palette
 	state := headless.pressable(
@@ -156,6 +157,7 @@ checkbox :: proc(
 		size + 6,
 		size + 6,
 		id,
+		enabled,
 	)
 
 	on := reaction(ctx, x, y, .Check, checked || mixed, id)

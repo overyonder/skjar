@@ -588,6 +588,7 @@ check_button :: proc(
 		15,
 		on,
 		mixed = mixed,
+		enabled = false,
 	)
 	label(
 		ctx,

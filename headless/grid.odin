@@ -65,13 +65,13 @@ grid_keys :: proc(
 			list.selected,
 			values[list.selected][C(e.column)],
 		)
-		if !pressed(input, .Tab) do return
+		if action.submitted_by != .Tab do return
 	}
-	for key in input_keys(input) {
+	for key, at in input_keys(input) {
 		#partial switch key {
 		case .Left, .Right, .Tab:
 			step :=
-				key == .Left || key == .Tab && input.shift_down ? -1 : 1
+				key == .Left || key == .Tab && .Shift in stroke(input, at).modifiers ? -1 : 1
 			for col := e.column + step;
 			    col >= 0 && col < len(C);
 			    col += step {

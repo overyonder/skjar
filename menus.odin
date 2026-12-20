@@ -42,7 +42,7 @@ menu_item :: proc(
 	highlight(ctx, r.x, r.y, r.w, r.h, hot, selected, 5, id)
 	text := headless.inset(r, 13, 0)
 	if mark != .None {
-		if mark != .Space do checkbox(ctx, r.x + 8, r.y + (r.h - 15) / 2, 15, mark == .Checked)
+		if mark != .Space do checkbox(ctx, r.x + 8, r.y + (r.h - 15) / 2, 15, mark == .Checked, enabled = false)
 		text.x, text.w = text.x + 22, text.w - 22
 	}
 	if more {

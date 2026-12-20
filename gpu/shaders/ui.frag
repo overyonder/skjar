@@ -98,6 +98,8 @@ void main() {
 
 	float d = sd_rounded_box(in_local_pos, in_half_size, radius);
 	float outer_a = 1.0 - smoothstep(-0.5, 0.5, d);
+	if ((in_flags & 256u) != 0u)
+		outer_a = clamp(0.5 - d, 0.0, min(1.0, in_half_size.y * 2.0));
 	if (outer_a <= 0.002) {
 		discard;
 	}

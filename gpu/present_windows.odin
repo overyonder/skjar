@@ -13,13 +13,13 @@ Present_Slot :: struct {
 Present_State :: Swapchain_State
 
 init_surface :: proc(r: ^Renderer) -> bool {
-	if vk.CreateWin32SurfaceKHR == nil do return false
+	if r.fn.CreateWin32SurfaceKHR == nil do return false
 	info := vk.Win32SurfaceCreateInfoKHR {
 		sType     = .WIN32_SURFACE_CREATE_INFO_KHR,
 		hinstance = r.win.native.instance,
 		hwnd      = r.win.native.hwnd,
 	}
-	if res := vk.CreateWin32SurfaceKHR(
+	if res := r.fn.CreateWin32SurfaceKHR(
 		r.instance,
 		&info,
 		nil,
