@@ -1079,3 +1079,65 @@ scroll_pane_roundtrip :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Feed the viewer's two rendered thumbs back in as input, then reopen
+// the spread from the saved centre offsets. Check the actual image quads.
+@(test)
+viewer_pan_roundtrip :: proc(t: ^testing.T) {
+	ctx: Context
+	init_context(&ctx, nil)
+	defer destroy_context(&ctx)
+	win := platform.Window{width = 960, height = 720, scale = 120}
+	r := headless.Rect{21, 35, 560, 388}
+	pages := [2]Page_Image{
+		{image = {w = 768, h = 1024}, opacity = 255},
+		{image = {w = 1400, h = 1040}, opacity = 255},
+	}
+	for count in 0 ..= 2 {
+		for rotation in 0 ..< 4 {
+			g := headless.Pan{zoom = 6}
+			variant := max(1, 2 * count)
+			input: headless.Input
+			last: [4]f32
+			for step in 0 ..< 7 {
+				input = {mouse_inside = true}
+				if step > 0 && step < 5 {
+					axis := (step - 1) / 2
+					thumb := ctx.quads[axis * 2 + 1].rect
+					x, y := thumb.x + thumb.z / 2, thumb.y + thumb.w / 2
+					if step % 2 == 1 {
+						input.press_x, input.press_y = x, y
+						input.mouse_pressed, input.mouse_down = true, true
+					} else {
+						if axis == 0 do x = 955
+						else do y = 715
+						input.release_x, input.release_y = x, y
+						input.mouse_released = true
+					}
+					input.mouse_x, input.mouse_y = x, y
+				}
+				if step == 5 do g = {zoom = g.zoom, dx = g.dx, dy = g.dy}
+				if step == 6 do g.zoom = 1
+				begin_frame(&ctx, &win, &input)
+				if count == 0 {
+					image_viewer(&ctx, r, &g, pages[0].image, rotation)
+				} else {
+					page_spread(&ctx, r, &g, pages[:count], rotation)
+				}
+				if !testing.expect(t, !g.panning) do return
+				if step == 6 {
+					if !testing.expect(t, len(ctx.quads) == variant && g.pane == {}) do return
+					continue
+				}
+				if !testing.expect(t, len(ctx.quads) == 4 + variant) do return
+				q := ctx.quads[len(ctx.quads) - 1]
+				view := ctx.clips[q.clip_index]
+				if !testing.expect(t, view.w == r.w - SCROLL_W && view.h == r.h - SCROLL_W) do return
+				if step >= 2 do testing.expect(t, abs(q.rect.x + q.rect.z - view.x - view.w) < 1)
+				if step >= 4 do testing.expect(t, abs(q.rect.y + q.rect.w - view.y - view.h) < 1)
+				if step == 5 do testing.expect(t, q.rect == last)
+				last = q.rect
+			}
+		}
+	}
+}

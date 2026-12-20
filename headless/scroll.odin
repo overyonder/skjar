@@ -157,8 +157,23 @@ Scroll_Pane :: struct {
 	horizontal, vertical: Scroll,
 }
 
-// Subtract each gutter from the opposite track. If one bar forces
-// the other, both are required. This needs only the two extents.
+// Resolve both gutters before placing children or hit-testing the content.
+// A scrollbar can cause overflow on the other axis.
+scroll_view :: proc(
+	r: Rect,
+	width, height: int,
+	gutter: f32 = SCROLL_W,
+) -> (view: Rect) {
+	view = r
+	view.w, view.h = max(0, r.w), max(0, r.h)
+	if view.w == 0 || view.h == 0 do return
+	g := clamp(gutter, 0, min(r.w, r.h) * 0.5)
+	wide, tall := width > int(r.w), height > int(r.h)
+	if tall || wide && height > int(r.h - g) do view.w -= g
+	if wide || tall && width > int(r.w - g) do view.h -= g
+	return
+}
+
 scroll_pane :: proc(
 	ctx: ^Frame,
 	pane: ^Scroll_Pane,
@@ -172,16 +187,12 @@ scroll_pane :: proc(
 	x, y: int,
 	horizontal, vertical: Scrollbar,
 ) {
-	view = r
-	view.w, view.h = max(0, r.w), max(0, r.h)
+	view = scroll_view(r, width, height, gutter)
 	if view.w == 0 || view.h == 0 {
 		pane^ = {}
 		return
 	}
 	g := clamp(gutter, 0, min(r.w, r.h) * 0.5)
-	wide, tall := width > int(r.w), height > int(r.h)
-	if tall || wide && height > int(r.h - g) do view.w -= g
-	if wide || tall && width > int(r.w - g) do view.h -= g
 
 	// Never feed an ordinary wheel tick to both axes. Native
 	// diagonal gestures keep their independent deltas.

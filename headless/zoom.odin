@@ -73,19 +73,16 @@ update_zoom :: proc(
 Pan :: struct {
 	zoom, dx, dy, grab_x, grab_y: f32,
 	panning:                      bool,
+	pane:                         Scroll_Pane,
 }
 
-pan :: proc(
-	ctx: ^Frame,
-	g: ^Pan,
-	x, y, w, h: f32,
-	base_w := f32(0),
-	base_h := f32(0),
-) {
+// Both free canvases and bounded viewers grab the content, never a gutter.
+pan_gesture :: proc(ctx: ^Frame, g: ^Pan, r: Rect, wheel := true) {
+	x, y, w, h := r.x, r.y, r.w, r.h
 	input := ctx.input
 	if g.zoom <= 0 do g.zoom = 1
 	here, hit := hit_rect(ctx, x, y, w, h)
-	if here && input.scroll_y != 0 {
+	if wheel && here && input.scroll_y != 0 {
 		old := g.zoom
 		g.zoom = clamp(
 			old *
@@ -104,6 +101,16 @@ pan :: proc(
 	if hit do g.panning, g.grab_x, g.grab_y = true, input.mouse_x - g.dx, input.mouse_y - g.dy
 	if !input.mouse_down do g.panning = false
 	if g.panning do g.dx, g.dy = input.mouse_x - g.grab_x, input.mouse_y - g.grab_y
+}
+
+pan :: proc(
+	ctx: ^Frame,
+	g: ^Pan,
+	x, y, w, h: f32,
+	base_w := f32(0),
+	base_h := f32(0),
+) {
+	pan_gesture(ctx, g, {x, y, w, h})
 	if d := ctx.directions; d != nil && !g.panning {
 		g.dx -= d.scroll.x
 		g.dy -= d.scroll.y
