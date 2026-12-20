@@ -222,7 +222,9 @@ neighbour :: proc(
 		width, height = height, width
 	}
 	if move == .Left || move == .Up do dx = -dx
-	if dx <= 1 do return
+	// A slightly offset row above a wide field must not steal
+	// Left or Right from its neighbour on the same line.
+	if dx <= 1 || abs(dy) >= height && abs(dy) > dx do return
 	gap := max(0, dx - width)
 	cross := max(0, abs(dy) - height)
 	return gap + dx * 0.3 + abs(dy) * 0.4 + 3 * cross, true
