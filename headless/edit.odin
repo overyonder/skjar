@@ -197,14 +197,95 @@ edit_input :: proc(
 ) -> (
 	result: Edit,
 ) {
+	return edit_range(
+		input,
+		buf,
+		used,
+		c,
+		kind,
+		lines,
+		0,
+		len(input_keys(input)),
+	)
+}
+
+// Split only batches containing focus changes. A tab is a delimiter,
+// never a submit in the field that receives the focus.
+edit_field :: proc(
+	f: ^Frame,
+	id: u64,
+	buf: []u8,
+	used: ^int,
+	c: ^Caret,
+	kind: Entry = .Text,
+) -> (
+	result: Edit,
+) {
+	if f.activated == id do f.activated = 0
+	if f.tab_count == 0 || f.input.key_count == 0 {
+		if f.focus != id do return
+		result = edit_input(f.input, buf, used, c, kind)
+		if result.submitted || result.cancelled do f.focus, f.tab_anchor = 0, id
+		return
+	}
+	first := 0
+	for i in 0 ..= f.tab_count {
+		owner, end := f.focus, len(input_keys(f.input))
+		if i < f.tab_count {
+			tab :=
+				i < len(f.tabs) ? f.tabs[i] : f.input.buffer.tabs[i - len(f.tabs)]
+			owner, end = tab.id, tab.before
+		}
+		if owner == id {
+			edit := edit_range(
+				f.input,
+				buf,
+				used,
+				c,
+				kind,
+				nil,
+				first,
+				end,
+			)
+			result.handled = true
+			result.full |= edit.full
+			result.changed |= edit.changed
+			result.cancelled |= edit.cancelled
+			if edit.submitted {
+				result.submitted = true
+				result.submitted_by = edit.submitted_by
+			}
+			if i == f.tab_count && (edit.submitted || edit.cancelled) do f.focus, f.tab_anchor = 0, id
+		}
+		first = end + 1
+	}
+	return
+}
+
+@(private)
+edit_range :: proc(
+	input: ^Input,
+	buf: []u8,
+	used: ^int,
+	c: ^Caret,
+	kind: Entry,
+	lines: ^[dynamic]int,
+	first, last: int,
+) -> (
+	result: Edit,
+) {
 	sync_caret(c, string(buf[:used^]))
 	result.handled = true
 	read_only := kind == .Read_Only
 	text := input_text(input)
 	if input.ctrl_down && !input.committed do text = ""
 	pos := 0
+	keys := input_keys(input)
+	if first > 0 do pos = int(stroke(input, first - 1).offset)
+	if last < len(keys) do text = text[:min(len(text), int(stroke(input, last).offset))]
 	result.full = input.overflow
-	for key, i in input_keys(input) {
+	for i in first ..< last {
+		key := keys[i]
 		event := stroke(input, i)
 		end := min(len(text), int(event.offset))
 		if end > pos {

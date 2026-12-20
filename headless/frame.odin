@@ -10,6 +10,12 @@ Rect :: struct #align (16) {
 	x, y, w, h: f32,
 }
 
+// The editor holding focus before a Tab owns the input up to that key.
+Tab :: struct {
+	id:     u64,
+	before: int,
+}
+
 Frame :: struct {
 	now:                       time.Tick,
 	// Request another frame while scrolling or animating.
@@ -31,6 +37,9 @@ Frame :: struct {
 	focus, activated:          u64,
 	activation_key:            Key,
 	tab_order:                 [dynamic]u64,
+	tabs:                      [16]Tab,
+	tab_count:                 int,
+	tab_anchor:                u64,
 }
 
 // Reuse storage until destroy_frame. Input coordinates refer to
@@ -173,23 +182,34 @@ Interaction :: struct {
 @(private = "file")
 navigate :: proc(ctx: ^Frame) {
 	ctx.activated, ctx.activation_key = 0, .None
+	ctx.tab_count = 0
 	order := ctx.tab_order[:]
 	defer clear(&ctx.tab_order)
 	if ctx.input.mouse_pressed || len(order) == 0 {
-		ctx.focus = 0
+		ctx.focus, ctx.tab_anchor = 0, 0
 		return
 	}
 	if ctx.input.key_count == 0 do return
 	current := -1
-	for id, i in order {
-		if id == ctx.focus {
-			current = i
-			break
-		}
-	}
-	if current < 0 do ctx.focus = 0
 	for key, i in input_keys(ctx.input) {
 		if key == .Tab {
+			if current < 0 {
+				anchor :=
+					ctx.focus != 0 ? ctx.focus : ctx.tab_anchor
+				ctx.tab_anchor = 0
+				if anchor != 0 do for id, j in order {
+					if id == anchor {
+						current = j
+						break
+					}
+				}
+				if current < 0 do ctx.focus = 0
+			}
+			n := ctx.tab_count
+			if n < len(ctx.tabs) do ctx.tabs[n] = {ctx.focus, i}
+			else do ctx.input.buffer.tabs[n - len(ctx.tabs)] = {ctx.focus, i}
+			ctx.tab_count += 1
+			ctx.input.consumed += {.Tab}
 			if .Shift in stroke(ctx.input, i).modifiers {
 				if current < 1 do current = len(order)
 				current -= 1
