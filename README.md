@@ -1,16 +1,16 @@
 # [![Skjár, an orange window and a longship at sunset](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
 
+**Skjár** is an immediate-mode GUI toolkit for Odin. It lays out controls in one pass and batches drawing on the GPU. On Windows and Linux it uses Vulkan 1.3. You can use your own renderer with [`skjar/headless`](headless).
+
+We built Skjár for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product), our game launcher. The other two tools we built for Archivist are [**Hashr**](https://github.com/overyonder/hashr) and [**Kambr**](https://github.com/overyonder/kambr). [See how they work together](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme). [Try the theme browser](https://skjar.dev/themes/) or [build a window in Odin](https://skjar.dev/tutorial/).
+
+The [native theme browser](example) has 641 entries. We repeated them to see how much work Skjár would do with a million rows. In a 688 × 432 viewport it still draws just the nine visible rows and the scrollbar.
+
 | List rows | Visible rows | Quads | Buffer bytes |
 | ---: | ---: | ---: | ---: |
 | 641 | 9 | 220 | 14,112 |
 | 10,000 | 9 | 220 | 14,112 |
 | **1,000,000** | **9** | **220** | **14,112** |
-
-**Skjár is an immediate-mode GUI toolkit for Odin.** We built it for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product), our game launcher. A shelf can hold hundreds of thousands of games. When you scroll, we work out which rows fit in the window and draw just those.
-
-[Try the theme browser](https://skjar.dev/themes/) or [build a window in Odin](https://skjar.dev/tutorial/). We built Skjár alongside [Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme) while optimising Archivist.
-
-The [native example](example) has 641 entries. For the other two runs in the table we just repeated them. We counted the drawing data for the first nine rows and the scrollbar in a 688 × 432 viewport.
 
 ![Skjár’s theme browser showing nine rows, the ArcPLATO Dark palette and a text contrast ratio of 17.86 to 1](.github/themes.png)
 
