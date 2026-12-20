@@ -197,6 +197,77 @@ form_replay :: proc(t: ^testing.T) {
 	}
 }
 
+// Window systems can deliver the same typing in a single wake, in
+// several bursts, or one event per draw. Every field must agree.
+@(test)
+tabbed_edits :: proc(t: ^testing.T) {
+	events :: 90
+	reference: [3]Editor(192)
+	submitted: [3]int
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	for batch in 1 ..= events {
+		view: Context
+		init_context(&view, &font)
+		defer destroy_context(&view)
+		buffer: headless.Input_Buffer
+		defer headless.destroy_input_buffer(&buffer)
+		input := Input {
+			buffer = &buffer,
+		}
+		editors: [3]Editor(192)
+		submits: [3]int
+		for first := -batch; first < events; first += batch {
+			headless.reset_input(&input)
+			for n in first ..< min(first + batch, events) {
+				if n < 0 do continue
+				if n % 3 == 1 {
+					headless.commit_text(
+						&input,
+						n % 2 == 0 ? "Ægir" : "Skjár",
+					)
+				} else {
+					input.shift_down = n % 5 == 0
+					key: Key =
+						n == events - 1 ? .Enter : n % 3 == 0 ? .Tab : n % 4 == 1 ? .Escape : .Left
+					headless.key_event(&input, key, true)
+					headless.key_event(&input, key, false)
+				}
+			}
+			if first >= 0 {
+				context.allocator = mem.panic_allocator()
+				context.temp_allocator = mem.panic_allocator()
+			}
+			f := frame(&view, {480, 320}, &input, {})
+			body := column(f, padding = 12, gap = 4)
+			for &e, i in editors {
+				result := field(
+					&body,
+					&e,
+					"Name",
+					id = u64(i + 1),
+				)
+				if result.submitted do submits[i] += 1
+			}
+		}
+		if batch == 1 {
+			reference, submitted = editors, submits
+			testing.expect(
+				t,
+				submits[0] + submits[1] + submits[2] == 1,
+			)
+			for e in editors do testing.expect(t, e.used != 0)
+		}
+		if !testing.expect(t, submits == submitted && view.focus == 0) do return
+		for &e, i in editors {
+			r := reference[i]
+			if !testing.expect(t, value(&e) == value(&r) && e.caret.at == r.caret.at && e.caret.mark == r.caret.mark && !e.focused) do return
+		}
+	}
+}
+
 // Applications that bake all of their own faces can omit the default
 // font. An icon-only strip must emit the same geometry with either atlas.
 @(test)

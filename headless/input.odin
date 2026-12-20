@@ -119,12 +119,14 @@ Input_Buffer :: struct {
 	keys:    [dynamic]Key,
 	strokes: [dynamic]Stroke,
 	text:    [dynamic]u8,
+	tabs:    [dynamic]Tab,
 }
 
 destroy_input_buffer :: proc(b: ^Input_Buffer) {
 	delete(b.keys)
 	delete(b.strokes)
 	delete(b.text)
+	delete(b.tabs)
 	b^ = {}
 }
 
@@ -185,6 +187,7 @@ reset_input :: proc "contextless" (input: ^Input) {
 		clear(&b.keys)
 		clear(&b.strokes)
 		clear(&b.text)
+		clear(&b.tabs)
 	}
 	input.key_count = 0
 	input.text_len = 0
@@ -273,6 +276,8 @@ key_event :: proc(
 		}
 		append(&b.keys, k)
 		append(&b.strokes, s)
+		// Space for navigation across native bursts, outside the draw loop.
+		if k == .Tab do append(&b.tabs, Tab{})
 	} else do i.overflow = true
 }
 

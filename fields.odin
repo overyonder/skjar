@@ -287,22 +287,23 @@ field_buffer :: proc(
 ) -> (
 	result: headless.Edit,
 ) {
-	if id != 0 do focused^ = ctx.focus == id
-	if ctx.input.mouse_pressed {
-		_, hit := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
-		focused^ = hit
-	}
-	if focused^ {
-		result = headless.edit_input(
-			ctx.input,
-			buf,
-			used,
-			c,
-			kind,
-		)
-		if result.cancelled || result.submitted {
-			focused^ = false
-			if id != 0 do ctx.focus, ctx.activated = 0, 0
+	if id != 0 && !ctx.input.mouse_pressed {
+		if ctx.focus == id || ctx.tab_count > 0 do result = headless.edit_field(ctx, id, buf, used, c, kind)
+		focused^ = ctx.focus == id
+	} else {
+		if ctx.input.mouse_pressed {
+			_, hit := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
+			focused^ = hit
+		}
+		if focused^ {
+			result = headless.edit_input(
+				ctx.input,
+				buf,
+				used,
+				c,
+				kind,
+			)
+			if result.cancelled || result.submitted do focused^ = false
 		}
 	}
 	entry(
