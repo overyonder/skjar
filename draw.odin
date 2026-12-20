@@ -228,7 +228,7 @@ stroke :: proc(
 				w,
 				width,
 			},
-			uv = {c, s, 0, 0},
+			axis = {c, s},
 			color = gpu.pack_hex(color),
 			corner_radius = width * 0.5,
 			clip_index = headless.current_clip_idx(&ctx.frame),

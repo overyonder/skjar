@@ -9,6 +9,7 @@ import "headless"
 // an atlas. The fallback font borrows the same texture.
 Font :: struct {
 	latin:          [256]Letter,
+	ascent, descent: f32,
 	extended:       map[rune]Letter,
 	fallback:       ^Font,
 	fallback_scale: f32,
@@ -30,6 +31,7 @@ bake_font :: proc(
 	defer close_typeface(&face)
 	clear(&font.extended)
 	font.latin = {}
+	font.ascent, font.descent = face.ascent, face.descent
 	font.fallback = fallback
 	font.fallback_scale = fallback_scale
 	for id, code in face.index {
