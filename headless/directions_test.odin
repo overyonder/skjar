@@ -88,3 +88,32 @@ direction_replay :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, hits == 1 && covered == 1)
 }
+
+// A focused slider consumes only its own axis. Cross-axis motion
+// reaches the next track without changing the current value.
+@(test)
+direction_tracks :: proc(t: ^testing.T) {
+	frame: Frame
+	defer destroy_frame(&frame)
+	focus: Focus
+	values: [2]int
+	for key in ([?]Key{.None, .Right, .Right, .Down, .Left, .Up, .Left}) {
+		d := Directions {
+			focus = &focus,
+			move  = key,
+		}
+		begin_frame(&frame, nil, 500, 400, {})
+		begin_directions(&frame, &d)
+		for &value, i in values {
+			value += direction_adjust(
+				&frame,
+				{10, 10 + f32(i) * 40, 190, 30},
+				.Horizontal,
+			)
+		}
+		pressable(&frame, 215, 10, 36, 30)
+		end_directions(&frame)
+		testing.expect(t, focus.adjustable)
+	}
+	testing.expect(t, values == [2]int{1, -1})
+}
