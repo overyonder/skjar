@@ -16,7 +16,7 @@ The [native example](example) has 641 entries. For the other two runs in the tab
 
 ## A million rows in Odin
 
-Run `git clone https://github.com/rakelang/skjar.git` in an empty directory, then `odin run skjar/example`. Choose **1,000,000 rows** and hit **End** to jump to the bottom.
+Run `git clone https://github.com/overyonder/skjar.git` in an empty directory, then `odin run skjar/example`. Choose **1,000,000 rows** and hit **End** to jump to the bottom.
 
 The window runs on Windows and Linux (Wayland or X11). It needs a Vulkan 1.3 GPU with dynamic rendering and synchronization2. The Wayland backend shares DMA-BUF images with the compositor. On Linux, install the development libraries for systemd, X11, Xrandr, Xext and Xrender. Gamepad support also uses libudev.
 
