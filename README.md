@@ -166,6 +166,6 @@ On a Wayland display with presentation feedback, use at least 1440 × 900 logica
 
 Both [benchmarks](bench) redraw 576 controls for 2,880 frames and disable allocations in the widget loop after 72 frames. They measure CPU time to build the frame, elapsed time from frame start until the GPU fence signals and the interval between presentations. A discarded frame or a sample over 1/144 second fails the run.
 
-We built Skjár for [Archivist](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product). [See how Archivist uses Skjár, Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme).
+We built Skjár for [Archivist](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product). [See how Archivist uses Skjár, Hæshr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme).
 
 [Skjár licence](LICENSE) · [Tinted Theming licence](tinted.odin) · [DejaVu Sans Mono licence](fonts/LICENSE)
