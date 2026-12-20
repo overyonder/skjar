@@ -194,7 +194,7 @@ window_proc :: proc "system" (
 	case w.WM_NCDESTROY:
 		w.SetWindowLongPtrW(hwnd, w.GWLP_USERDATA, 0)
 	case w.WM_APP:
-		if wp != 0 do win.needs_redraw = true
+		if wp != 0 || win.redraw_on_wake do win.needs_redraw = true
 		sync.atomic_store(&win.native.wake, 0)
 		return 0
 	case w.WM_PAINT:
