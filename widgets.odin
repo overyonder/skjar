@@ -3,7 +3,7 @@ package skjar
 import "core:math"
 import "headless"
 
-button :: proc(
+button_xy :: proc(
 	ctx: ^Context,
 	x, y, w, h: f32,
 	label: string,
@@ -140,7 +140,7 @@ caption :: proc(
 	)
 }
 
-checkbox :: proc(
+checkbox_xy :: proc(
 	ctx: ^Context,
 	x, y, size: f32,
 	checked: bool,

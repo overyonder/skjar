@@ -30,7 +30,7 @@ track :: proc(
 
 // The rectangle is the hit area. A held thumb continues to
 // follow the pointer after it leaves the track.
-slider :: proc(
+slider_at :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
 	value: ^f32,

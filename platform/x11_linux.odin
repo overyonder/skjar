@@ -5,6 +5,7 @@ package platform
 import "../headless"
 
 import "core:strconv"
+import "core:sync"
 import "core:sys/linux"
 import x "vendor:x11/xlib"
 
@@ -19,11 +20,15 @@ foreign randr {
 
 foreign import libx11 "system:X11"
 foreign libx11 {
+	XCloseIM           :: proc(im: x.XIM) -> i32 ---
+	XDestroyIC         :: proc(ic: x.XIC) ---
 	XrmDestroyDatabase :: proc(database: x.XrmDatabase) ---
 }
 
 X11_Window :: struct {
 	display:              ^x.Display,
+	im:                   x.XIM,
+	ic:                   x.XIC,
 	root, window:         x.Window,
 	protocols, delete_wm: x.Atom,
 	resources:            x.Atom,
@@ -36,6 +41,7 @@ X11_Window :: struct {
 connect_x11 :: proc(win: ^Window) -> Window_Error {
 	// Vulkan may access this connection from a driver thread.
 	if !x.InitThreads() do return .Connect_Failed
+	sync.once_do(&locale_once, init_x_locale)
 	d := x.OpenDisplay(nil)
 	if d == nil do return .Connect_Failed
 	n := &win.native.x11
@@ -116,6 +122,23 @@ open_x11 :: proc(
 			.StructureNotify,
 		},
 	)
+	repeat: b32
+	x.XkbSetDetectableAutoRepeat(d, true, &repeat)
+	n.im = x.OpenIM(d, nil, nil, nil)
+	if n.im != nil {
+		n.ic = x.CreateIC(
+			n.im,
+			x.XNInputStyle,
+			x.XIMStyle(
+				x.XIMPreeditNothing | x.XIMStatusNothing,
+			),
+			x.XNClientWindow,
+			n.window,
+			x.XNFocusWindow,
+			n.window,
+			rawptr(nil),
+		)
+	}
 	x.MapWindow(d, n.window)
 	// Flush the creation before the Vulkan loader sees this XID.
 	attr: x.XWindowAttributes
@@ -126,6 +149,8 @@ open_x11 :: proc(
 }
 
 close_x11 :: proc(n: ^Native_Window) {
+	if n.x11.ic != nil do XDestroyIC(n.x11.ic)
+	if n.x11.im != nil do XCloseIM(n.x11.im)
 	if n.x11.window != 0 do x.DestroyWindow(n.x11.display, n.x11.window)
 	x.CloseDisplay(n.x11.display)
 }
@@ -277,9 +302,10 @@ pump_x11 :: proc(win: ^Window, timeout_ms: i32) -> bool {
 		timeout,
 	)
 	if !ok do return false
-	for _ in 0 ..< x.Pending(d) {
+	for x.Pending(d) != 0 {
 		event: x.XEvent
 		x.NextEvent(d, &event)
+		if x.FilterEvent(&event, 0) do continue
 		x11_event(win, &event)
 		if win.should_close do break
 	}
@@ -320,7 +346,7 @@ x11_event :: proc(win: ^Window, e: ^x.XEvent) {
 		if msg.message_type == n.protocols &&
 		   msg.format == 32 &&
 		   x.Atom(msg.data.l[0]) == n.delete_wm {
-			win.should_close = true
+			close_request(win)
 		}
 	case .DestroyNotify:
 		n.window, win.should_close = 0, true
@@ -342,15 +368,14 @@ x11_event :: proc(win: ^Window, e: ^x.XEvent) {
 		// A move can return focus to PointerRoot. The pointer still
 		// crosses our window, but the gamepad must follow keyboard focus.
 		if e.xfocus.detail == .NotifyPointer || e.xfocus.detail == .NotifyInferior do return
-		win.focused = e.type == .FocusIn
-		if !win.focused && input != nil {
-			input.ctrl_down, input.shift_down, input.mouse_down =
-				false, false, false
+		keyboard_focus(win, e.type == .FocusIn)
+		if n.ic != nil {
+			if win.focused do x.SetICFocus(n.ic)
+			else do x.UnsetICFocus(n.ic)
 		}
-		win.needs_redraw = true
 	case .KeyPress, .KeyRelease:
 		if e.type == .KeyPress do win.focused = true
-		if input != nil do x11_key(input, &e.xkey)
+		if input != nil do x11_key(win, &e.xkey)
 		win.needs_redraw = true
 	case .EnterNotify,
 	     .LeaveNotify,
@@ -414,80 +439,60 @@ x11_pointer :: proc(
 	}
 }
 
-x11_key :: proc(input: ^headless.Input, event: ^x.XKeyEvent) {
-	bytes: [32]u8
+x11_key :: proc(win: ^Window, event: ^x.XKeyEvent) {
+	i := win.input
+	i.ctrl_down = .ControlMask in event.state
+	i.shift_down = .ShiftMask in event.state
+	i.alt_down = .Mod1Mask in event.state
+	i.command_down = .Mod4Mask in event.state
+	bytes: [128]u8
 	sym: x.KeySym
-	count := x.LookupString(
-		event,
-		raw_data(bytes[:]),
-		len(bytes),
-		&sym,
-		nil,
-	)
-	pressed := event.type == .KeyPress
-	input.ctrl_down = .ControlMask in event.state
-	input.shift_down = .ShiftMask in event.state
-	#partial switch sym {
-	case .XK_Control_L, .XK_Control_R:
-		input.ctrl_down = pressed
-	case .XK_Shift_L, .XK_Shift_R:
-		input.shift_down = pressed
-	}
-	if !pressed do return
-	input.key_pressed = true
-	#partial switch sym {
-	case .XK_Escape:
-		push_key(input, .Escape)
-	case .XK_Return, .XK_KP_Enter:
-		push_key(input, .Enter)
-	case .XK_space, .XK_KP_Space:
-		push_key(input, .Space)
-	case .XK_BackSpace:
-		push_key(input, .Backspace)
-	case .XK_Delete, .XK_KP_Delete:
-		push_key(input, .Delete)
-	case .XK_Tab, .XK_KP_Tab, .XK_ISO_Left_Tab:
-		push_key(input, .Tab)
-	case .XK_Up, .XK_KP_Up:
-		push_key(input, .Up)
-	case .XK_Down, .XK_KP_Down:
-		push_key(input, .Down)
-	case .XK_Left, .XK_KP_Left:
-		push_key(input, .Left)
-	case .XK_Right, .XK_KP_Right:
-		push_key(input, .Right)
-	case .XK_Home, .XK_KP_Home:
-		push_key(input, .Home)
-	case .XK_End, .XK_KP_End:
-		push_key(input, .End)
-	case .XK_Page_Up, .XK_KP_Page_Up:
-		push_key(input, .Page_Up)
-	case .XK_Page_Down, .XK_KP_Page_Down:
-		push_key(input, .Page_Down)
-	case .XK_a, .XK_A:
-		push_key(input, .A)
-	case .XK_f, .XK_F:
-		push_key(input, .F)
-	case .XK_F5:
-		push_key(input, .F5)
-	}
-	if input.ctrl_down {
-		#partial switch sym {
-		case .XK_equal, .XK_plus, .XK_KP_Add:
-			input.zoom_steps += 1
-		case .XK_minus, .XK_KP_Subtract:
-			input.zoom_steps -= 1
-		case .XK_0, .XK_KP_0:
-			input.zoom_reset, input.zoom_steps = true, 0
-		}
+	if event.type == .KeyRelease {
+		x.LookupString(
+			event,
+			raw_data(bytes[:]),
+			len(bytes),
+			&sym,
+			nil,
+		)
+		desktop_key(win, sym, false)
 		return
 	}
-	for ch in bytes[:count] {
-		if ch >= 0x20 &&
-		   ch < 0x7f &&
-		   int(input.text_len) < len(input.text_buf) {
-			input.text_buf[input.text_len] = ch
-			input.text_len += 1
-		}
+	n := &win.native.x11
+	if n.ic == nil {
+		count := x.LookupString(
+			event,
+			raw_data(bytes[:]),
+			len(bytes),
+			&sym,
+			nil,
+		)
+		if desktop_key(win, sym, true) do for ch in bytes[:count] do commit_rune(win, rune(ch))
+		return
 	}
+	status: x.LookupStringStatus
+	buf := bytes[:]
+	count := x.Xutf8LookupString(
+		n.ic,
+		event,
+		cstring(raw_data(buf)),
+		i32(len(buf)),
+		&sym,
+		&status,
+	)
+	if status == .BufferOverflow {
+		buf = make([]u8, count + 1)
+		defer delete(buf)
+		count = x.Xutf8LookupString(
+			n.ic,
+			event,
+			cstring(raw_data(buf)),
+			i32(len(buf)),
+			&sym,
+			&status,
+		)
+		if desktop_key(win, sym, true) && count > 0 && int(count) <= len(buf) do commit_text(win, string(buf[:count]))
+		return
+	}
+	if desktop_key(win, sym, true) && count > 0 && buf[0] >= 32 && buf[0] != 127 do commit_text(win, string(buf[:count]))
 }

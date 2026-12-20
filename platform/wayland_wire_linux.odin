@@ -104,9 +104,6 @@ WL_KEYBOARD_EVT_LEAVE         :: u32(2)
 WL_KEYBOARD_EVT_KEY           :: u32(3)
 WL_KEYBOARD_EVT_MODIFIERS     :: u32(4)
 WL_KEYBOARD_KEY_STATE_PRESSED :: u32(1)
-WL_MOD_MASK_SHIFT             :: u32(1 << 0)
-WL_MOD_MASK_CAPS              :: u32(1 << 1)
-WL_MOD_MASK_CTRL              :: u32(1 << 2)
 
 // --- xdg-shell and xdg-decoration-unstable-v1 -----------------
 

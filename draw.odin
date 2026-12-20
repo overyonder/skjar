@@ -48,16 +48,18 @@ Reuses backing slices across frames so steady-state redraws do
 zero heap allocations.
 */
 Context :: struct {
-	using frame: headless.Frame,
-	motion:      Motion,
-	theme:       Theme,
-	glyph_scale: f32,
-	quads:       [dynamic]gpu.UI_Quad,
-	scratch:     [dynamic]gpu.UI_Quad,
-	font:        ^Mono_Font,
-	lines:       [dynamic]string,
-	density:     [2]f32, // device pixels per unit
-	pixel:       [2]f32, // logical size of one pixel
+	using frame:        headless.Frame,
+	sequence, dragging: u64,
+	motion:             Motion,
+	theme:              Theme,
+	glyph_scale:        f32,
+	quads:              [dynamic]gpu.UI_Quad,
+	scratch:            [dynamic]gpu.UI_Quad,
+	font:               ^Mono_Font,
+	owns_font: bool,
+	lines:              [dynamic]string,
+	density:            [2]f32, // device pixels per unit
+	pixel:              [2]f32, // logical size of one pixel
 }
 
 // Upload each sheet once. Ordinary resizes reuse the GPU copy.
@@ -102,6 +104,10 @@ destroy_context :: proc(ctx: ^Context) {
 	restore_quads(ctx)
 	delete(ctx.quads)
 	delete(ctx.lines)
+    if ctx.owns_font {
+        destroy_mono_font(ctx.font)
+        free(ctx.font)
+    }
 	headless.destroy_frame(&ctx.frame)
 	ctx^ = {}
 }
@@ -134,8 +140,29 @@ begin_frame :: proc(
 	input: ^headless.Input,
 	r: ^gpu.Renderer = nil,
 ) {
-	set_palette(&ctx.theme, win.appearance.scheme == .Light)
-	restore_quads(ctx)
+	width, height := platform.buffer_size(win)
+    start_frame(ctx, input, {f32(win.width), f32(win.height)}, {f32(width),f32(height)}, time.tick_now(), win.appearance.scheme == .Light, r)
+}
+
+// A zero context lazily owns the default face. To share a baked face,
+// pass an initialized context. In both cases destroy_context releases
+// the frame's storage without touching a caller-owned face.
+frame :: proc(ctx: ^Context, size: [2]f32, input: ^Input, now: time.Tick) -> ^Frame {
+    if raw_data(ctx.quads) == nil && raw_data(ctx.scratch) == nil {
+        font := new(Mono_Font)
+        font^ = build_mono_font()
+        init_context(ctx, font)
+        ctx.owns_font = true
+    }
+    if ctx.owns_font && ctx.font.scale != ctx.zoom.scale do delete(bake_mono(ctx.font, ctx.zoom.scale))
+    start_frame(ctx, input, size, size, now, false, nil)
+    return ctx
+}
+
+@(private)
+start_frame :: #force_inline proc(ctx: ^Context, input: ^Input, size, pixels: [2]f32, now: time.Tick, light: bool, r: ^gpu.Renderer) {
+    set_palette(&ctx.theme, light)
+    restore_quads(ctx)
 	clear(&ctx.quads)
 	if r != nil && raw_data(ctx.quads) != nil {
 		if dst := gpu.map_quads(r); dst != nil do borrow_quads(ctx, dst)
@@ -144,17 +171,12 @@ begin_frame :: proc(
 	headless.begin_frame(
 		&ctx.frame,
 		input,
-		f32(win.width),
-		f32(win.height),
-		time.tick_now(),
+		size.x, size.y, now,
 	)
+	ctx.sequence = 0
 	ctx.motion.sequence += 1
 	ctx.motion.scene = 0
-	width, height := platform.buffer_size(win)
-	ctx.density = {
-		f32(width) / ctx.width,
-		f32(height) / ctx.height,
-	}
+	ctx.density = {pixels.x / ctx.width, pixels.y / ctx.height}
 	ctx.pixel = 1 / ctx.density
 	ctx.glyph_scale = 1
 }
@@ -303,7 +325,7 @@ push_text :: proc(
 	return truncated
 }
 
-@(private = "file")
+@(private)
 emit_glyph :: #force_inline proc(
 	ctx: ^Context,
 	font: ^Mono_Font,

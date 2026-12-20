@@ -134,6 +134,7 @@ entry :: proc(
 	kind: headless.Entry = .Text,
 	reserve: f32 = 0,
 	enabled := true,
+	id: u64 = 0,
 ) -> (
 	state: headless.Interaction,
 	clipped: bool,
@@ -146,6 +147,7 @@ entry :: proc(
 		a.y,
 		a.w,
 		a.h,
+		id,
 		enabled = enabled,
 	)
 	state.focused = (focus || state.pressed) && enabled
@@ -271,7 +273,7 @@ entry_content :: proc(
 	return cut || first > 0
 }
 
-field :: proc(
+field_buffer :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
 	buf: []u8,
@@ -281,9 +283,11 @@ field :: proc(
 	hint: string,
 	font: ^Font = nil,
 	kind: headless.Entry = .Text,
+	id: u64 = 0,
 ) -> (
 	result: headless.Edit,
 ) {
+	if id != 0 do focused^ = ctx.focus == id
 	if ctx.input.mouse_pressed {
 		_, hit := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
 		focused^ = hit
@@ -296,7 +300,10 @@ field :: proc(
 			c,
 			kind,
 		)
-		if result.cancelled || result.submitted do focused^ = false
+		if result.cancelled || result.submitted {
+			focused^ = false
+			if id != 0 do ctx.focus, ctx.activated = 0, 0
+		}
 	}
 	entry(
 		ctx,
@@ -307,6 +314,7 @@ field :: proc(
 		hint,
 		font,
 		kind,
+		id = id,
 	)
 	return
 }

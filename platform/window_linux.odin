@@ -6,12 +6,9 @@ x11_linux.odin shares eventfd wakeups and desktop integration.
 
 Speaks Wayland (`wl_compositor`, `xdg-shell`, `xdg-decoration`,
 `wl_seat`, `zwp_linux_dmabuf_v1`, `wp_linux_drm_syncobj_v1`)
-directly over a Unix domain socket with zero `libwayland-client`,
-`libffi`, or `libxkbcommon` dependencies.
+directly over a Unix domain socket. XKB reads the desktop keymap.
 */
 package platform
-
-import "../headless"
 
 import "core:fmt"
 import "core:mem"
@@ -71,9 +68,7 @@ Native_Window :: struct {
 	sync_done:       bool,
 	configured:      bool,
 	dmabuf_fb_done:  bool,
-	mod_shift:       bool,
-	mod_caps:        bool,
-	mod_ctrl:        bool,
+	keyboard:        Keyboard,
 }
 
 // ==============================================================
@@ -308,6 +303,7 @@ _open_window :: proc(
 
 _close_window :: proc(win: ^Window) {
 	stop_appearance(win)
+	close_keyboard(&win.native.keyboard)
 	n := &win.native
 	w := &n.wire
 
@@ -1238,7 +1234,7 @@ handle_xdg_toplevel_event :: proc(
 			win.native.pending_h = u32(h)
 		}
 	case XDG_TOPLEVEL_EVT_CLOSE:
-		win.should_close = true
+		close_request(win)
 	}
 }
 
@@ -1415,7 +1411,8 @@ handle_seat_event :: proc(
 			)
 		}
 		n.keyboard_id = 0
-		win.focused = false
+		keyboard_focus(win, false)
+		close_keyboard(&n.keyboard)
 	}
 }
 
@@ -1513,303 +1510,91 @@ handle_keyboard_event :: proc(
 
 	switch opcode {
 	case WL_KEYBOARD_EVT_KEYMAP:
-		// Compositor sends an open keymap fd via SCM_RIGHTS;
-		// pop and close it so the fd FIFO stays aligned.
 		fd := wl_pop_fd(&n.wire)
-		if fd >= 0 {
-			linux.close(linux.Fd(fd))
+		if fd < 0 do return
+		defer linux.close(linux.Fd(fd))
+		format, a := wl_read_u32(payload, &off)
+		size, b := wl_read_u32(payload, &off)
+		// The last keyboard left the seat. A new one will send a fresh map.
+		if a && b && format == 0 {
+			close_keyboard(&n.keyboard)
+			return
 		}
-
+		if !a ||
+		   !b ||
+		   !load_keymap(
+				   &n.keyboard,
+				   linux.Fd(fd),
+				   format,
+				   size,
+			   ) {
+			fmt.eprintln(
+				"wayland: could not read the seat keyboard layout",
+				format,
+				size,
+				fd,
+			)
+		}
 	case WL_KEYBOARD_EVT_ENTER:
-		win.focused = true
+		keyboard_focus(win, true)
 	case WL_KEYBOARD_EVT_LEAVE:
-		win.focused = false
-		n.mod_shift = false
-		n.mod_ctrl = false
-		if win.input != nil {
-			win.input.shift_down = false
-			win.input.ctrl_down = false
-		}
-
+		keyboard_focus(win, false)
+		if n.keyboard.compose != nil do compose_state_reset(n.keyboard.compose)
 	case WL_KEYBOARD_EVT_MODIFIERS:
-		_, _ = wl_read_u32(payload, &off) // serial
-		depressed, ok1 := wl_read_u32(payload, &off)
-		_, _ = wl_read_u32(payload, &off) // latched
-		locked, ok2 := wl_read_u32(payload, &off)
-		if ok1 && ok2 {
-			n.mod_shift = (depressed & WL_MOD_MASK_SHIFT) != 0
-			n.mod_caps = (locked & WL_MOD_MASK_CAPS) != 0
-			n.mod_ctrl = (depressed & WL_MOD_MASK_CTRL) != 0
-			if win.input != nil {
-				win.input.shift_down = n.mod_shift
-				win.input.ctrl_down = n.mod_ctrl
-			}
+		_, _ = wl_read_u32(payload, &off)
+		depressed, a := wl_read_u32(payload, &off)
+		latched, b := wl_read_u32(payload, &off)
+		locked, c := wl_read_u32(payload, &off)
+		group, d := wl_read_u32(payload, &off)
+		state := n.keyboard.state
+		if !a || !b || !c || !d || state == nil do return
+		state_update_mask(
+			state,
+			depressed,
+			latched,
+			locked,
+			0,
+			0,
+			group,
+		)
+		if i := win.input; i != nil {
+			EFFECTIVE :: 1 << 3
+			i.shift_down =
+				state_mod_name_is_active(
+					state,
+					"Shift",
+					EFFECTIVE,
+				) >
+				0
+			i.ctrl_down =
+				state_mod_name_is_active(
+					state,
+					"Control",
+					EFFECTIVE,
+				) >
+				0
+			i.alt_down =
+				state_mod_name_is_active(
+					state,
+					"Mod1",
+					EFFECTIVE,
+				) >
+				0
+			i.command_down =
+				state_mod_name_is_active(
+					state,
+					"Mod4",
+					EFFECTIVE,
+				) >
+				0
 		}
-
 	case WL_KEYBOARD_EVT_KEY:
-		_, _ = wl_read_u32(payload, &off) // serial
-		_, _ = wl_read_u32(payload, &off) // time
-		evdev_key, ok1 := wl_read_u32(payload, &off)
-		state, ok2 := wl_read_u32(payload, &off)
-		if !ok1 || !ok2 {
-			return
-		}
-		pressed := state == WL_KEYBOARD_KEY_STATE_PRESSED
-
-		switch evdev_key {
-		case 42, 54:
-			// KEY_LEFTSHIFT, KEY_RIGHTSHIFT
-			n.mod_shift = pressed
-		case 29, 97:
-			// KEY_LEFTCTRL, KEY_RIGHTCTRL
-			n.mod_ctrl = pressed
-		}
-
-		inp := win.input
-		if inp == nil {
-			return
-		}
-		inp.shift_down = n.mod_shift
-		inp.ctrl_down = n.mod_ctrl
-		if !pressed {
-			return
-		}
-		inp.key_pressed = true
-		win.needs_redraw = true
-
-		if n.mod_ctrl {
-			switch evdev_key {
-			case 13, 78:
-				inp.zoom_steps += 1 // =, keypad +
-			case 12, 74:
-				inp.zoom_steps -= 1 // -, keypad -
-			case 11, 82:
-				inp.zoom_reset, inp.zoom_steps = true, 0
-			}
-		}
-		if mapped := evdev_to_key(evdev_key); mapped != .None {
-			push_key(inp, mapped)
-		}
-
-		if !n.mod_ctrl {
-			ch := evdev_to_ascii(
-				evdev_key,
-				n.mod_shift,
-				n.mod_caps,
-			)
-			if ch >= 0x20 &&
-			   ch != 0x7f &&
-			   int(inp.text_len) < len(inp.text_buf) {
-				inp.text_buf[inp.text_len] = ch
-				inp.text_len += 1
-			}
-		}
+		_, _ = wl_read_u32(payload, &off)
+		_, _ = wl_read_u32(payload, &off)
+		code, a := wl_read_u32(payload, &off)
+		state, b := wl_read_u32(payload, &off)
+		if a && b do wayland_key(win, code, state == WL_KEYBOARD_KEY_STATE_PRESSED)
 	}
-}
-
-push_key :: proc "contextless" (
-	inp: ^headless.Input,
-	k: headless.Key,
-) {
-	if int(inp.key_count) < len(inp.keys) {
-		inp.keys[inp.key_count] = k
-		inp.key_count += 1
-	}
-}
-
-@(private = "file")
-evdev_to_key :: proc "contextless" (code: u32) -> headless.Key {
-	switch code {
-	case 1:
-		return .Escape // KEY_ESC
-	case 14:
-		return .Backspace // KEY_BACKSPACE
-	case 15:
-		return .Tab // KEY_TAB
-	case 28, 96:
-		return .Enter // KEY_ENTER, KEY_KPENTER
-	case 30:
-		return .A // KEY_A
-	case 33:
-		return .F // KEY_F
-	case 57:
-		return .Space // KEY_SPACE
-	case 63:
-		return .F5 // KEY_F5
-	case 102:
-		return .Home // KEY_HOME
-	case 103:
-		return .Up // KEY_UP
-	case 104:
-		return .Page_Up // KEY_PAGEUP
-	case 105:
-		return .Left // KEY_LEFT
-	case 106:
-		return .Right // KEY_RIGHT
-	case 107:
-		return .End // KEY_END
-	case 108:
-		return .Down // KEY_DOWN
-	case 109:
-		return .Page_Down // KEY_PAGEDOWN
-	case 111:
-		return .Delete // KEY_DELETE
-	}
-	return .None
-}
-
-@(private = "file")
-EVDEV_US_BASE := [58]u8 {
-	2  = '1',
-	3  = '2',
-	4  = '3',
-	5  = '4',
-	6  = '5',
-	7  = '6',
-	8  = '7',
-	9  = '8',
-	10 = '9',
-	11 = '0',
-	12 = '-',
-	13 = '=',
-	16 = 'q',
-	17 = 'w',
-	18 = 'e',
-	19 = 'r',
-	20 = 't',
-	21 = 'y',
-	22 = 'u',
-	23 = 'i',
-	24 = 'o',
-	25 = 'p',
-	26 = '[',
-	27 = ']',
-	30 = 'a',
-	31 = 's',
-	32 = 'd',
-	33 = 'f',
-	34 = 'g',
-	35 = 'h',
-	36 = 'j',
-	37 = 'k',
-	38 = 'l',
-	39 = ';',
-	40 = '\'',
-	41 = '`',
-	43 = '\\',
-	44 = 'z',
-	45 = 'x',
-	46 = 'c',
-	47 = 'v',
-	48 = 'b',
-	49 = 'n',
-	50 = 'm',
-	51 = ',',
-	52 = '.',
-	53 = '/',
-	55 = '*',
-	57 = ' ',
-}
-
-@(private = "file")
-EVDEV_US_SHIFT := [58]u8 {
-	2  = '!',
-	3  = '@',
-	4  = '#',
-	5  = '$',
-	6  = '%',
-	7  = '^',
-	8  = '&',
-	9  = '*',
-	10 = '(',
-	11 = ')',
-	12 = '_',
-	13 = '+',
-	16 = 'Q',
-	17 = 'W',
-	18 = 'E',
-	19 = 'R',
-	20 = 'T',
-	21 = 'Y',
-	22 = 'U',
-	23 = 'I',
-	24 = 'O',
-	25 = 'P',
-	26 = '{',
-	27 = '}',
-	30 = 'A',
-	31 = 'S',
-	32 = 'D',
-	33 = 'F',
-	34 = 'G',
-	35 = 'H',
-	36 = 'J',
-	37 = 'K',
-	38 = 'L',
-	39 = ':',
-	40 = '"',
-	41 = '~',
-	43 = '|',
-	44 = 'Z',
-	45 = 'X',
-	46 = 'C',
-	47 = 'V',
-	48 = 'B',
-	49 = 'N',
-	50 = 'M',
-	51 = '<',
-	52 = '>',
-	53 = '?',
-	55 = '*',
-	57 = ' ',
-}
-
-@(private = "file")
-evdev_to_ascii :: proc "contextless" (
-	code: u32,
-	shift: bool,
-	caps: bool,
-) -> u8 {
-	if code < len(EVDEV_US_BASE) {
-		base := EVDEV_US_BASE[code]
-		if base >= 'a' && base <= 'z' {
-			return(
-				EVDEV_US_SHIFT[code] if (shift != caps) else base \
-			)
-		}
-		return EVDEV_US_SHIFT[code] if shift else base
-	}
-	switch code {
-	case 71:
-		return '7' // KEY_KP7
-	case 72:
-		return '8' // KEY_KP8
-	case 73:
-		return '9' // KEY_KP9
-	case 74:
-		return '-' // KEY_KPMINUS
-	case 75:
-		return '4' // KEY_KP4
-	case 76:
-		return '5' // KEY_KP5
-	case 77:
-		return '6' // KEY_KP6
-	case 78:
-		return '+' // KEY_KPPLUS
-	case 79:
-		return '1' // KEY_KP1
-	case 80:
-		return '2' // KEY_KP2
-	case 81:
-		return '3' // KEY_KP3
-	case 82:
-		return '0' // KEY_KP0
-	case 83:
-		return '.' // KEY_KPDOT
-	case 98:
-		return '/' // KEY_KPSLASH
-	}
-	return 0
 }
 
 // Fullscreen viewports use physical pixels. Prefer the
