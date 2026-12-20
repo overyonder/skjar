@@ -10,7 +10,9 @@ import "core:strings"
 // ==============================================================
 
 // Vulkan loader dynamic library name for the target OS.
-VULKAN_LOADER_LIB :: _VULKAN_LOADER_LIB
+when ODIN_OS != .Darwin {
+	VULKAN_LOADER_LIB :: _VULKAN_LOADER_LIB
+}
 
 // Native pickers return a path. The caller opens or creates the file.
 Chooser_Mode :: enum {
