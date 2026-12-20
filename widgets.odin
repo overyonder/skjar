@@ -147,6 +147,7 @@ checkbox :: proc(
 	overridden: bool = false,
 	id: u64 = 0,
 	mixed := false,
+	enabled := true,
 ) -> bool {
 	p := &ctx.theme.palette
 	state := headless.pressable(
@@ -156,6 +157,7 @@ checkbox :: proc(
 		size + 6,
 		size + 6,
 		id,
+		enabled,
 	)
 
 	on := reaction(ctx, x, y, .Check, checked || mixed, id)
