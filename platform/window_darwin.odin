@@ -149,6 +149,17 @@ mac_yes :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> bool {return(
 		true \
 	)}
 
+// Deliver the click that activates a second window. The desktop
+// dispatcher has the destination even before it becomes key.
+@(private)
+mac_first_mouse :: proc "c" (
+	_: ObjC.id,
+	_: ObjC.SEL,
+	_: ^NS.Event,
+) -> bool {
+	return true
+}
+
 @(private)
 view_method :: proc(
 	cls: ObjC.Class,
@@ -174,6 +185,12 @@ view_class :: proc() -> ObjC.Class {
 		0,
 	)
 	view_method(cls, "isFlipped", auto_cast mac_yes, "B@:")
+	view_method(
+		cls,
+		"acceptsFirstMouse:",
+		auto_cast mac_first_mouse,
+		"B@:@",
+	)
 	view_method(
 		cls,
 		"acceptsFirstResponder",
