@@ -82,6 +82,7 @@ Options :: struct {
 	title, id:  cstring,
 	size:       [2]u32,
 	fixed_size: bool,
+	controller: Controller_Mode,
 }
 
 run :: proc {

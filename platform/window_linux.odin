@@ -886,6 +886,7 @@ service_display :: proc(
 	if win.appearance.bus != nil && pfd[1].revents != {} do process_appearance(win)
 	if win.native.can_wake && .IN in pfd[len(pfd) - 1].revents {
 		if !drain_fd(win.native.wake_fd) do return false, false
+		win.needs_redraw |= win.redraw_on_wake
 	}
 	revents := pfd[0].revents
 	if (.ERR in revents) ||

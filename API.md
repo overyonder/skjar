@@ -187,7 +187,7 @@ When a focused field consumes Enter, the same press cannot also activate a defau
 
 ## 5. Controllers
 
-A game can read physical button positions, triggers and sticks directly.
+Set `controller = .Input` in the window options to read physical button positions, triggers and sticks. The default `.Disabled` opens no devices and starts no controller worker. The focused window receives the active device's report. Stick coordinates run from −1 to 1, positive right and down. The two `triggers` values run from released (0) to fully depressed (1).
 
 ```odin
 pad := ui.active_controller(f)
@@ -224,15 +224,18 @@ bindings := [Action]ui.Binding{
 The application supplies the typed binding table once for the action scope shared by `f` and `footer`. Both action handling and visible hints use that table. Changing a binding or switching devices updates the prompt and the control together.
 
 ```odin
-if ui.take_action(f, .Search) do open_search(app)
-if ui.take_action(f, .Launch) do launch_selected(app)
-if ui.take_action(f, .Back) do go_back(app)
+a := ui.actions(f, &bindings)
+if ui.take_action(a, .Search) do open_search(app)
+if ui.take_action(a, .Launch) do launch_selected(app)
+if ui.take_action(a, .Back) do go_back(app)
 
-ui.hint(&footer, .Search, "Search")
-ui.hint(&footer, .Launch, "Play")
+ui.hint(&footer, a, .Search, "Search")
+ui.hint(&footer, a, .Launch, "Play")
 ```
 
-`take_action` consumes an activation once. Focused controls get the first opportunity to handle input. Skjár manages focus navigation, repeat timing and device changes, including disconnection while a button is held. Repeat applies to navigation without repeatedly launching the selected item. Applications can opt into an onscreen keyboard that uses the same editor and text input path.
+The action scope borrows the frame and the binding table. Check actions after drawing the controls that get first use of input. `take_action` consumes a matching activation once. Use `.Navigate` for automatic directional focus and right-stick scrolling. Arrows repeat after 335 ms, then every 85 ms. An activation does not repeat. Disconnecting a controller clears the held state. Keyboard or pointer input switches the hints back to keys.
+
+`.Keyboard` also opens the onscreen keyboard when a controller selects a field. The keyboard sends edits through the same input stream. Embedded apps can call `controller_input(f, &state, sample, .Keyboard)` after starting a frame and `finish_controller(f)` after drawing. A headless test can supply the same sample and timestamp.
 
 ## 6. Lists, tables and large datasets
 

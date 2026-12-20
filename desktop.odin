@@ -30,6 +30,7 @@ Window :: struct {
 	next:        ^Window,
 	drawing:     bool,
 	pending_gpu: bool,
+	pad:         ^Native_Controller,
 }
 
 open :: proc(
@@ -70,6 +71,11 @@ window :: proc(
 	defer if !ok do destroy_context(&w.canvas)
 	w.canvas.window = w
 	if !configure_mono(&w.canvas, &w.native, &w.renderer) do return nil, false
+	if options.controller != .Disabled {
+		w.pad = new(Native_Controller)
+		w.pad.state.mode = options.controller
+		w.native.redraw_on_wake = true
+	}
 	if d.log != nil do w.native.listener = record_event
 	platform.attach(&d.dispatcher, &w.native)
 	reserve(&d.batch, len(d.dispatcher.windows))
@@ -97,6 +103,11 @@ close_native_window :: proc(w: ^Window) {
 	d := w.desktop
 	platform.detach(&d.dispatcher, &w.native)
 	w.native.listener = nil
+	if w.pad != nil {
+		disconnect_pad(w)
+		free(w.pad)
+		w.pad = nil
+	}
 	d.failed |= w.renderer.validation_errs != 0
 	gpu.destroy_renderer(&w.renderer)
 	destroy_context(&w.canvas)
@@ -204,6 +215,7 @@ wait :: proc(d: ^Desktop) -> bool {
 			continue
 		}
 		i += 1
+		if w.pad != nil && !n.focused do disconnect_pad(w)
 		if !drawable(n) do continue
 		if w.deadline != {} &&
 		   time.tick_since(w.deadline) >= 0 {
@@ -251,6 +263,7 @@ begin :: proc(w: ^Window) -> (^Frame, bool) {
 	w.native.needs_redraw = false
 	w.drawing = true
 	begin_frame(&w.canvas, &w.native, &w.input, &w.renderer)
+	if w.pad != nil do sample_pad(w)
 	return &w.canvas, true
 }
 
@@ -258,10 +271,13 @@ present :: proc(f: ^Frame) -> bool {
 	if f == nil || f.window == nil || !f.window.drawing do return false
 	w := f.window
 	w.drawing = false
+	if w.pad != nil do finish_controller(f)
 	quads, clips := end_frame(f, &w.renderer)
 	// Submission itself can dispatch more input. Preserve that input
 	// for the *next* draw, including when recreation is requested.
 	headless.reset_input(&w.input)
+	// A handler can hide its own window in the middle of a draw.
+	if w.native.hidden || !platform.configured(&w.native) do return true
 	switch gpu.draw_frame(&w.renderer, quads, clips) {
 	case .Presented:
 		w.native.needs_redraw |= f.animating || f.theme.dirty
@@ -279,6 +295,7 @@ show :: proc(w: ^Window) {
 }
 
 hide :: proc(w: ^Window) {
+	if w.pad != nil do disconnect_pad(w)
 	platform.set_visible(&w.native, false)
 }
 
@@ -288,4 +305,40 @@ set_title :: proc(w: ^Window, title: string) {
 
 fullscreen :: proc(w: ^Window, on: bool) {
 	platform.set_fullscreen(&w.native, on)
+}
+
+@(private)
+Native_Controller :: struct {
+	state:   Controller,
+	devices: platform.Gamepads,
+	reading: bool,
+}
+
+@(private)
+disconnect_pad :: proc(w: ^Window) {
+	p := w.pad
+	if !p.reading do return
+	platform.close_gamepads(&p.devices)
+	p.reading = false
+	if w.drawing do return
+	p.state = Controller {
+		mode  = p.state.mode,
+		focus = p.state.focus,
+	}
+}
+
+@(private)
+sample_pad :: proc(w: ^Window) {
+	p := w.pad
+	sample: Pad
+	if w.native.focused {
+		p.reading = true
+		when ODIN_OS == .Windows do p.devices.raw_enabled = true
+		sample = platform.read_gamepads(
+			&p.devices,
+			&w.native,
+			true,
+		)
+	}
+	controller_input(&w.canvas, &p.state, sample, p.state.mode)
 }

@@ -55,6 +55,7 @@ Pad_Event  :: struct {
 }
 Pad_Device :: struct {
 	buttons, held:   Pad_Buttons,
+	sticks:          Pad_Axes,
 	axes:            [8]Pad_Axis,
 	layout:          Pad_Layout,
 	scroll:          [2]f32,
@@ -101,6 +102,7 @@ pad_state :: proc(d: ^Pad_Device) -> (held: Pad_Buttons) {
 		span := i64(a.high) - i64(a.low)
 		pos := 2 * i64(a.value) - i64(a.high) - i64(a.low)
 		d.scroll[i] = pad_scroll(pos, span)
+		d.sticks.right_stick[i] = normal_axis(pos, span)
 	}
 	d.centre = d.centre && d.scroll != {}
 	if d.centre do d.scroll = {}
@@ -109,6 +111,8 @@ pad_state :: proc(d: ^Pad_Device) -> (held: Pad_Buttons) {
 		at := i64(a.value) - i64(a.low)
 		btn: Pad_Button =
 			i == 0 ? .Left_Trigger : .Right_Trigger
+		d.sticks.triggers[i] = f32(int(btn in d.buttons))
+		if span > 0 do d.sticks.triggers[i] = max(0, normal_axis(at, span))
 		if span > 0 &&
 		   at * 10 > span * (btn in d.held ? 4 : 6) {
 			held += {btn}
@@ -119,6 +123,7 @@ pad_state :: proc(d: ^Pad_Device) -> (held: Pad_Buttons) {
 		pos := 2 * i64(a.value) - i64(a.high) - i64(a.low)
 		neg: Pad_Button = i % 2 == 0 ? .Left : .Up
 		posi: Pad_Button = i % 2 == 0 ? .Right : .Down
+		if i < 2 do d.sticks.left_stick[i] = normal_axis(pos, width)
 		held += pad_axis(pos, width, neg, posi, d.held)
 	}
 	return
@@ -320,6 +325,7 @@ publish_pad :: proc(
 			held      = d.held,
 			pressed   = pressed,
 			scroll    = d.scroll,
+			axes      = d.sticks,
 		}
 	}
 	// Re-enumeration can reuse a slot for another device.
@@ -447,6 +453,7 @@ pad_thread :: proc(p: ^Gamepads) {
 			}
 			d := &set.devices[i]
 			before := d.scroll
+			prev := d.sticks
 			edges, ok := pad_events(slot.fd, d, batch)
 			if !ok {
 				refresh = true
@@ -454,7 +461,8 @@ pad_thread :: proc(p: ^Gamepads) {
 			}
 			claim :=
 				edges != {} ||
-				d.scroll != {} && d.scroll != before
+				d.scroll != {} && d.scroll != before ||
+				pad_moved(prev, d.sticks)
 			publish_pad(p, &set, generation, i, edges, claim)
 		}
 	}
@@ -479,7 +487,10 @@ read_gamepads :: proc(
 	enabled: bool,
 	background := false,
 ) -> Pad_Input {
-	active := enabled && (win.focused || background) && win.native.can_wake
+	active :=
+		enabled &&
+		(win.focused || background) &&
+		win.native.can_wake
 	if p.thread == nil {
 		if !active || p.closing do return {}
 		fd, err := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
