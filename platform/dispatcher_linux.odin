@@ -25,7 +25,7 @@ _close_dispatcher :: proc(d: ^Dispatcher) {
 }
 
 _reserve_dispatcher :: proc(d: ^Dispatcher) {
-	resize(&d.native.poll, 1 + 3 * len(d.windows))
+	resize(&d.native.poll, 1 + DISPLAY_FDS * len(d.windows))
 	resize(&d.native.offsets, 1 + len(d.windows))
 }
 
@@ -58,6 +58,7 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 			}
 			if !wl_wire_flush(&n.wire) do return false
 		}
+		timeout = paste_timeout(win, timeout)
 		count += prepare_display(win, fd, pfd[count:])
 	}
 	offsets[len(d.windows)] = count

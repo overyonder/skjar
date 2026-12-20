@@ -20,6 +20,7 @@ foreign randr {
 
 foreign import libx11 "system:X11"
 foreign libx11 {
+	XGetIMValues       :: proc(im: x.XIM, #c_vararg args: ..any) -> cstring ---
 	XCloseIM           :: proc(im: x.XIM) -> i32 ---
 	XDestroyIC         :: proc(ic: x.XIC) ---
 	XrmDestroyDatabase :: proc(database: x.XrmDatabase) ---
@@ -36,6 +37,8 @@ X11_Window :: struct {
 	output:               u32,
 	can_show_marquee:     bool,
 	marquee:              X11_Marquee,
+	transfer:             X11_Transfer,
+	preedit:              [dynamic]rune,
 }
 
 connect_x11 :: proc(win: ^Window) -> Window_Error {
@@ -88,6 +91,7 @@ open_x11 :: proc(
 		0,
 	)
 	if n.window == 0 do return .Surface_Failed
+	if !open_selection(n) do return .Configure_Failed
 	x.StoreName(d, n.window, title)
 	class := x.XClassHint {
 		res_name  = app_id,
@@ -120,6 +124,7 @@ open_x11 :: proc(
 			.FocusChange,
 			.Exposure,
 			.StructureNotify,
+			.PropertyChange,
 		},
 	)
 	repeat: b32
@@ -151,6 +156,7 @@ open_x11 :: proc(
 close_x11 :: proc(n: ^Native_Window) {
 	if n.x11.ic != nil do XDestroyIC(n.x11.ic)
 	if n.x11.im != nil do XCloseIM(n.x11.im)
+	delete(n.x11.preedit)
 	if n.x11.window != 0 do x.DestroyWindow(n.x11.display, n.x11.window)
 	x.CloseDisplay(n.x11.display)
 }
@@ -349,7 +355,13 @@ x11_event :: proc(win: ^Window, e: ^x.XEvent) {
 	if e.xany.window != n.window do return
 	input := win.input
 	#partial switch e.type {
+	case .SelectionClear,
+	     .SelectionRequest,
+	     .SelectionNotify,
+	     .PropertyNotify:
+		x11_selection_event(win, e)
 	case .ClientMessage:
+		x11_drag(win, &e.xclient)
 		msg := &e.xclient
 		if msg.message_type == n.protocols &&
 		   msg.format == 32 &&

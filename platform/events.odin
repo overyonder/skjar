@@ -64,11 +64,28 @@ Event_Data :: union {
 
 Listener :: #type proc(win: ^Window, data: Event_Data)
 
+// Enable native file drops and preedit reporting only for event readers.
+listen :: proc(win: ^Window, listener: Listener) {
+	win.listener = listener
+	when ODIN_OS == .Linux {
+		if win.native.x11.display != nil {
+			accept_x11_files(&win.native.x11, listener != nil)
+			if listener != nil do listen_x11(win)
+		}
+	} else when ODIN_OS == .Windows {
+		accept_files(win, listener != nil)
+	}
+}
+
 // A thread can dispatch messages for another window while it waits.
 // Bind the sink for the window's lifetime, independently of rendering.
 bind_input :: proc(win: ^Window, input: ^headless.Input) {
 	win.input = input
-	if input != nil do input.buffer = &win.input_storage
+	if input == nil do return
+	input.buffer = &win.input_storage
+	when ODIN_OS == .Linux {
+		if input.buffer.pending != nil && win.native.queue.start == {} do headless.resume_edits(input)
+	}
 }
 
 @(private)
@@ -108,6 +125,9 @@ commit_rune :: proc(win: ^Window, ch: rune) {
 @(private)
 keyboard_focus :: proc(win: ^Window, focused: bool) {
 	win.focused = focused
+	when ODIN_OS == .Linux {
+		if !focused do abort_paste(win)
+	}
 	if !focused && win.input != nil do headless.lose_focus(win.input)
 	win.needs_redraw = true
 	if win.listener != nil do win.listener(win, Focus_Changed{focused})

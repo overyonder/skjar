@@ -113,13 +113,23 @@ Stroke :: struct {
 	repeat:    bool,
 }
 
-// Only native bursts beyond the inline capacity use this storage.
-// A window reuses it across draws and owns it until close.
+// Native windows supply these on demand. Read borrows UTF-8 until
+// the next operation. A successful write owns a copy of the text.
+Clipboard :: struct {
+	user:  rawptr,
+	read:  proc(user: rawptr) -> string,
+	write: proc(user: rawptr, text: string) -> bool,
+}
+
+// A window owns this storage until close. Only input bursts beyond
+// the inline capacity need the dynamic arrays.
 Input_Buffer :: struct {
-	keys:    [dynamic]Key,
-	strokes: [dynamic]Stroke,
-	text:    [dynamic]u8,
-	tabs:    [dynamic]Tab,
+	clipboard: Clipboard,
+	pending:   ^Input,
+	keys:      [dynamic]Key,
+	strokes:   [dynamic]Stroke,
+	text:      [dynamic]u8,
+	tabs:      [dynamic]Tab,
 }
 
 destroy_input_buffer :: proc(b: ^Input_Buffer) {
@@ -259,11 +269,31 @@ key_event :: proc(
 	i.key_pressed = true
 	if k == .None do return
 	s := Stroke {
-		u32(len(input_text(i))),
-		modifiers(i),
-		repeat || k in i.keys_held,
+		modifiers = modifiers(i),
+		repeat    = repeat || k in i.keys_held,
 	}
 	i.keys_held += {k}
+	record_key(edit_destination(i), k, s)
+}
+
+// Selection transfers can finish after a later keystroke. The platform
+// holds only edits while it waits, so pointer and held state stay live.
+@(private)
+edit_destination :: #force_inline proc(i: ^Input) -> ^Input {
+	when ODIN_OS == .Linux {
+		if b := i.buffer; b != nil && b.pending != nil do return b.pending
+	}
+	return i
+}
+
+@(private)
+record_key :: #force_inline proc(
+	i: ^Input,
+	k: Key,
+	stroke_data: Stroke,
+) {
+	s := stroke_data
+	s.offset = u32(len(input_text(i)))
 	n := int(i.key_count)
 	if n < len(i.keys) {
 		i.keys[n], i.strokes[n] = k, s
@@ -281,8 +311,30 @@ key_event :: proc(
 	} else do i.overflow = true
 }
 
-commit_text :: proc(i: ^Input, text: string) -> bool {
+resume_edits :: proc(i: ^Input) {
+	b := i.buffer
+	if b == nil do return
+	q := b.pending
+	b.pending = nil
+	if q == nil do return
+	text := input_text(q)
+	first := 0
+	for k, n in input_keys(q) {
+		s := stroke(q, n)
+		end := int(s.offset)
+		if end > first do commit_text(i, text[first:end])
+		record_key(i, k, s)
+		first = end
+	}
+	if first < len(text) do commit_text(i, text[first:])
+	i.key_pressed |= q.key_count != 0
+	i.overflow |= q.overflow
+	reset_input(q)
+}
+
+commit_text :: proc(input: ^Input, text: string) -> bool {
 	if text == "" do return true
+	i := edit_destination(input)
 	b := i.buffer
 	if int(i.text_len) + len(text) <= len(i.text_buf) &&
 	   (b == nil || len(b.text) == 0) {

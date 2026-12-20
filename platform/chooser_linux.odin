@@ -2,7 +2,6 @@ package platform
 
 import "core:encoding/uuid"
 import "core:fmt"
-import "core:net"
 import "core:strings"
 
 // Use the desktop's own file chooser on the same session bus
@@ -255,16 +254,7 @@ finish_chooser :: proc(
 	if p.issue != "" || p.length == 0 do return true, "", p.issue
 	uri := string(p.uri[:p.length])
 	unusable :: "Choose a local file or a mounted folder."
-	if !strings.has_prefix(uri, "file://") do return true, "", unusable
-	value := uri[len("file://"):]
-	if strings.has_prefix(value, "localhost/") {
-		value = value[len("localhost"):]
-	}
-	if len(value) == 0 || value[0] != '/' do return true, "", unusable
-	path, ok := net.percent_decode(
-		value,
-		context.temp_allocator,
-	)
-	if !ok || strings.contains_any(path, "\x00\r\n") do return true, "", unusable
+	path, ok := local_uri(uri)
+	if !ok do return true, "", unusable
 	return true, path, ""
 }
