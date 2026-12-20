@@ -223,7 +223,14 @@ bake_shape :: proc(
 	n := mask.stride * h
 	if n > len(mask.values) do resize(&mask.values, 2 * n)
 	mem.zero_slice(mask.values[:n])
-	trace_shape(mask, face, data, {-left, top})
+	trace_shape(
+		mask,
+		face,
+		data,
+		{-left, top},
+		{face.scale, 0},
+		{0, -face.scale},
+	)
 	write_coverage(mask, atlas.pixels[at:], w, h)
 	return glyph
 }
@@ -280,14 +287,15 @@ trace_shape :: proc(
 	mask: ^Coverage,
 	face: Face,
 	data: []u8,
-	origin: Point,
+	origin, x_axis, y_axis: Point,
 ) {
 	if len(data) == 0 do return
 	count := signed(data)
 	if count > 0 {
 		trace_contours(
 			mask,
-			face.scale,
+			x_axis,
+			y_axis,
 			data[10:],
 			origin,
 			count,
@@ -299,24 +307,51 @@ trace_shape :: proc(
 	parts := data[10:]
 	for {
 		flags, id := word(parts), word(parts[2:])
-		assert(flags & 2 != 0 && flags & (8 | 64 | 128) == 0)
+		assert(
+			flags & 2 != 0,
+			"TrueType components require XY offsets",
+		)
 		parts = parts[4:]
 		delta: Point
 		if flags & 1 != 0 {
-			delta = {
-				f32(signed(parts)),
-				-f32(signed(parts[2:])),
-			}
+			delta = {f32(signed(parts)), f32(signed(parts[2:]))}
 			parts = parts[4:]
 		} else {
-			delta = {f32(i8(parts[0])), -f32(i8(parts[1]))}
+			delta = {f32(i8(parts[0])), f32(i8(parts[1]))}
 			parts = parts[2:]
 		}
+		// Composite glyphs encode a uniform scale, two scales, or
+		// two basis vectors as signed F2Dot14. Compose them once
+		// per component, keeping ordinary outlines on the simple path.
+		u, v := x_axis, y_axis
+		offset := delta.x * x_axis + delta.y * y_axis
+		if flags & 8 != 0 {
+			k := f32(signed(parts)) / 16384
+			u, v = k * x_axis, k * y_axis
+			parts = parts[2:]
+		} else if flags & 64 != 0 {
+			u *= f32(signed(parts)) / 16384
+			v *= f32(signed(parts[2:])) / 16384
+			parts = parts[4:]
+		} else if flags & 128 != 0 {
+			u =
+				(f32(signed(parts)) * x_axis +
+					f32(signed(parts[2:])) * y_axis) /
+				16384
+			v =
+				(f32(signed(parts[4:])) * x_axis +
+					f32(signed(parts[6:])) * y_axis) /
+				16384
+			parts = parts[8:]
+		}
+		if flags & 0x800 != 0 do offset = delta.x * u + delta.y * v
 		trace_shape(
 			mask,
 			face,
 			shape(face, id),
-			origin + delta * face.scale,
+			origin + offset,
+			u,
+			v,
 		)
 		if flags & 32 == 0 do break
 	}
@@ -325,7 +360,7 @@ trace_shape :: proc(
 @(private)
 trace_contours :: proc(
 	mask: ^Coverage,
-	scale: f32,
+	x_axis, y_axis: Point,
 	data: []u8,
 	origin: Point,
 	count: int,
@@ -349,7 +384,9 @@ trace_contours :: proc(
 	}
 
 	// Coordinates are delta-coded across all contours, X then Y.
+	aligned := x_axis.y == 0 && y_axis.x == 0
 	for axis in 0 ..< 2 {
+		step := axis == 0 ? x_axis.x : y_axis.y
 		short := u8(2 << uint(axis))
 		positive := u8(16 << uint(axis))
 		position := 0
@@ -362,10 +399,12 @@ trace_contours :: proc(
 				position += signed(rest)
 				rest = rest[2:]
 			}
-			step := axis == 0 ? scale : -scale
 			points[i][axis] =
-				origin[axis] + f32(position) * step
+				aligned ? origin[axis] + f32(position) * step : f32(position)
 		}
+	}
+	if !aligned {
+		for &p in points[:total] do p = origin + p.x * x_axis + p.y * y_axis
 	}
 
 	first := 0

@@ -1,3 +1,4 @@
+#+build !darwin
 package gpu
 
 import "core:fmt"
@@ -7,10 +8,6 @@ import vk "vendor:vulkan"
 // Each descriptor set and transfer buffer is updated only after its
 // frame's fence signals. The render queue copies the next images before
 // sampling them. There is no device-wide wait when a worker finishes.
-PICTURE_SIDE   :: 4096
-PICTURE_BUDGET :: 12 * 1024 * 1024
-QUAD_FLAG_RGBA :: u32(4)
-
 Sampled_Image :: struct {
 	image:   vk.Image,
 	view:    vk.ImageView,
