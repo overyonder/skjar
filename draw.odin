@@ -54,6 +54,7 @@ Context :: struct {
 	font:               ^Mono_Font,
 	owns_font:          bool,
 	window:             ^Window,
+	controller:         ^Controller,
 	lines:              [dynamic]string,
 	density:            [2]f32, // device pixels per unit
 	pixel:              [2]f32, // logical size of one pixel
@@ -179,6 +180,7 @@ start_frame :: #force_inline proc(
 	light: bool,
 	r: ^gpu.Renderer,
 ) {
+	ctx.controller = nil
 	set_palette(&ctx.theme, light)
 	restore_quads(ctx)
 	clear(&ctx.quads)

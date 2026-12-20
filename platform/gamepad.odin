@@ -31,7 +31,16 @@ Pad_Layout :: enum u8 {
 	Numbered,
 }
 
+// Axes are independent of the digital navigation thresholds. Both
+// sticks use screen coordinates, triggers run from released to full.
+Pad_Axes :: struct {
+	left_stick, right_stick: [2]f32,
+	triggers:                [2]f32,
+}
+
 Pad_Input :: struct {
+	using axes:    Pad_Axes,
+	device:        int, // non-zero while connected, changes on takeover
 	held, pressed: Pad_Buttons,
 	connected:     bool,
 	layout:        Pad_Layout,
@@ -212,15 +221,43 @@ publish_report :: proc(
 	take_over: bool,
 ) -> bool {
 	next := report
+	if next.connected do next.device = slot + 1
 	if slot != s.owner {
 		if s.input.connected && !take_over do return false
 		s.owner = slot
 	} else if next.connected {
 		next.pressed += s.input.pressed
 	}
-	if s.input == next do return false
+	// Keep the latest analogue sample for games. Only a deliberate
+	// change warrants an extra frame in an otherwise idle application.
+	old := s.input
 	s.input = next
-	return true
+	if old.axes != next.axes {
+		if pad_moved(old.axes, next.axes) do return true
+		old.axes = next.axes
+	}
+	return old != next
+}
+
+@(private)
+normal_axis :: #force_inline proc(v, span: i64) -> f32 {
+	if span <= 0 do return 0
+	return clamp(f32(v) / f32(span), -1, 1)
+}
+
+@(private)
+pad_moved :: proc(a, b: Pad_Axes) -> bool {
+	for i in 0 ..< 2 {
+		if pad_scroll(i64(a.left_stick[i] * 32768), 32768) !=
+			   pad_scroll(
+				   i64(b.left_stick[i] * 32768),
+				   32768,
+			   ) ||
+		   int(a.triggers[i] * 32) != int(b.triggers[i] * 32) {
+			return true
+		}
+	}
+	return false
 }
 
 // Engage at 60% and release below 40%. A stick hovering near the

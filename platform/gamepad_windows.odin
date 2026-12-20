@@ -72,10 +72,24 @@ xinput_report :: proc(
 	centre: ^bool,
 ) -> Pad_Input {
 	next := Pad_Input {
-		layout    = .Xbox,
+		layout = .Xbox,
+		axes = {
+			left_stick = {
+				f32(state.sThumbLX) / 32768,
+				-f32(state.sThumbLY) / 32768,
+			},
+			right_stick = {
+				f32(state.sThumbRX) / 32768,
+				-f32(state.sThumbRY) / 32768,
+			},
+			triggers = {
+				f32(state.bLeftTrigger) / 255,
+				f32(state.bRightTrigger) / 255,
+			},
+		},
 		connected = true,
-		held      = pad_buttons(state, prev.held),
-		scroll    = {
+		held = pad_buttons(state, prev.held),
+		scroll = {
 			pad_scroll(i64(state.sThumbRX), 32768),
 			pad_scroll(-i64(state.sThumbRY), 32768),
 		},
@@ -124,6 +138,8 @@ pad_thread :: proc(p: ^Gamepads) {
 				}
 				claim :=
 					next.pressed != {} ||
+					next.connected &&
+						pad_moved(prev.axes, next.axes) ||
 					next.scroll != {} &&
 						next.scroll != prev.scroll
 				prev = next

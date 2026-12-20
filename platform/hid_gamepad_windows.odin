@@ -99,6 +99,7 @@ hid_pad_report :: proc(
 	held: Pad_Buttons
 	hat := u8(8)
 	axes: [4]i64
+	triggers: [2]f32
 	span: i64
 	switch pad.layout {
 	case .Numbered:
@@ -143,6 +144,10 @@ hid_pad_report :: proc(
 				.Right_Stick,
 			},
 		)
+		// The compact Bluetooth report has the buttons at offset
+		// four. Enhanced DualSense reports move them after the triggers.
+		offset := base + (7 if buttons == 4 else 4)
+		if len(data) >= offset + 2 do triggers = {f32(data[offset]) / 255, f32(data[offset + 1]) / 255}
 		span = 255
 		for &v, i in axes do v = i64(data[base + i]) * 2 - span
 	case .Switch:
@@ -225,11 +230,28 @@ hid_pad_report :: proc(
 	last := pad.last
 	held += pad_axis(axes[0], span, .Left, .Right, last.held)
 	held += pad_axis(axes[1], span, .Up, .Down, last.held)
+	if pad.layout != .DualSense && pad.layout != .DualShock {
+		triggers = {
+			f32(int(.Left_Trigger in held)),
+			f32(int(.Right_Trigger in held)),
+		}
+	}
 	next = {
-		layout    = pad.layout,
+		axes = {
+			left_stick = {
+				normal_axis(axes[0], span),
+				normal_axis(axes[1], span),
+			},
+			right_stick = {
+				normal_axis(axes[2], span),
+				normal_axis(axes[3], span),
+			},
+			triggers = triggers,
+		},
+		layout = pad.layout,
 		connected = true,
-		held      = held,
-		scroll    = {
+		held = held,
+		scroll = {
 			pad_scroll(axes[2], span),
 			pad_scroll(axes[3], span),
 		},
@@ -309,6 +331,7 @@ read_hid_packets :: proc(p: ^Gamepads, bytes: []byte) {
 		next, ok := hid_pad_report(pad, bytes[at:at + width])
 		if !ok do continue
 		if pad.last == next do continue
+		moved := pad_moved(pad.last.axes, next.axes)
 		pad.last = next
 		pad.last.pressed = {}
 		sync.mutex_lock(&p.lock)
@@ -316,7 +339,7 @@ read_hid_packets :: proc(p: ^Gamepads, bytes: []byte) {
 			&p.stream,
 			w.XUSER_MAX_COUNT + i,
 			next,
-			next.pressed != {} || next.scroll != {},
+			next.pressed != {} || next.scroll != {} || moved,
 		)
 		sync.mutex_unlock(&p.lock)
 	}

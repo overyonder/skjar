@@ -29,6 +29,7 @@ Frame :: struct {
 
 	// Only controls with an explicit ID join the tab order.
 	focus, activated:          u64,
+	activation_key:            Key,
 	tab_order:                 [dynamic]u64,
 }
 
@@ -171,7 +172,7 @@ Interaction :: struct {
 // directions without needing a second layout pass.
 @(private = "file")
 navigate :: proc(ctx: ^Frame) {
-	ctx.activated = 0
+	ctx.activated, ctx.activation_key = 0, .None
 	order := ctx.tab_order[:]
 	defer clear(&ctx.tab_order)
 	if ctx.input.mouse_pressed || len(order) == 0 {
@@ -198,7 +199,7 @@ navigate :: proc(ctx: ^Frame) {
 			ctx.focus = order[current]
 		} else if (key == .Enter || key == .Space) &&
 		   !stroke(ctx.input, i).repeat {
-			ctx.activated = ctx.focus
+			ctx.activated, ctx.activation_key = ctx.focus, key
 		}
 	}
 }
@@ -225,7 +226,10 @@ pressable :: proc(
 		append(&ctx.tab_order, id)
 		if state.pressed do ctx.focus = id
 		state.focused = ctx.focus == id
-		state.pressed |= ctx.activated == id
+		if ctx.activated == id {
+			ctx.input.consumed += {ctx.activation_key}
+			state.pressed = true
+		}
 	}
 	// A press can change content already drawn this frame.
 	ctx.animating |= state.pressed
