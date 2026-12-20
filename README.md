@@ -8,7 +8,7 @@
 
 **Skjár is an immediate-mode GUI toolkit for Odin.** We built it for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-product), our game launcher. A shelf can hold hundreds of thousands of games. When you scroll, we work out which rows fit in the window and draw just those.
 
-[Try the theme browser](https://skjar.dev/) or [build a window in Odin](https://skjar.dev/tutorial/). We built Skjár alongside [Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme) while optimising Archivist.
+[Try the theme browser](https://skjar.dev/themes/) or [build a window in Odin](https://skjar.dev/tutorial/). We built Skjár alongside [Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme) while optimising Archivist.
 
 The [native example](example) has 641 entries. For the other two runs in the table we just repeated them. We counted the drawing data for the first nine rows and the scrollbar in a 688 × 432 viewport.
 
