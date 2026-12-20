@@ -60,7 +60,8 @@ prepare_font :: proc(
 			h,
 			false,
 		)
-	desc->setStorageMode(.Shared)
+	// The descriptor defaults to CPU-writable texture storage on both
+	// Apple (shared) and Intel (managed). replaceRegion uploads the pixels.
 	desc->setUsage({.ShaderRead})
 	f.texture = r.device->newTextureWithDescriptor(desc)
 	if f.texture == nil do return false
