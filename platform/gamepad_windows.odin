@@ -180,6 +180,7 @@ read_gamepads :: proc(
 close_gamepads :: proc(p: ^Gamepads) {
 	if p.raw_enabled && p.window != nil {
 		register_hid_pads(p, false)
+		for pad in p.raw do free_numbered_pad(pad.numbered)
 		delete(p.raw)
 	}
 	if p.thread == nil do return
