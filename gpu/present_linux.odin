@@ -150,13 +150,13 @@ reset_present :: proc(r: ^Renderer) {
 init_surface :: proc(r: ^Renderer) -> bool {
 	x := &r.win.native.x11
 	if x.display != nil {
-		if vk.CreateXlibSurfaceKHR == nil do return false
+		if r.fn.CreateXlibSurfaceKHR == nil do return false
 		info := vk.XlibSurfaceCreateInfoKHR {
 			sType  = .XLIB_SURFACE_CREATE_INFO_KHR,
 			dpy    = x.display,
 			window = vk.XlibWindow(x.window),
 		}
-		res := vk.CreateXlibSurfaceKHR(
+		res := r.fn.CreateXlibSurfaceKHR(
 			r.instance,
 			&info,
 			nil,
@@ -192,7 +192,7 @@ present_dmabuf :: proc(
 		handleType = {.SYNC_FD},
 	}
 	sync_fd: c.int = -1
-	if res := vk.GetSemaphoreFdKHR(
+	if res := r.fn.GetSemaphoreFdKHR(
 		r.device,
 		&fd_info,
 		&sync_fd,
@@ -262,13 +262,14 @@ present_dmabuf :: proc(
 
 @(private)
 check_dmabuf_extensions :: proc(
+	r: ^Renderer,
 	dev: vk.PhysicalDevice,
 ) -> (
 	ok: bool,
 	has_foreign: bool,
 ) {
 	count: u32
-	if vk.EnumerateDeviceExtensionProperties(
+	if r.fn.EnumerateDeviceExtensionProperties(
 		   dev,
 		   nil,
 		   &count,
@@ -280,7 +281,7 @@ check_dmabuf_extensions :: proc(
 	}
 	exts := make([]vk.ExtensionProperties, count)
 	defer delete(exts)
-	if vk.EnumerateDeviceExtensionProperties(
+	if r.fn.EnumerateDeviceExtensionProperties(
 		   dev,
 		   nil,
 		   &count,
@@ -329,7 +330,7 @@ check_dmabuf_extensions :: proc(
 	sem_props := vk.ExternalSemaphoreProperties {
 		sType = .EXTERNAL_SEMAPHORE_PROPERTIES,
 	}
-	vk.GetPhysicalDeviceExternalSemaphoreProperties(
+	r.fn.GetPhysicalDeviceExternalSemaphoreProperties(
 		dev,
 		&sem_info,
 		&sem_props,
@@ -543,16 +544,16 @@ destroy_dmabuf_ring :: proc(r: ^Renderer) {
 		}
 		if r.device != nil {
 			if s.sync_sem != 0 {
-				vk.DestroySemaphore(r.device, s.sync_sem, nil)
+				r.fn.DestroySemaphore(r.device, s.sync_sem, nil)
 			}
 			if s.view != 0 {
-				vk.DestroyImageView(r.device, s.view, nil)
+				r.fn.DestroyImageView(r.device, s.view, nil)
 			}
 			if s.image != 0 {
-				vk.DestroyImage(r.device, s.image, nil)
+				r.fn.DestroyImage(r.device, s.image, nil)
 			}
 			if s.memory != 0 {
-				vk.FreeMemory(r.device, s.memory, nil)
+				r.fn.FreeMemory(r.device, s.memory, nil)
 			}
 		}
 		s = Present_Slot {
@@ -565,7 +566,7 @@ destroy_dmabuf_ring :: proc(r: ^Renderer) {
 
 @(private = "file")
 modifier_supports_dmabuf_export :: proc(
-	phys: vk.PhysicalDevice,
+	r: ^Renderer,
 	format: vk.Format,
 	mod: u64,
 ) -> bool {
@@ -596,8 +597,8 @@ modifier_supports_dmabuf_export :: proc(
 		sType = .IMAGE_FORMAT_PROPERTIES_2,
 		pNext = &ext_props,
 	}
-	if vk.GetPhysicalDeviceImageFormatProperties2(
-		   phys,
+	if r.fn.GetPhysicalDeviceImageFormatProperties2(
+		   r.physical_device,
 		   &img_info,
 		   &img_props,
 	   ) !=
@@ -653,7 +654,7 @@ create_dmabuf_ring :: proc(
 		sType = .FORMAT_PROPERTIES_2,
 		pNext = &mod_list,
 	}
-	vk.GetPhysicalDeviceFormatProperties2(
+	r.fn.GetPhysicalDeviceFormatProperties2(
 		r.physical_device,
 		r.color_format,
 		&fmt_props,
@@ -669,7 +670,7 @@ create_dmabuf_ring :: proc(
 	)
 	defer delete(gpu_mods)
 	mod_list.pDrmFormatModifierProperties = raw_data(gpu_mods)
-	vk.GetPhysicalDeviceFormatProperties2(
+	r.fn.GetPhysicalDeviceFormatProperties2(
 		r.physical_device,
 		r.color_format,
 		&fmt_props,
@@ -703,7 +704,7 @@ create_dmabuf_ring :: proc(
 			}
 		}
 		if !modifier_supports_dmabuf_export(
-			r.physical_device,
+			r,
 			r.color_format,
 			gm.drmFormatModifier,
 		) {
@@ -752,7 +753,7 @@ create_dmabuf_ring :: proc(
 
 	for i in 0 ..< RING_BUFFERS {
 		s := &r.slots[i]
-		if res := vk.CreateImage(
+		if res := r.fn.CreateImage(
 			r.device,
 			&img_info,
 			nil,
@@ -766,9 +767,13 @@ create_dmabuf_ring :: proc(
 		}
 
 		reqs: vk.MemoryRequirements
-		vk.GetImageMemoryRequirements(r.device, s.image, &reqs)
+		r.fn.GetImageMemoryRequirements(
+			r.device,
+			s.image,
+			&reqs,
+		)
 		mem_type, mok := find_memory_type(
-			r.physical_device,
+			r,
 			reqs.memoryTypeBits,
 			{.DEVICE_LOCAL},
 		)
@@ -794,7 +799,7 @@ create_dmabuf_ring :: proc(
 			allocationSize  = reqs.size,
 			memoryTypeIndex = mem_type,
 		}
-		if res := vk.AllocateMemory(
+		if res := r.fn.AllocateMemory(
 			r.device,
 			&alloc_info,
 			nil,
@@ -806,7 +811,7 @@ create_dmabuf_ring :: proc(
 			)
 			return false
 		}
-		if res := vk.BindImageMemory(
+		if res := r.fn.BindImageMemory(
 			r.device,
 			s.image,
 			s.memory,
@@ -822,7 +827,7 @@ create_dmabuf_ring :: proc(
 		mod_props := vk.ImageDrmFormatModifierPropertiesEXT {
 			sType = .IMAGE_DRM_FORMAT_MODIFIER_PROPERTIES_EXT,
 		}
-		if res := vk.GetImageDrmFormatModifierPropertiesEXT(
+		if res := r.fn.GetImageDrmFormatModifierPropertiesEXT(
 			r.device,
 			s.image,
 			&mod_props,
@@ -848,7 +853,7 @@ create_dmabuf_ring :: proc(
 				aspectMask = plane_aspect_flag(p),
 			}
 			layout: vk.SubresourceLayout
-			vk.GetImageSubresourceLayout(
+			r.fn.GetImageSubresourceLayout(
 				r.device,
 				s.image,
 				&sub,
@@ -866,7 +871,7 @@ create_dmabuf_ring :: proc(
 			handleType = {.DMA_BUF_EXT},
 		}
 		dmabuf_fd: c.int = -1
-		if res := vk.GetMemoryFdKHR(
+		if res := r.fn.GetMemoryFdKHR(
 			r.device,
 			&fd_info,
 			&dmabuf_fd,
@@ -899,7 +904,7 @@ create_dmabuf_ring :: proc(
 			sType = .SEMAPHORE_CREATE_INFO,
 			pNext = &exp_sem,
 		}
-		if res := vk.CreateSemaphore(
+		if res := r.fn.CreateSemaphore(
 			r.device,
 			&sem_info,
 			nil,
@@ -945,7 +950,7 @@ create_dmabuf_ring :: proc(
 				layerCount = 1,
 			},
 		}
-		if res := vk.CreateImageView(
+		if res := r.fn.CreateImageView(
 			r.device,
 			&view_info,
 			nil,

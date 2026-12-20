@@ -14,6 +14,7 @@ import "core:fmt"
 import "core:mem"
 import "core:slice"
 import "core:strings"
+import "core:time"
 import vk "vendor:vulkan"
 
 // ==============================================================
@@ -48,6 +49,7 @@ presentation resources detach cleanly.
 */
 Renderer :: struct {
 	using present:    Present_State,
+	fn:               Dispatch,
 	lib:              dynlib.Library,
 	win:              ^platform.Window,
 	instance:         vk.Instance,
@@ -136,12 +138,13 @@ init_renderer :: proc(
 		fmt.eprintln("vulkan: vkGetInstanceProcAddr missing")
 		return false
 	}
-	vk.load_proc_addresses_global(get_proc)
+	get := vk.ProcGetInstanceProcAddr(get_proc)
+	if !load_global(&r.fn, get) do return false
 
 	if !create_instance(r) {
 		return false
 	}
-	vk.load_proc_addresses_instance(r.instance)
+	load_instance(&r.fn, get, r.instance)
 
 	if r.validation_on {
 		setup_debug_messenger(r)
@@ -153,8 +156,8 @@ init_renderer :: proc(
 	if !create_logical_device(r) {
 		return false
 	}
-	vk.load_proc_addresses_device(r.device)
-	vk.GetDeviceQueue(
+	load_device(&r.fn, r.device)
+	r.fn.GetDeviceQueue(
 		r.device,
 		r.graphics_family,
 		0,
@@ -188,13 +191,13 @@ Must run before closing the window.
 */
 destroy_renderer :: proc(r: ^Renderer) {
 	if r.device != nil {
-		vk.DeviceWaitIdle(r.device)
+		r.fn.DeviceWaitIdle(r.device)
 
 		for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
-			destroy_host_buffer(r.device, &r.quad_bufs[i])
-			destroy_host_buffer(r.device, &r.clip_bufs[i])
+			destroy_host_buffer(r, &r.quad_bufs[i])
+			destroy_host_buffer(r, &r.clip_bufs[i])
 			if r.in_flight_fences[i] != 0 {
-				vk.DestroyFence(
+				r.fn.DestroyFence(
 					r.device,
 					r.in_flight_fences[i],
 					nil,
@@ -205,44 +208,48 @@ destroy_renderer :: proc(r: ^Renderer) {
 		destroy_images(r)
 
 		if r.desc_pool != 0 {
-			vk.DestroyDescriptorPool(r.device, r.desc_pool, nil)
+			r.fn.DestroyDescriptorPool(
+				r.device,
+				r.desc_pool,
+				nil,
+			)
 		}
 		if r.pipeline != 0 {
-			vk.DestroyPipeline(r.device, r.pipeline, nil)
+			r.fn.DestroyPipeline(r.device, r.pipeline, nil)
 		}
 		if r.pipeline_layout != 0 {
-			vk.DestroyPipelineLayout(
+			r.fn.DestroyPipelineLayout(
 				r.device,
 				r.pipeline_layout,
 				nil,
 			)
 		}
 		if r.desc_layout != 0 {
-			vk.DestroyDescriptorSetLayout(
+			r.fn.DestroyDescriptorSetLayout(
 				r.device,
 				r.desc_layout,
 				nil,
 			)
 		}
 		if r.cmd_pool != 0 {
-			vk.DestroyCommandPool(r.device, r.cmd_pool, nil)
+			r.fn.DestroyCommandPool(r.device, r.cmd_pool, nil)
 		}
 
 		destroy_present_ring(r)
-		vk.DestroyDevice(r.device, nil)
+		r.fn.DestroyDevice(r.device, nil)
 	}
 
 	destroy_surface(r)
 	if r.instance != nil {
 		if r.debug_messenger != 0 &&
-		   vk.DestroyDebugUtilsMessengerEXT != nil {
-			vk.DestroyDebugUtilsMessengerEXT(
+		   r.fn.DestroyDebugUtilsMessengerEXT != nil {
+			r.fn.DestroyDebugUtilsMessengerEXT(
 				r.instance,
 				r.debug_messenger,
 				nil,
 			)
 		}
-		vk.DestroyInstance(r.instance, nil)
+		r.fn.DestroyInstance(r.instance, nil)
 	}
 
 	if r.lib != nil {
@@ -283,8 +290,27 @@ resize_renderer :: proc(r: ^Renderer, pixels: []u8) -> bool {
 		height != r.extent.height
 	if len(pixels) > 0 && !queue_font(r, r.stream.width, pixels) do return false
 	if !resize do return true
-	vk.DeviceWaitIdle(r.device)
+	r.fn.DeviceWaitIdle(r.device)
 	return create_present_ring(r, width, height)
+}
+
+// Wait for the frame slot recorded before draw_frame. Applications
+// normally let map_quads and draw_frame manage reuse themselves.
+wait_frame :: #force_inline proc(
+	r: ^Renderer,
+	slot: u32,
+	timeout: time.Duration,
+) -> bool {
+	return(
+		r.fn.WaitForFences(
+			r.device,
+			1,
+			&r.in_flight_fences[slot],
+			true,
+			u64(timeout),
+		) ==
+		.SUCCESS \
+	)
 }
 
 // Borrow the mapped quad buffer only if the previous submission is done.
@@ -292,7 +318,7 @@ resize_renderer :: proc(r: ^Renderer, pixels: []u8) -> bool {
 map_quads :: proc(r: ^Renderer) -> []UI_Quad {
 	i := r.frame_index
 	if !r.ring_ready do return nil
-	if vk.WaitForFences(r.device, 1, &r.in_flight_fences[i], true, 0) != .SUCCESS do return nil
+	if !wait_frame(r, i, 0) do return nil
 	// Keep one overflow slot so draw_frame can reject an oversized frame.
 	return slice.from_ptr(
 		cast(^UI_Quad)r.quad_bufs[i].mapped,
@@ -324,7 +350,7 @@ draw_frame :: proc(
 	fence := r.in_flight_fences[fi]
 	direct := raw_data(quads) == r.quad_bufs[fi].mapped
 	if !direct {
-		if res := vk.WaitForFences(
+		if res := r.fn.WaitForFences(
 			r.device,
 			1,
 			&fence,
@@ -344,7 +370,7 @@ draw_frame :: proc(
 	// Waiting for an implicit-sync slot can dispatch a Wayland configure.
 	if r.surface == 0 && r.win.resized do return .Recreated
 	slot := &r.slots[slot_idx]
-	if res := vk.ResetFences(r.device, 1, &fence);
+	if res := r.fn.ResetFences(r.device, 1, &fence);
 	   res != .SUCCESS {
 		fmt.eprintf("vulkan: ResetFences: %v\n", res)
 		return .Error
@@ -384,7 +410,8 @@ draw_frame :: proc(
 	}
 
 	cmd := r.cmd_buffers[fi]
-	if res := vk.ResetCommandBuffer(cmd, {}); res != .SUCCESS {
+	if res := r.fn.ResetCommandBuffer(cmd, {});
+	   res != .SUCCESS {
 		fmt.eprintf("vulkan: ResetCommandBuffer: %v\n", res)
 		return .Error
 	}
@@ -426,7 +453,7 @@ draw_frame :: proc(
 		submit_info.waitSemaphoreInfoCount = 1
 		submit_info.pWaitSemaphoreInfos = &wait_info
 	}
-	if res := vk.QueueSubmit2(
+	if res := r.fn.QueueSubmit2(
 		r.graphics_queue,
 		1,
 		&submit_info,
@@ -448,8 +475,8 @@ draw_frame :: proc(
 @(private = "file")
 create_instance :: proc(r: ^Renderer) -> bool {
 	api_ver: u32 = vk.API_VERSION_1_0
-	if vk.EnumerateInstanceVersion != nil {
-		vk.EnumerateInstanceVersion(&api_ver)
+	if r.fn.EnumerateInstanceVersion != nil {
+		r.fn.EnumerateInstanceVersion(&api_ver)
 	}
 	if api_ver < vk.API_VERSION_1_3 {
 		fmt.eprintf(
@@ -478,8 +505,9 @@ create_instance :: proc(r: ^Renderer) -> bool {
 	layer_count := u32(0)
 
 	when ODIN_DEBUG {
-		if has_instance_layer(VALIDATION_LAYER_NAME) &&
+		if has_instance_layer(r, VALIDATION_LAYER_NAME) &&
 		   has_instance_extension(
+			   r,
 			   vk.EXT_DEBUG_UTILS_EXTENSION_NAME,
 		   ) {
 			r.validation_on = true
@@ -515,8 +543,11 @@ create_instance :: proc(r: ^Renderer) -> bool {
 		ppEnabledExtensionNames = ext_ptr,
 	}
 
-	if res := vk.CreateInstance(&create_info, nil, &r.instance);
-	   res != .SUCCESS {
+	if res := r.fn.CreateInstance(
+		&create_info,
+		nil,
+		&r.instance,
+	); res != .SUCCESS {
 		fmt.eprintf("vulkan: CreateInstance: %v\n", res)
 		return false
 	}
@@ -524,16 +555,19 @@ create_instance :: proc(r: ^Renderer) -> bool {
 }
 
 @(private = "file")
-has_instance_layer :: proc(name: cstring) -> bool {
+has_instance_layer :: proc(
+	r: ^Renderer,
+	name: cstring,
+) -> bool {
 	count: u32
-	if vk.EnumerateInstanceLayerProperties(&count, nil) !=
+	if r.fn.EnumerateInstanceLayerProperties(&count, nil) !=
 		   .SUCCESS ||
 	   count == 0 {
 		return false
 	}
 	props := make([]vk.LayerProperties, count)
 	defer delete(props)
-	if vk.EnumerateInstanceLayerProperties(
+	if r.fn.EnumerateInstanceLayerProperties(
 		   &count,
 		   raw_data(props),
 	   ) !=
@@ -550,9 +584,12 @@ has_instance_layer :: proc(name: cstring) -> bool {
 }
 
 @(private = "file")
-has_instance_extension :: proc(name: cstring) -> bool {
+has_instance_extension :: proc(
+	r: ^Renderer,
+	name: cstring,
+) -> bool {
 	count: u32
-	if vk.EnumerateInstanceExtensionProperties(
+	if r.fn.EnumerateInstanceExtensionProperties(
 		   nil,
 		   &count,
 		   nil,
@@ -563,7 +600,7 @@ has_instance_extension :: proc(name: cstring) -> bool {
 	}
 	props := make([]vk.ExtensionProperties, count)
 	defer delete(props)
-	if vk.EnumerateInstanceExtensionProperties(
+	if r.fn.EnumerateInstanceExtensionProperties(
 		   nil,
 		   &count,
 		   raw_data(props),
@@ -595,11 +632,11 @@ make_debug_messenger_info :: proc(
 
 @(private = "file")
 setup_debug_messenger :: proc(r: ^Renderer) {
-	if vk.CreateDebugUtilsMessengerEXT == nil {
+	if r.fn.CreateDebugUtilsMessengerEXT == nil {
 		return
 	}
 	info := make_debug_messenger_info(r)
-	_ = vk.CreateDebugUtilsMessengerEXT(
+	_ = r.fn.CreateDebugUtilsMessengerEXT(
 		r.instance,
 		&info,
 		nil,
@@ -633,7 +670,7 @@ debug_utils_callback :: proc "system" (
 @(private = "file")
 pick_physical_device :: proc(r: ^Renderer) -> bool {
 	count: u32
-	if vk.EnumeratePhysicalDevices(r.instance, &count, nil) !=
+	if r.fn.EnumeratePhysicalDevices(r.instance, &count, nil) !=
 		   .SUCCESS ||
 	   count == 0 {
 		fmt.eprintln("vulkan: no physical devices found")
@@ -642,7 +679,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 
 	devs := make([]vk.PhysicalDevice, count)
 	defer delete(devs)
-	if vk.EnumeratePhysicalDevices(
+	if r.fn.EnumeratePhysicalDevices(
 		   r.instance,
 		   &count,
 		   raw_data(devs),
@@ -661,7 +698,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 
 	for dev in devs {
 		props: vk.PhysicalDeviceProperties
-		vk.GetPhysicalDeviceProperties(dev, &props)
+		r.fn.GetPhysicalDeviceProperties(dev, &props)
 
 		// Refuse silent CPU software rasterizers (e.g. llvmpipe).
 		if props.deviceType == .CPU {
@@ -678,7 +715,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 			when ODIN_OS == .Linux {
 				supported: bool
 				supported, has_foreign =
-					check_dmabuf_extensions(dev)
+					check_dmabuf_extensions(r, dev)
 				if !supported do continue
 				can_explicit =
 					r.drm_fd >= 0 &&
@@ -693,7 +730,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 				sType = .PHYSICAL_DEVICE_FEATURES_2,
 				pNext = &feats13,
 			}
-		vk.GetPhysicalDeviceFeatures2(dev, &feats2)
+		r.fn.GetPhysicalDeviceFeatures2(dev, &feats2)
 		if !feats13.dynamicRendering ||
 		   !feats13.synchronization2 {
 			continue
@@ -759,14 +796,18 @@ find_graphics_queue_family :: proc(
 	ok: bool,
 ) {
 	count: u32
-	vk.GetPhysicalDeviceQueueFamilyProperties(dev, &count, nil)
+	r.fn.GetPhysicalDeviceQueueFamilyProperties(
+		dev,
+		&count,
+		nil,
+	)
 	if count == 0 {
 		return 0, false
 	}
 
 	fams := make([]vk.QueueFamilyProperties, count)
 	defer delete(fams)
-	vk.GetPhysicalDeviceQueueFamilyProperties(
+	r.fn.GetPhysicalDeviceQueueFamilyProperties(
 		dev,
 		&count,
 		raw_data(fams),
@@ -776,7 +817,7 @@ find_graphics_queue_family :: proc(
 		if .GRAPHICS in fams[i].queueFlags {
 			if r.surface != 0 {
 				supported: b32
-				if vk.GetPhysicalDeviceSurfaceSupportKHR(dev, i, r.surface, &supported) != .SUCCESS || !supported do continue
+				if r.fn.GetPhysicalDeviceSurfaceSupportKHR(dev, i, r.surface, &supported) != .SUCCESS || !supported do continue
 			}
 			return i, true
 		}
@@ -825,7 +866,7 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 		enabledExtensionCount   = ext_count,
 		ppEnabledExtensionNames = raw_data(dev_exts[:]),
 	}
-	if res := vk.CreateDevice(
+	if res := r.fn.CreateDevice(
 		r.physical_device,
 		&info,
 		nil,
@@ -843,7 +884,7 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 
 @(private)
 find_memory_type :: proc(
-	phys: vk.PhysicalDevice,
+	r: ^Renderer,
 	type_bits: u32,
 	required: vk.MemoryPropertyFlags,
 	preferred: vk.MemoryPropertyFlags = {},
@@ -852,7 +893,10 @@ find_memory_type :: proc(
 	ok: bool,
 ) {
 	props: vk.PhysicalDeviceMemoryProperties
-	vk.GetPhysicalDeviceMemoryProperties(phys, &props)
+	r.fn.GetPhysicalDeviceMemoryProperties(
+		r.physical_device,
+		&props,
+	)
 
 	if preferred != {} {
 		want := required + preferred
@@ -886,7 +930,7 @@ create_host_buffer :: proc(
 		usage       = usage,
 		sharingMode = .EXCLUSIVE,
 	}
-	if res := vk.CreateBuffer(
+	if res := r.fn.CreateBuffer(
 		r.device,
 		&buf_info,
 		nil,
@@ -897,10 +941,14 @@ create_host_buffer :: proc(
 	}
 
 	reqs: vk.MemoryRequirements
-	vk.GetBufferMemoryRequirements(r.device, out.buffer, &reqs)
+	r.fn.GetBufferMemoryRequirements(
+		r.device,
+		out.buffer,
+		&reqs,
+	)
 
 	mem_type, mok := find_memory_type(
-		r.physical_device,
+		r,
 		reqs.memoryTypeBits,
 		{.HOST_VISIBLE, .HOST_COHERENT},
 		{.DEVICE_LOCAL},
@@ -915,7 +963,7 @@ create_host_buffer :: proc(
 		allocationSize  = reqs.size,
 		memoryTypeIndex = mem_type,
 	}
-	if res := vk.AllocateMemory(
+	if res := r.fn.AllocateMemory(
 		r.device,
 		&alloc_info,
 		nil,
@@ -925,7 +973,7 @@ create_host_buffer :: proc(
 		return false
 	}
 
-	if res := vk.BindBufferMemory(
+	if res := r.fn.BindBufferMemory(
 		r.device,
 		out.buffer,
 		out.memory,
@@ -935,7 +983,7 @@ create_host_buffer :: proc(
 		return false
 	}
 
-	if res := vk.MapMemory(
+	if res := r.fn.MapMemory(
 		r.device,
 		out.memory,
 		0,
@@ -952,17 +1000,18 @@ create_host_buffer :: proc(
 }
 
 @(private)
-destroy_host_buffer :: proc(dev: vk.Device, hb: ^Host_Buffer) {
+destroy_host_buffer :: proc(r: ^Renderer, hb: ^Host_Buffer) {
+	dev := r.device
 	if hb.mapped != nil && hb.memory != 0 {
-		vk.UnmapMemory(dev, hb.memory)
+		r.fn.UnmapMemory(dev, hb.memory)
 		hb.mapped = nil
 	}
 	if hb.buffer != 0 {
-		vk.DestroyBuffer(dev, hb.buffer, nil)
+		r.fn.DestroyBuffer(dev, hb.buffer, nil)
 		hb.buffer = 0
 	}
 	if hb.memory != 0 {
-		vk.FreeMemory(dev, hb.memory, nil)
+		r.fn.FreeMemory(dev, hb.memory, nil)
 		hb.memory = 0
 	}
 	hb.size = 0
@@ -1029,7 +1078,7 @@ create_ui_buffers_and_descriptors :: proc(
 		bindingCount = len(bindings),
 		pBindings    = raw_data(bindings[:]),
 	}
-	if res := vk.CreateDescriptorSetLayout(
+	if res := r.fn.CreateDescriptorSetLayout(
 		r.device,
 		&dsl_info,
 		nil,
@@ -1058,7 +1107,7 @@ create_ui_buffers_and_descriptors :: proc(
 		poolSizeCount = len(pool_sizes),
 		pPoolSizes    = raw_data(pool_sizes[:]),
 	}
-	if res := vk.CreateDescriptorPool(
+	if res := r.fn.CreateDescriptorPool(
 		r.device,
 		&pool_info,
 		nil,
@@ -1078,7 +1127,7 @@ create_ui_buffers_and_descriptors :: proc(
 		descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
 		pSetLayouts        = raw_data(layouts[:]),
 	}
-	if res := vk.AllocateDescriptorSets(
+	if res := r.fn.AllocateDescriptorSets(
 		r.device,
 		&alloc_info,
 		raw_data(r.desc_sets[:]),
@@ -1146,7 +1195,7 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 			pImageInfo = &art,
 		},
 	}
-	vk.UpdateDescriptorSets(
+	r.fn.UpdateDescriptorSets(
 		r.device,
 		len(writes),
 		raw_data(writes[:]),
@@ -1157,7 +1206,7 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 
 @(private = "file")
 create_shader_module :: proc(
-	device: vk.Device,
+	r: ^Renderer,
 	bytes: []u8,
 ) -> (
 	mod: vk.ShaderModule,
@@ -1175,8 +1224,12 @@ create_shader_module :: proc(
 		codeSize = len(bytes),
 		pCode    = raw_data(words),
 	}
-	if res := vk.CreateShaderModule(device, &info, nil, &mod);
-	   res != .SUCCESS {
+	if res := r.fn.CreateShaderModule(
+		r.device,
+		&info,
+		nil,
+		&mod,
+	); res != .SUCCESS {
 		fmt.eprintf("vulkan: CreateShaderModule: %v\n", res)
 		return 0, false
 	}
@@ -1185,17 +1238,17 @@ create_shader_module :: proc(
 
 @(private = "file")
 create_ui_pipeline :: proc(r: ^Renderer) -> bool {
-	vert_mod, vok := create_shader_module(r.device, UI_VERT_SPV)
+	vert_mod, vok := create_shader_module(r, UI_VERT_SPV)
 	if !vok {
 		return false
 	}
-	defer vk.DestroyShaderModule(r.device, vert_mod, nil)
+	defer r.fn.DestroyShaderModule(r.device, vert_mod, nil)
 
-	frag_mod, fok := create_shader_module(r.device, UI_FRAG_SPV)
+	frag_mod, fok := create_shader_module(r, UI_FRAG_SPV)
 	if !fok {
 		return false
 	}
-	defer vk.DestroyShaderModule(r.device, frag_mod, nil)
+	defer r.fn.DestroyShaderModule(r.device, frag_mod, nil)
 
 	push_range := vk.PushConstantRange {
 		stageFlags = {.VERTEX},
@@ -1210,7 +1263,7 @@ create_ui_pipeline :: proc(r: ^Renderer) -> bool {
 		pushConstantRangeCount = 1,
 		pPushConstantRanges    = &push_range,
 	}
-	if res := vk.CreatePipelineLayout(
+	if res := r.fn.CreatePipelineLayout(
 		r.device,
 		&layout_info,
 		nil,
@@ -1301,7 +1354,7 @@ create_ui_pipeline :: proc(r: ^Renderer) -> bool {
 		pDynamicState       = &dynamic_state,
 		layout              = r.pipeline_layout,
 	}
-	if res := vk.CreateGraphicsPipelines(
+	if res := r.fn.CreateGraphicsPipelines(
 		r.device,
 		0,
 		1,
@@ -1325,7 +1378,7 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 		flags            = {.RESET_COMMAND_BUFFER},
 		queueFamilyIndex = r.graphics_family,
 	}
-	if res := vk.CreateCommandPool(
+	if res := r.fn.CreateCommandPool(
 		r.device,
 		&pool_info,
 		nil,
@@ -1341,7 +1394,7 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 		level              = .PRIMARY,
 		commandBufferCount = MAX_FRAMES_IN_FLIGHT,
 	}
-	if res := vk.AllocateCommandBuffers(
+	if res := r.fn.AllocateCommandBuffers(
 		r.device,
 		&alloc_info,
 		raw_data(r.cmd_buffers[:]),
@@ -1355,7 +1408,7 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 		flags = {.SIGNALED},
 	}
 	for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
-		if res := vk.CreateFence(
+		if res := r.fn.CreateFence(
 			r.device,
 			&fence_info,
 			nil,
@@ -1382,7 +1435,7 @@ record_ui_commands :: proc(
 		sType = .COMMAND_BUFFER_BEGIN_INFO,
 		flags = {.ONE_TIME_SUBMIT},
 	}
-	if res := vk.BeginCommandBuffer(cmd, &begin_info);
+	if res := r.fn.BeginCommandBuffer(cmd, &begin_info);
 	   res != .SUCCESS {
 		fmt.eprintf("vulkan: BeginCommandBuffer: %v\n", res)
 		return false
@@ -1413,7 +1466,7 @@ record_ui_commands :: proc(
 		imageMemoryBarrierCount = 1,
 		pImageMemoryBarriers    = &to_color,
 	}
-	vk.CmdPipelineBarrier2(cmd, &dep_to_color)
+	r.fn.CmdPipelineBarrier2(cmd, &dep_to_color)
 
 	color_att := vk.RenderingAttachmentInfo {
 		sType = .RENDERING_ATTACHMENT_INFO,
@@ -1435,8 +1488,8 @@ record_ui_commands :: proc(
 		colorAttachmentCount = 1,
 		pColorAttachments = &color_att,
 	}
-	vk.CmdBeginRendering(cmd, &render_info)
-	vk.CmdBindPipeline(cmd, .GRAPHICS, r.pipeline)
+	r.fn.CmdBeginRendering(cmd, &render_info)
+	r.fn.CmdBindPipeline(cmd, .GRAPHICS, r.pipeline)
 
 	viewport := vk.Viewport {
 		x        = 0,
@@ -1450,12 +1503,12 @@ record_ui_commands :: proc(
 		offset = {0, 0},
 		extent = r.extent,
 	}
-	vk.CmdSetViewport(cmd, 0, 1, &viewport)
-	vk.CmdSetScissor(cmd, 0, 1, &scissor)
+	r.fn.CmdSetViewport(cmd, 0, 1, &viewport)
+	r.fn.CmdSetScissor(cmd, 0, 1, &scissor)
 
 	if quad_count > 0 {
 		dset := r.desc_sets[frame_idx]
-		vk.CmdBindDescriptorSets(
+		r.fn.CmdBindDescriptorSets(
 			cmd,
 			.GRAPHICS,
 			r.pipeline_layout,
@@ -1471,7 +1524,7 @@ record_ui_commands :: proc(
 			texel_w  = 1 / f32(r.stream.font.extent.width),
 			texel_h  = 1 / f32(r.stream.font.extent.height),
 		}
-		vk.CmdPushConstants(
+		r.fn.CmdPushConstants(
 			cmd,
 			r.pipeline_layout,
 			{.VERTEX},
@@ -1479,10 +1532,10 @@ record_ui_commands :: proc(
 			size_of(Push_Constants),
 			&pc,
 		)
-		vk.CmdDraw(cmd, 4, quad_count, 0, 0)
+		r.fn.CmdDraw(cmd, 4, quad_count, 0, 0)
 	}
 
-	vk.CmdEndRendering(cmd)
+	r.fn.CmdEndRendering(cmd)
 
 	to_present := vk.ImageMemoryBarrier2 {
 		sType               = .IMAGE_MEMORY_BARRIER_2,
@@ -1510,9 +1563,9 @@ record_ui_commands :: proc(
 		imageMemoryBarrierCount = 1,
 		pImageMemoryBarriers    = &to_present,
 	}
-	vk.CmdPipelineBarrier2(cmd, &dep_to_present)
+	r.fn.CmdPipelineBarrier2(cmd, &dep_to_present)
 
-	if res := vk.EndCommandBuffer(cmd); res != .SUCCESS {
+	if res := r.fn.EndCommandBuffer(cmd); res != .SUCCESS {
 		fmt.eprintf("vulkan: EndCommandBuffer: %v\n", res)
 		return false
 	}
