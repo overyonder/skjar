@@ -1,6 +1,12 @@
-# Cranpose Gauntlet benchmark
+# Cranpose benchmarks
 
-This directory builds and runs the [Cranpose Gauntlet](https://github.com/samoylenkodmitry/Cranpose/tree/6b0199e4c0c7baf78a00eba2c682fa8b4a9a0ac8/benchmarks/compose-vs-cranpose) benchmark with Skjár as the renderer. A Rust adapter implements Cranpose’s painter using Skjár primitives while keeping the upstream frame clock, data, fonts, avatars and native canvas scene. Only this benchmark needs Cargo.
+Run [Cranpose’s three desktop benchmarks](https://github.com/samoylenkodmitry/Cranpose/tree/6b0199e4c0c7baf78a00eba2c682fa8b4a9a0ac8/benchmarks/compose-vs-cranpose) with Skjár as the renderer. The Rust adapter uses the upstream scenes, grid, data and frame clock. Only the benchmark needs Cargo.
+
+| Scene | Tier | Changes each frame | Skjár reuses |
+| --- | ---: | --- | --- |
+| `gauntlet` | 16 | Feed, charts and rotating panels | No cached geometry |
+| `patchwork` | 17 | Seven panels and the chat | Tile and chart geometry in the two static panels |
+| `wall` | 20 | Clock and cursor | Geometry for 58,696 tiles |
 
 From the Skjár root on Linux, with Odin, Rust 2024 and the [example dependencies](../../README.md#a-million-rows-in-odin) installed, run
 
@@ -10,10 +16,15 @@ git -C ../Cranpose checkout --detach 6b0199e4c0c7baf78a00eba2c682fa8b4a9a0ac8
 out=$(mktemp -d)
 bash bench/cranpose/build.sh ../Cranpose "$out"
 export PERF_FONTS="$PWD/../Cranpose/benchmarks/compose-vs-cranpose/fonts"
-export PERF_SCENARIO=gauntlet PERF_TIER=16
-PERF_FREEZE=120 "$out/skjar"
+export PERF_CHAT="$PWD/../Cranpose/benchmarks/compose-vs-cranpose/chat-assets"
+
+PERF_SCENARIO=gauntlet PERF_TIER=16 PERF_FREEZE=120 "$out/skjar"
+PERF_SCENARIO=patchwork PERF_TIER=17 PERF_FREEZE=120 "$out/skjar"
+PERF_SCENARIO=wall PERF_TIER=20 PERF_FREEZE=120 "$out/skjar"
 ```
 
-Close the window and run `"$out/skjar"` to animate. For a comparison, use the same 1280 × 820 client area, display scale, present mode and external counter for every app. Check frame 120 before timing. Line breaks, subpixel text, blending and rounding can differ across painters.
+Close each window to advance to the next scene. Text wrapping, rounding and blending can vary between renderers.
 
-Tier 16 needs more space than the gallery. This build reserves 262,144 quads and 1,024 clips per frame. It submits the visible geometry in one draw. The application defaults remain 65,536 and 256.
+For timing, omit `PERF_FREEZE=120`. Compare frame 120 at 1280 × 820 first. Use the same scale, presentation mode and external counter for each app.
+
+Still Wall needs room for 58,696 tiles. The build script raises `SKJAR_QUADS` from 65,536 to 655,360 and `SKJAR_CLIPS` from 256 to 1,024 for the benchmark alone.

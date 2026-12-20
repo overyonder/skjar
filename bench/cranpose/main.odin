@@ -1,4 +1,4 @@
-// Run the upstream native-canvas Gauntlet with Skjár's glyph atlas, picture
+// Run the upstream Cranpose scenes with Skjár's glyph atlas, picture
 // stream, clips and instanced quads. See build.sh for the Rust scene adapter.
 package main
 
@@ -12,10 +12,11 @@ import "core:math"
 import "core:os"
 import "core:strconv"
 
-foreign import gauntlet "system:gauntlet"
+foreign import scenes "system:scenes"
 
-foreign gauntlet {
-	open_scene  :: proc(scale: ^f32, pixels: [^]u8) -> rawptr ---
+foreign scenes {
+	scene_sizes :: proc(scale, tile_height: ^f32) ---
+	open_scene  :: proc() -> rawptr ---
 	draw_scene  :: proc(scene: rawptr, w, h, density: f32) -> u32 ---
 	close_scene :: proc(scene: rawptr) ---
 }
@@ -34,69 +35,56 @@ Face :: struct {
 // owns the strings. A wrapped title and body survive until their text call.
 host: runtime.Context
 ctx: ui.Context
-faces: [16]Face
-sizes: [2][2001]u8
+renderer: gpu.Renderer
+faces: [24]Face
+sizes: [3][2001]u8
 poses: [3]Pose
 depth: int
+gauntlet: bool
 
-face_at :: #force_inline proc "contextless" (
-	em: f32,
-	bold: bool,
-) -> ^Face {
-	return &faces[sizes[int(bold)][int(100 * em + 0.5)]]
+face_at :: #force_inline proc (em: f32, weight: u8) -> ^Face {
+	i := sizes[weight][int(100 * em + 0.5)]
+	assert(i > 0)
+	return &faces[i]
 }
 
-bake :: proc(root: string, scale, density: f32) -> [dynamic]u8 {
+bake :: proc(root: string, scale, tile, density: f32) -> [dynamic]u8 {
 	atlas: ui.Atlas
 	defer delete(atlas.mask.values)
 	n := 0
-	for weight in 0 ..< 2 {
-		name := weight == 0 ? "Regular" : "Bold"
-		path := fmt.tprintf("%s/Roboto-%s.ttf", root, name)
-		b, err := os.read_entire_file(
-			path,
-			context.temp_allocator,
-		)
-		if err != nil do panic(fmt.tprintf("%s %v", path, err))
-		// The unscaled overlay and header sizes are distinct from the
-		// scaled labels on the cards. Bake only the sizes in this scene.
-		ems := [?]f32 {
-			9 * scale,
-			10 * scale,
-			11 * scale,
-			12 * scale,
-			11,
-			9,
-			13 * scale,
-			13,
-			20,
+	for weight in 0 ..< 3 {
+		if weight == 2 && gauntlet do continue
+		b := ui.mono_bytes
+		if weight < 2 {
+			name := weight == 0 ? "Regular" : "Bold"
+			path := fmt.tprintf("%s/Roboto-%s.ttf", root, name)
+			buf, err := os.read_entire_file(path, context.temp_allocator)
+			if err != nil do panic(fmt.tprintf("%s %v", path, err))
+			b = buf
+		}
+		// Roboto for the benchmark, the toolkit's mono face for chat code.
+		ems := []f32{11, 12, 14, 20, tile * 0.30, tile * 0.26}
+		if gauntlet {
+			ems = []f32{9 * scale, 10 * scale, 11 * scale, 12 * scale, 11, 9, 13 * scale, 13, 20}
+		} else if weight == 2 {
+			ems = []f32{11}
 		}
 		for em, index in ems {
-			if weight == 0 && index >= 6 || weight == 1 && index == 5 do continue
+			if gauntlet && (weight == 0 && index >= 6 || weight == 1 && index == 5) do continue
 			i := int(100 * em + 0.5)
 			if sizes[weight][i] != 0 do continue
 			n += 1
 			sizes[weight][i] = u8(n)
 			f := &faces[n]
-			ui.bake_font(
-				&f.font,
-				&atlas,
-				b,
-				em,
-				density,
-				[]bool{},
-			)
-			// Single lines use the face metrics on the device pixel grid.
-			// Wrapped titles and bodies have 1.4 em line spacing.
+			ui.bake_font(&f.font, &atlas, b, em, density, []bool{})
 			height := f.font.ascent - f.font.descent
-			f.leading =
-				max(1, math.round(height * density)) / density
-			if index == 3 && weight == 0 ||
-			   index == 6 && weight == 1 {
+			f.leading = max(1, math.round(height * density)) / density
+			if gauntlet && (index == 3 && weight == 0 || index == 6 && weight == 1) {
 				f.leading = 1.4 * em
+			} else if !gauntlet && em < 10 {
+				f.leading = 1.17 * em
 			}
-			f.baseline =
-				(f.leading - height) * 0.5 + f.font.ascent
+			f.baseline = (f.leading - height) * 0.5 + f.font.ascent
 		}
 	}
 	return atlas.pixels
@@ -164,16 +152,58 @@ sk_rect :: proc "c" (
 }
 
 @(export)
-sk_avatar :: proc "c" (x, y, w, h: f32, tile: int) {
+sk_upload :: proc "c" (rgba: [^]u8, y, w, h: int) {
 	context = host
-	ui.push_image(
-		&ctx,
-		ui.picture_rect(0, 64 * tile, 64, 64),
-		x,
-		y,
-		w,
-		h,
-	)
+	if !gpu.queue_picture(&renderer, rgba[:w*h*4], 0, y, w, h) do panic("picture upload")
+}
+
+@(export)
+sk_image :: proc "c" (x, y, w, h: f32, src_y, src_w, src_h: int) {
+	context = host
+	ui.push_image(&ctx, ui.picture_rect(0, src_y, src_w, src_h), x, y, w, h)
+	if depth > 0 do place(&ctx.quads[len(ctx.quads) - 1])
+}
+
+@(export)
+sk_outline :: proc "c" (x, y, w, h, radius, width: f32, ink: u32) {
+	context = host
+	ui.push_rect(&ctx, x, y, w, h, 0, radius, width, ink)
+	ctx.quads[len(ctx.quads) - 1].color = 0
+}
+
+// Only the immutable wall, still patch and charts enter this cache.
+// Build their geometry in ordinary CPU memory, never read a mapped buffer.
+Layer :: struct {
+	area: [4]f32,
+	clip: u32,
+	quads: [dynamic]gpu.UI_Quad,
+}
+layers: [9]Layer
+destination: [dynamic]gpu.UI_Quad
+
+@(export)
+sk_begin_layer :: proc "c" (slot: int, x, y, w, h: f32) -> bool {
+	context = host
+	l := &layers[slot]
+	area := [4]f32{x, y, w, h}
+	clip := headless.current_clip_idx(&ctx.frame)
+	if l.area == area && l.clip == clip && len(l.quads) > 0 {
+		append(&ctx.quads, ..l.quads[:])
+		return false
+	}
+	l.area, l.clip = area, clip
+	destination = ctx.quads
+	ctx.quads = l.quads
+	clear(&ctx.quads)
+	return true
+}
+
+@(export)
+sk_end_layer :: proc "c" (slot: int) {
+	context = host
+	l := &layers[slot]
+	l.quads, ctx.quads = ctx.quads, destination
+	append(&ctx.quads, ..l.quads[:])
 }
 
 @(export)
@@ -181,12 +211,12 @@ sk_size :: proc "c" (
 	s: [^]u8,
 	n: int,
 	em: f32,
-	bold: bool,
+	weight: u8,
 	width: f32,
 	result: ^[2]f32,
 ) {
 	context = host
-	f := face_at(em, bold)
+	f := face_at(em, weight)
 	value := string(s[:n])
 	if width == 0 {
 		result^ = {ui.measure_line(&f.font, value), f.leading}
@@ -202,14 +232,17 @@ sk_text :: proc "c" (
 	data: [^]u8,
 	n: int,
 	em: f32,
-	bold: bool,
+	weight: u8,
 	ink: u32,
 	wrap: bool,
 ) {
 	context = host
-	f := face_at(em, bold)
+	f := face_at(em, weight)
 	base := y + f.baseline
 	if wrap {
+		// Chat measures many messages before painting. Patchwork also
+		// passes the changing paragraph directly, with no size request.
+		if !gauntlet do f.block = ui.wrap(&ctx, string(data[:n]), w, &f.font)
 		ui.paragraph(
 			&ctx,
 			x,
@@ -260,29 +293,32 @@ sk_path :: proc "c" (
 ) {
 	context = host
 	points := data[:n]
-	top := bottom
-	for point in points do top = min(top, point.y)
-	height := bottom - top
-	if height <= 0 do return
-	clip := headless.current_clip_idx(&ctx.frame)
-	for i in 1 ..< n {
-		a, b := points[i - 1], points[i]
-		append(
-			&ctx.quads,
-			gpu.UI_Quad {
-				rect = {a.x, top, b.x - a.x, height},
-				uv = {
-					0,
-					1,
-					(a.y - top) / height,
-					(b.y - top) / height,
-				},
-				color = gpu.pack_hex(rgb, 64),
-				border_color = gpu.pack_hex(rgb, 0),
-				flags = gpu.QUAD_FLAG_GRADIENT,
-				clip_index = clip,
-			},
-		)
+	if bottom >= 0 {
+		top := bottom
+		for point in points do top = min(top, point.y)
+		height := bottom - top
+		if height > 0 {
+			clip := headless.current_clip_idx(&ctx.frame)
+			for i in 1 ..< n {
+				a, b := points[i - 1], points[i]
+				append(
+					&ctx.quads,
+					gpu.UI_Quad {
+						rect = {a.x, top, b.x - a.x, height},
+						uv = {
+							0,
+							1,
+							(a.y - top) / height,
+							(b.y - top) / height,
+						},
+						color = gpu.pack_hex(rgb, 64),
+						border_color = gpu.pack_hex(rgb, 0),
+						flags = gpu.QUAD_FLAG_GRADIENT,
+						clip_index = clip,
+					},
+				)
+			}
+		}
 	}
 	for i in 1 ..< n {
 		a, b := points[i - 1], points[i]
@@ -308,30 +344,15 @@ run :: proc() -> bool {
 	limit, _ := strconv.parse_int(
 		os.get_env("SKJAR_FRAMES", context.temp_allocator),
 	)
-	scale: f32
-	tiles := make([]u8, 8 * 64 * 64 * 4, context.temp_allocator)
-	scene := open_scene(&scale, raw_data(tiles))
-	defer close_scene(scene)
-	for i in 0 ..< 8 {
-		for y in 0 ..< 64 {
-			for x in 0 ..< 64 {
-				dx, dy := f32(x) - 31.5, f32(y) - 31.5
-				tiles[4 * ((i * 64 + y) * 64 + x) + 3] = u8(
-					255 *
-					clamp(
-						32.5 - math.sqrt(dx * dx + dy * dy),
-						0,
-						1,
-					),
-				)
-			}
-		}
-	}
+	scale, tile: f32
+	scene_sizes(&scale, &tile)
+	gauntlet = tile == 0
+	defer {for l in layers do delete(l.quads)}
 	win: platform.Window
 	if err := platform.open_window(
 		&win,
-		"Gauntlet",
-		"skjar-gauntlet",
+		"Cranpose",
+		"skjar-cranpose",
 		1280,
 		820,
 	); err != .None {
@@ -342,13 +363,14 @@ run :: proc() -> bool {
 	ui.init_context(&ctx, nil)
 	defer ui.destroy_context(&ctx)
 	defer {for &f in faces do ui.destroy_font(&f.font)}
-	r: gpu.Renderer
-	if !ui.configure_renderer(&r, &win, bake(root, scale, platform.pixel_scale(&win))) do return false
-	defer gpu.destroy_renderer(&r)
-	if !gpu.queue_picture(&r, tiles, 0, 0, 64, 8 * 64) do return false
+	r := &renderer
+	if !ui.configure_renderer(r, &win, bake(root, scale, tile, platform.pixel_scale(&win))) do return false
+	defer gpu.destroy_renderer(r)
+	scene := open_scene()
+	defer close_scene(scene)
 	fmt.println(
-		gpu.renderer_device_name(&r),
-		gpu.presentation_name(&r),
+		gpu.renderer_device_name(r),
+		gpu.presentation_name(r),
 		win.width,
 		win.height,
 		win.scale,
@@ -356,10 +378,10 @@ run :: proc() -> bool {
 	input: headless.Input
 	for !win.should_close {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		if win.resized && !ui.configure_renderer(&r, &win, nil) do return false
+		if win.resized && !ui.configure_renderer(r, &win, nil) do return false
 		if win.needs_redraw && win.timing.callback == 0 {
 			win.needs_redraw = false
-			ui.begin_frame(&ctx, &win, &input, &r)
+			ui.begin_frame(&ctx, &win, &input, r)
 			k := int(
 				draw_scene(
 					scene,
@@ -368,11 +390,11 @@ run :: proc() -> bool {
 					ctx.density.x,
 				),
 			)
-			quads, clips := ui.end_frame(&ctx, &r)
+			quads, clips := ui.end_frame(&ctx, r)
 			if k == 1 || k == freeze do fmt.println("geometry", k, len(quads), len(clips))
 			if updates do fmt.println("PERF update", k)
 			headless.reset_input(&input)
-			switch gpu.draw_frame(&r, quads, clips) {
+			switch gpu.draw_frame(r, quads, clips) {
 			case .Error:
 				return false
 			case .Presented:
