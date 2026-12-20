@@ -34,7 +34,6 @@ metal_pixels :: proc(t: ^testing.T) {
 			height,
 			false,
 		)
-	desc->setStorageMode(.Shared)
 	desc->setUsage({.RenderTarget})
 	target := r.device->newTextureWithDescriptor(desc)
 	if !testing.expect(t, target != nil) do return
@@ -76,6 +75,12 @@ metal_pixels :: proc(t: ^testing.T) {
 	)
 	cmd := r.queue->commandBuffer()
 	if !testing.expect(t, encode_frame(&r, cmd, target, 4)) do return
+	if desc->storageMode() == .Managed {
+		blit := cmd->blitCommandEncoder()
+		if !testing.expect(t, blit != nil) do return
+		blit->synchronizeTexture(target, 0, 0)
+		blit->endEncoding()
+	}
 	cmd->commit()
 	cmd->waitUntilCompleted()
 	if !testing.expect(t, cmd->status() == .Completed) do return
