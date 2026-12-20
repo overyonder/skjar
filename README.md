@@ -34,6 +34,8 @@ All the widgets share one Vulkan draw. [Time 576 controls on your GPU](#run-the-
 
 ## Minimal example
 
+The examples here use the current API. See [Skjár’s API and performance contracts](API.md) for the proposed form, window loop and input handling.
+
 Save this as `main.odin` beside the `skjar` directory and run `odin run .`. Click the button or press **Tab** and **Enter**. Press **Esc** to close the window.
 
 ```odin
