@@ -1122,7 +1122,16 @@ viewer_pan_roundtrip :: proc(t: ^testing.T) {
 					}
 					input.mouse_x, input.mouse_y = x, y
 				}
-				if step == 5 do g = {zoom = g.zoom, dx = g.dx, dy = g.dy}
+				if step == 5 {
+					g = {zoom = g.zoom, dx = g.dx, dy = g.dy}
+					if count > 0 {
+						preview := pages
+						preview[count - 1] = {}
+						begin_frame(&ctx, &win, &input)
+						page_spread(&ctx, r, nil, preview[:count], rotation, true)
+						if !testing.expect(t, len(ctx.quads) == variant - 2) do return
+					}
+				}
 				if step == 6 do g.zoom = 1
 				begin_frame(&ctx, &win, &input)
 				if count == 0 {
@@ -1147,6 +1156,7 @@ viewer_pan_roundtrip :: proc(t: ^testing.T) {
 		}
 	}
 }
+
 // Recover the same column after dragging its divider, panning all the
 // way across the table and returning. Vertical motion belongs to the rows.
 @(test)

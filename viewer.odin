@@ -167,8 +167,8 @@ page_aspect :: proc(g: Glyph, turns: int) -> f32 {
 	return turns & 1 == 0 ? g.w / g.h : g.h / g.w
 }
 
-// A facing pair shares a single page height. Both aspect ratios
-// are known from the atlas before either page is placed.
+// A facing pair shares a single page height. Pass nil for pan to show a
+// static preview while page dimensions are still unknown.
 page_spread :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
@@ -185,13 +185,15 @@ page_spread :: proc(
 	b :=
 		len(pages) == 2 ? page_aspect(pages[1].image, turns) : 0
 	height := (r.w - gap) / (a + b)
-	if !fit_width {
+	if !fit_width || pan == nil {
 		height = min(height, r.h)
 	} else if height > r.h {
 		// Fit to the usable width once the vertical track is present.
 		height = max(r.h, (r.w - gap - SCROLL_W) / (a + b))
 	}
-	view, region := viewer_region(ctx, r, pan, height * (a + b), height, gap, fit_width)
+	width := height * (a + b)
+	view, region := r, headless.centered(r, width + gap, height)
+	if pan != nil do view, region = viewer_region(ctx, r, pan, width, height, gap, fit_width)
 	left := region.x
 	headless.push_clip(ctx, view.x, view.y, view.w, view.h)
 	defer headless.pop_clip(ctx)
