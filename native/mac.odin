@@ -97,6 +97,37 @@ gamepad :: proc(w: ^ui.Window) {
 	assert(!p.read_gamepads(&pads,&w.native,true,true).connected)
 }
 
+picker :: proc(w: ^ui.Window) {
+	NS.scoped_autoreleasepool()
+	total := p.marquee_count(&w.native)
+	assert(total > 0)
+	for i in 0..<total {
+		name,inside:=p.marquee_connector(&w.native,i)
+		fmt.println("CHECK screen",i,name,inside)
+		assert(name!="")
+	}
+	chooser:p.File_Chooser
+	defer p.close_chooser(&chooser)
+	assert(p.open_chooser(&chooser,&w.native,"/tmp",.Open_Folder)=="")
+	sheet := w.native.native.window->attachedSheet()
+	assert(sheet != nil)
+	(^NS.SavePanel)(sheet)->cancel(nil)
+	start:=time.tick_now()
+	for {
+		done,path,issue:=p.finish_chooser(&chooser)
+		if done {
+			assert(path=="" && issue=="")
+			break
+		}
+		assert(time.tick_since(start)<4*time.Second)
+		assert(p.wait_events(&w.native,timeout_ms=50))
+	}
+	fmt.println("CHECK folder cancellation")
+	assert(p.open_chooser(&chooser,&w.native,"/tmp",.Save_File,"Skjár.txt")=="")
+	p.close_chooser(&chooser)
+	fmt.println("CHECK save cancelled by app")
+}
+
 Notify :: struct {d: ^ui.Desktop, done:u32}
 wake :: proc(t: ^thread.Thread) {
 	q := (^Notify)(t.data)
@@ -174,7 +205,10 @@ run :: proc() -> bool {
 			for event in ui.events(&d) {
 				if _,ok:=event.data.(ui.Close_Request);ok && event.window==a do closed=true
 			}
-			assert(closed && !d.quit)
+			assert(closed && !d.quit && a.desktop == &d)
+			ui.close(a)
+			assert(!d.quit && a.desktop == nil)
+			picker(b)
 			ui.close(b)
 			assert(d.quit)
 			fmt.println("CHECK passed",counts,time.tick_since(start))
