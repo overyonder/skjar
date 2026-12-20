@@ -1,4 +1,4 @@
-# [![Skjár and the accent colours of 639 Tinted themes](.github/skjar.svg)](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=skjar&utm_content=readme-banner)
+# [![Skjár and the accent colours of 639 Tinted themes](.github/skjar.svg)](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-banner#skjar)
 
 | List rows | Visible rows | Quads | Buffer bytes |
 | ---: | ---: | ---: | ---: |
@@ -8,13 +8,15 @@
 
 **Skjár is an immediate-mode GUI toolkit for Odin.** We built it for [**Archivist**](https://archivist.over-yonder.tech/?utm_source=github&utm_medium=organic-social&utm_campaign=skjar&utm_content=readme-archivist), our game launcher. A shelf can hold hundreds of thousands of games. When you scroll, we work out which rows fit in the window and draw just those.
 
-The [theme browser](example) has 641 entries. For the other two runs in the table we just repeated them. We counted the drawing data for the first nine rows and the scrollbar in a 688 × 432 viewport.
+[Try the theme browser](https://skjar.dev/) or [build a window in Odin](https://skjar.dev/tutorial/). We built Skjár alongside [Hashr and Kambr](https://archivist.over-yonder.tech/tools?utm_source=github&utm_medium=organic-social&utm_campaign=archivist-tools&utm_content=skjar-readme) while optimising Archivist.
+
+The [native example](example) has 641 entries. For the other two runs in the table we just repeated them. We counted the drawing data for the first nine rows and the scrollbar in a 688 × 432 viewport.
 
 ![Skjár’s theme browser showing nine rows, the ArcPLATO Dark palette and a text contrast ratio of 17.86 to 1](.github/themes.png)
 
 ## A million rows in Odin
 
-Run `git clone https://github.com/overyonder/skjar.git` in an empty directory, then `odin run skjar/example`. Choose **1,000,000 rows** and hit **End** to jump to the bottom.
+Run `git clone https://github.com/archivist-tools/skjar.git` in an empty directory, then `odin run skjar/example`. Choose **1,000,000 rows** and hit **End** to jump to the bottom.
 
 The window runs on Windows and Linux (Wayland or X11). It needs a Vulkan 1.3 GPU with dynamic rendering and synchronization2. The Wayland backend shares DMA-BUF images with the compositor. On Linux, install the development libraries for systemd, X11, Xrandr, Xext and Xrender. Gamepad support also uses libudev.
 
