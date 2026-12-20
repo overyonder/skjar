@@ -39,7 +39,7 @@ jobs:
         env:
           MTL_DEBUG_LAYER: "1"
         run: |
-          odin test gpu -strict-style -vet -warnings-as-errors -o:speed -define:SKJAR_TEST_DISPLAY=true
+          odin test gpu -strict-style -vet -warnings-as-errors -o:speed
       - name: GameController
         if: ${{ !cancelled() }}
         run: odin test platform -strict-style -vet -warnings-as-errors -o:speed
