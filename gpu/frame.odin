@@ -13,9 +13,11 @@ QUAD_FLAG_GRADIENT :: u32(64)
 QUAD_FLAG_ARC      :: u32(128)
 QUAD_FLAG_STROKE   :: QUAD_FLAG_ROTATE | u32(256)
 
-PICTURE_SIDE   :: 4096
-PICTURE_BUDGET :: 12 * 1024 * 1024
-QUAD_FLAG_RGBA :: u32(4)
+PICTURE_SIDE    :: 4096
+PICTURE_BUDGET  :: 12 * 1024 * 1024
+QUAD_FLAG_RGBA  :: u32(4)
+CACHE_SIDE      :: 4096
+QUAD_FLAG_CACHE :: u32(512)
 
 /*
 Single UI primitive (solid rect, rounded bordered box, or R8
@@ -71,6 +73,8 @@ Push_Constants :: struct {
 	screen_h: f32,
 	texel_w:  f32,
 	texel_h:  f32,
+	origin_x: f32,
+	origin_y: f32,
 }
 
 /*

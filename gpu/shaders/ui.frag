@@ -6,6 +6,7 @@ layout(std430, set = 0, binding = 1) readonly buffer ClipBuf {
 
 layout(set = 0, binding = 2) uniform sampler2D font_atlas;
 layout(set = 0, binding = 3) uniform sampler2D pictures;
+layout(set = 0, binding = 4) uniform sampler2D caches;
 
 layout(location = 0) in vec2      in_pixel_pos;
 layout(location = 1) in vec2      in_local_pos;
@@ -32,6 +33,15 @@ void main() {
 	    in_pixel_pos.x >= clip.x + clip.z ||
 	    in_pixel_pos.y >= clip.y + clip.w) {
 		discard;
+	}
+
+	if ((in_flags & 512u) != 0u) {
+		vec4 col = texture(caches, in_uv);
+		if (col.a <= 0.002) {
+			discard;
+		}
+		out_color = vec4(min(col.rgb / col.a, vec3(1.0)), col.a) * in_color;
+		return;
 	}
 
 	if ((in_flags & 4u) != 0u) {

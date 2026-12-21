@@ -18,7 +18,9 @@ Picture_Copy :: struct {
 @(private)
 Image_Stream :: struct {
 	width:                          u32,
-	font, pictures:                 ^MTL.Texture,
+	font, pictures, cache:          ^MTL.Texture,
+	cache_ready:                    bool,
+	cache_quad_bufs:                [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer,
 	glyph_sampler, picture_sampler: ^MTL.SamplerState,
 	stage:                          ^MTL.Buffer,
 	buffers:                        [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer,
@@ -89,11 +91,31 @@ destroy_images :: proc(r: ^Renderer) {
 	s := &r.stream
 	release(s.font)
 	release(s.pictures)
+	release(s.cache)
 	release(s.glyph_sampler)
 	release(s.picture_sampler)
 	release(s.stage)
 	for buffer in s.buffers do release(buffer)
+	for buffer in s.cache_quad_bufs do release(buffer)
 	s^ = {}
+}
+
+@(private)
+ensure_cache_texture :: proc(r: ^Renderer) -> bool {
+	s := &r.stream
+	if s.cache != nil do return true
+	NS.scoped_autoreleasepool()
+	desc := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(
+		.BGRA8Unorm_sRGB,
+		CACHE_SIDE,
+		CACHE_SIDE,
+		false,
+	)
+	desc->setStorageMode(.Private)
+	desc->setUsage({.ShaderRead, .RenderTarget})
+	s.cache = r.device->newTextureWithDescriptor(desc)
+	s.cache_ready = false
+	return s.cache != nil
 }
 
 @(private)

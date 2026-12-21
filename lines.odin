@@ -1,6 +1,8 @@
 package skjar
 
+import "base:runtime"
 import "core:math"
+import "core:simd"
 import "core:unicode/utf8"
 import "gpu"
 import "headless"
@@ -97,7 +99,22 @@ measure_line :: proc(
 ) -> (
 	width: f32,
 ) {
-	for ch in value do width += letter_of(font, ch).advance + spacing
+	bytes := transmute([]u8)value
+	latin := &font.latin
+	for i := 0; i < len(bytes); {
+		b := bytes[i]
+		if b >= 32 && b < 127 {
+			l := latin[b]
+			if l.advance != 0 {
+				width += l.advance + spacing
+				i += 1
+				continue
+			}
+		}
+		ch, n := utf8.decode_rune_in_string(value[i:])
+		width += letter_of(font, ch).advance + spacing
+		i += n
+	}
 	return
 }
 
@@ -132,22 +149,85 @@ push_line :: proc(
 	clip := headless.current_clip_idx(&ctx.frame)
 	tint := gpu.pack_hex(color)
 	start := pen
+	if max_w <= 0 {
+		// Fast path for unclipped labels: hoist invariants and write directly
+		// into reserved quad slots so ASCII runs avoid per-glyph bounds checks.
+		bytes := transmute([]u8)value
+		n := len(bytes)
+		if n == 0 do return 0, false
+		count := len(ctx.quads)
+		if count + n > cap(ctx.quads) && !ctx.mapped {
+			reserve(&ctx.quads, max(count + n, 2 * cap(ctx.quads)))
+		}
+		if count + n <= cap(ctx.quads) {
+			latin := &font.latin
+			dst := raw_data(ctx.quads)
+			k := ctx.glyph_scale
+			dx, dy := ctx.density.x, ctx.density.y
+			px, py := ctx.pixel.x, ctx.pixel.y
+			base_py := y * dy
+			V :: #simd[2]f32
+			wr := count
+			for i := 0; i < n; {
+				b := bytes[i]
+				g: Letter
+				if b >= 32 && b < 127 {
+					g = latin[b]
+					if g.advance != 0 {
+						i += 1
+					} else {
+						ch, step := utf8.decode_rune_in_string(value[i:])
+						g = letter_of(font, ch)
+						i += step
+					}
+				} else {
+					ch, step := utf8.decode_rune_in_string(value[i:])
+					g = letter_of(font, ch)
+					i += step
+				}
+				if g.w > 0 && g.h > 0 {
+					p := V{pen * dx, base_py} + V{g.off_x, g.off_y} * k
+					bias := simd.copysign(V(0.49999997), p)
+					origin := transmute([2]f32)simd.trunc(p + bias)
+					dst[wr] = gpu.UI_Quad {
+						rect = {
+							origin.x * px,
+							origin.y * py,
+							g.w * k * px,
+							g.h * k * py,
+						},
+						uv = {g.u0, g.v0, g.u1, g.v1},
+						color = tint,
+						clip_index = clip,
+						flags = gpu.QUAD_FLAG_GLYPH,
+					}
+					wr += 1
+				}
+				pen += g.advance + spacing
+			}
+			(^runtime.Raw_Dynamic_Array)(&ctx.quads).len = wr
+			return pen - start, false
+		}
+		for ch in value {
+			g := letter_of(font, ch)
+			if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
+			pen += g.advance + spacing
+		}
+		return pen - start, false
+	}
 	bound := pen + max_w
-	suffix: Letter
-	if max_w > 0 do suffix = letter_of(font, '…')
+	suffix := letter_of(font, '…')
 	cut, at := -1, pen
 	for ch in value {
 		g := letter_of(font, ch)
-		if max_w > 0 {
-			if cut < 0 &&
-			   pen + g.advance + suffix.advance > bound {
-				cut, at = len(ctx.quads), pen
-			}
-			if pen + g.advance > bound {
-				resize(&ctx.quads, cut)
-				if at + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, at, y, tint, clip)
-				return max_w, true
-			}
+		if cut < 0 &&
+		   pen + g.advance + suffix.advance > bound {
+			cut, at = len(ctx.quads), pen
+		}
+		if pen + g.advance > bound {
+			resize(&ctx.quads, cut)
+			if at + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, at, y, tint, clip)
+			return max_w, true
 		}
 		if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
 		pen += g.advance + spacing
@@ -207,15 +287,30 @@ wrap :: proc(
 	// needs to be decoded again to decide its next line break.
 	start, space := 0, -1
 	used, before := f32(0), f32(0)
-	for ch, i in value {
-		if ch == '\n' {
+	bytes := transmute([]u8)value
+	for i := 0; i < len(bytes); {
+		b := bytes[i]
+		if b == '\n' {
 			append(&ctx.lines, value[start:i])
 			start, space, used = i + 1, -1, 0
+			i += 1
 			continue
 		}
-		advance :=
-			font == nil ? cell : letter_of(font, ch).advance
-		if words && ch == ' ' && i > start do space, before = i, used + advance
+		advance: f32
+		step := 1
+		if font == nil {
+			if b >= 128 {
+				_, step = utf8.decode_rune_in_string(value[i:])
+			}
+			advance = cell
+		} else if b >= 32 && b < 127 && font.latin[b].advance != 0 {
+			advance = font.latin[b].advance
+		} else {
+			ch: rune
+			ch, step = utf8.decode_rune_in_string(value[i:])
+			advance = letter_of(font, ch).advance
+		}
+		if words && b == ' ' && i > start do space, before = i, used + advance
 		if used + advance > width && i > start {
 			if space > start {
 				append(&ctx.lines, value[start:space])
@@ -227,6 +322,7 @@ wrap :: proc(
 			space = -1
 		}
 		used += advance
+		i += step
 	}
 	if start < len(value) do append(&ctx.lines, value[start:])
 	return {font, width, first, len(ctx.lines) - first}
