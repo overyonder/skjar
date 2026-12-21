@@ -35,7 +35,7 @@ Tag     :: enum u8 {
 Palette :: [Tag]u32
 
 DARK :: Palette {
-	.Canvas         = 0x100E0D,
+	.Canvas         = 0x191817,
 	.Sidebar        = 0x0A0908,
 	.Panel          = 0x181512,
 	.Border         = 0x42382F,
@@ -66,7 +66,7 @@ DARK :: Palette {
 }
 
 LIGHT :: Palette {
-	.Canvas         = 0xFFF9F1,
+	.Canvas         = 0xFFF6E5,
 	.Sidebar        = 0xF6EDE1,
 	.Panel          = 0xFBF3E9,
 	.Border         = 0xCDBBA6,
