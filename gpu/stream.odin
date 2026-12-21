@@ -23,16 +23,21 @@ Font_Upload :: struct {
 
 @(private)
 Image_Stream :: struct {
-	width:          u32,
-	font, pictures: Sampled_Image,
-	next:           Font_Upload,
-	retired:        [MAX_FRAMES_IN_FLIGHT]Font_Upload,
-	refresh:        [MAX_FRAMES_IN_FLIGHT]bool,
-	buffers:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
-	stage:          Host_Buffer,
-	regions:        [64]vk.BufferImageCopy,
-	count, bytes:   int,
-	initialized:    bool,
+	width:           u32,
+	font, pictures:  Sampled_Image,
+	cache:           Sampled_Image,
+	cache_ready:     bool,
+	cache_quad_bufs: [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
+	cache_desc_sets: [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet,
+	cache_refresh:   [MAX_FRAMES_IN_FLIGHT]bool,
+	next:            Font_Upload,
+	retired:         [MAX_FRAMES_IN_FLIGHT]Font_Upload,
+	refresh:         [MAX_FRAMES_IN_FLIGHT]bool,
+	buffers:         [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
+	stage:           Host_Buffer,
+	regions:         [64]vk.BufferImageCopy,
+	count, bytes:    int,
+	initialized:     bool,
 }
 
 @(private = "file")
@@ -50,6 +55,8 @@ create_image :: proc(
 	t: ^Sampled_Image,
 	width, height: u32,
 	format: vk.Format,
+	usage: vk.ImageUsageFlags = {.TRANSFER_DST, .SAMPLED},
+	nearest := false,
 ) -> (
 	ok: bool,
 ) {
@@ -65,7 +72,7 @@ create_image :: proc(
 		arrayLayers   = 1,
 		samples       = {._1},
 		tiling        = .OPTIMAL,
-		usage         = {.TRANSFER_DST, .SAMPLED},
+		usage         = usage,
 		sharingMode   = .EXCLUSIVE,
 		initialLayout = .UNDEFINED,
 	}
@@ -144,8 +151,8 @@ create_image :: proc(
 
 	samp_info := vk.SamplerCreateInfo {
 		sType        = .SAMPLER_CREATE_INFO,
-		magFilter    = format == .R8_UNORM ? .NEAREST : .LINEAR,
-		minFilter    = .LINEAR,
+		magFilter    = (nearest || format == .R8_UNORM) ? .NEAREST : .LINEAR,
+		minFilter    = nearest ? .NEAREST : .LINEAR,
 		mipmapMode   = .NEAREST,
 		// Allow minification of previews without selecting a mip.
 		// Zero would force magFilter even when downscaling.
@@ -178,13 +185,36 @@ destroy_images :: proc(r: ^Renderer) {
 	s := &r.stream
 	destroy_image(r, &s.font)
 	destroy_image(r, &s.pictures)
+	destroy_image(r, &s.cache)
 	destroy_upload(r, &s.next)
 	for &retired, i in s.retired {
 		destroy_upload(r, &retired)
 		destroy_host_buffer(r, &s.buffers[i])
+		destroy_host_buffer(r, &s.cache_quad_bufs[i])
 	}
 	destroy_host_buffer(r, &s.stage)
 	s^ = {}
+}
+
+@(private)
+ensure_cache_texture :: proc(r: ^Renderer) -> bool {
+	s := &r.stream
+	if s.cache.image != 0 do return true
+	if !create_image(
+		r,
+		&s.cache,
+		CACHE_SIDE,
+		CACHE_SIDE,
+		r.color_format,
+		{.COLOR_ATTACHMENT, .SAMPLED},
+		nearest = true,
+	) {
+		return false
+	}
+	s.cache_ready = false
+	s.refresh = true
+	s.cache_refresh = true
+	return true
 }
 
 // Only the immutable device handles are shared with the type worker.
@@ -376,5 +406,6 @@ record_images :: proc(
 	if s.refresh[i] {
 		write_ui_descriptors(r, i)
 		s.refresh[i] = false
+		s.cache_refresh[i] = true
 	}
 }

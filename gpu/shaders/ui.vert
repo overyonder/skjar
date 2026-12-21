@@ -19,6 +19,7 @@ layout(std430, set = 0, binding = 0) readonly buffer QuadBuf {
 layout(push_constant) uniform Push {
 	vec2 screen_size;
 	vec2 atlas_texel;
+	vec2 origin;
 } pc;
 
 layout(location = 0) out vec2      out_pixel_pos;
@@ -68,7 +69,7 @@ void main() {
 		pos = q.rect.xy + 0.5 * q.rect.zw
 		    + mat2(axis, vec2(-axis.y, axis.x)) * local;
 	}
-	vec2 ndc = (pos / pc.screen_size) * 2.0 - 1.0;
+	vec2 ndc = ((pos - pc.origin) / pc.screen_size) * 2.0 - 1.0;
 	gl_Position = vec4(ndc, 0.0, 1.0);
 
 	out_pixel_pos    = pos;
@@ -82,7 +83,7 @@ void main() {
 		if (turns == 3u) tap = vec2(1.0 - corner.y, corner.x);
 	}
 	out_uv = mix(q.uv.xy, q.uv.zw, tap);
-	if ((q.flags & 4u) == 0u) out_uv *= pc.atlas_texel;
+	if ((q.flags & 516u) == 0u) out_uv *= pc.atlas_texel;
 	out_border_color = vec4(0);
 	if (q.border_width > 0.0) {
 		out_border_color = unpack_srgb_rgba(q.border_color);

@@ -1414,3 +1414,54 @@ cursor_widget_transitions :: proc(t: ^testing.T) {
 		testing.expectf(t, ctx.cursor == c.want, "at (%.0f,%.0f) got %v, want %v", c.x, c.y, ctx.cursor, c.want)
 	}
 }
+
+// ASCII fast paths in measure_line, push_line and wrap must match
+// multi-byte UTF-8, spacing, alignment and truncation identically.
+@(test)
+lines_fast_path_parity :: proc(t: ^testing.T) {
+	atlas: Atlas
+	defer delete(atlas.pixels)
+	defer delete(atlas.mask.values)
+	font: Font
+	defer destroy_font(&font)
+	used := make([]bool, 0x2030)
+	defer delete(used)
+	used['á'] = true
+	used['…'] = true
+	bake_font(&font, &atlas, mono_bytes, 14, 1, used)
+
+	win := platform.Window{width = 400, height = 300, scale = 120}
+	input: headless.Input
+	renderer: gpu.Renderer
+	ctx: Context
+	init_context(&ctx, nil)
+	defer destroy_context(&ctx)
+
+	sample := "Skjár 123.45% — fast ASCII + UTF-8!"
+	w := measure_line(&font, sample, 0.5)
+	begin_frame(&ctx, &win, &input)
+	adv, clipped := push_line(&ctx, &font, 10, 40, sample, 0xffffff, spacing = 0.5)
+	quads, _ := end_frame(&ctx, &renderer)
+	testing.expect(t, !clipped && abs(adv - w) < 1e-4)
+	testing.expect(t, len(quads) > 20)
+
+	// Verify mapped-buffer direct write emits identical quads to owned-buffer write.
+	mapped: [128]gpu.UI_Quad
+	begin_frame(&ctx, &win, &input)
+	borrow_quads(&ctx, mapped[:])
+	adv2, clipped2 := push_line(&ctx, &font, 10, 40, sample, 0xffffff, spacing = 0.5)
+	quads2, _ := end_frame(&ctx, &renderer)
+	testing.expect(t, !clipped2 && abs(adv2 - adv) < 1e-4 && len(quads2) == len(quads))
+	for i in 0 ..< min(len(quads), len(quads2)) {
+		testing.expect(t, quads[i] == quads2[i])
+	}
+
+	// Verify wrap handles ASCII spaces, explicit newlines and UTF-8 runs.
+	begin_frame(&ctx, &win, &input)
+	block := wrap(&ctx, "Skjár keeps one\npass layout fast across many words", 140, &font)
+	lines := line_range(&ctx, block)
+	testing.expect(t, block.count >= 4 && lines[0] == "Skjár keeps one")
+	for line in lines {
+		testing.expect(t, len(line) > 0)
+	}
+}

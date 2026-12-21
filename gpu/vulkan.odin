@@ -63,6 +63,7 @@ Renderer :: struct {
 	pipeline:         vk.Pipeline,
 	cmd_pool:         vk.CommandPool,
 	stream:           Image_Stream,
+	cache_atlas:      Cache_Atlas,
 	desc_sets:        [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet,
 	quad_bufs:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
 	clip_bufs:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
@@ -210,6 +211,7 @@ destroy_renderer :: proc(r: ^Renderer) {
 		}
 
 		destroy_images(r)
+		destroy_cache_atlas(&r.cache_atlas)
 
 		if r.desc_pool != 0 {
 			r.fn.DestroyDescriptorPool(
@@ -412,10 +414,12 @@ draw_frame :: proc(
 	clips: []headless.Rect,
 ) -> Frame_Status {
 	if r.win.native.minimized || !r.ring_ready {
+		abort_cache_bakes(r)
 		return .Minimized
 	}
 	if len(quads) > r.quad_cap || len(clips) > r.clip_cap {
 		if !grow_ui_buffers(r, len(quads), len(clips)) {
+			abort_cache_bakes(r)
 			return .Error
 		}
 	}
@@ -432,21 +436,54 @@ draw_frame :: proc(
 			max(u64),
 		); res != .SUCCESS {
 			fmt.eprintf("vulkan: WaitForFences: %v\n", res)
+			abort_cache_bakes(r)
 			return .Error
 		}
 	}
 
+	// Reclaim finished cache bake staging buffer when no bakes are queued.
+	if r.cache_atlas.bake_count == 0 {
+		if r.stream.cache_quad_bufs[fi].buffer != 0 {
+			destroy_host_buffer(r, &r.stream.cache_quad_bufs[fi])
+		}
+	} else {
+		need := vk.DeviceSize(len(r.cache_atlas.quads) * size_of(UI_Quad))
+		if r.stream.cache_quad_bufs[fi].size < need {
+			destroy_host_buffer(r, &r.stream.cache_quad_bufs[fi])
+			if !create_host_buffer(
+				r,
+				need,
+				{.STORAGE_BUFFER},
+				&r.stream.cache_quad_bufs[fi],
+			) {
+				abort_cache_bakes(r)
+				return .Error
+			}
+			r.stream.cache_refresh[fi] = true
+		}
+		mem.copy(
+			r.stream.cache_quad_bufs[fi].mapped,
+			raw_data(r.cache_atlas.quads),
+			int(need),
+		)
+	}
+
 	slot_idx, slot_ok := acquire_present_slot(r, true)
 	if !slot_ok {
+		abort_cache_bakes(r)
 		if r.win.resized do return .Recreated
 		return .Error
 	}
 	// Waiting for an implicit-sync slot can dispatch a Wayland configure.
-	if r.surface == 0 && r.win.resized do return .Recreated
+	if r.surface == 0 && r.win.resized {
+		abort_cache_bakes(r)
+		return .Recreated
+	}
 	slot := &r.slots[slot_idx]
 	if res := r.fn.ResetFences(r.device, 1, &fence);
 	   res != .SUCCESS {
 		fmt.eprintf("vulkan: ResetFences: %v\n", res)
+		abort_cache_bakes(r)
 		return .Error
 	}
 
@@ -534,9 +571,11 @@ draw_frame :: proc(
 		fence,
 	); res != .SUCCESS {
 		fmt.eprintf("vulkan: QueueSubmit2: %v\n", res)
+		abort_cache_bakes(r)
 		return .Error
 	}
 
+	finish_cache_bakes(r)
 	result := present_slot(r, slot_idx)
 	r.frame_index = (fi + 1) % MAX_FRAMES_IN_FLIGHT
 	return result
@@ -1123,7 +1162,7 @@ create_ui_buffers_and_descriptors :: proc(
 		}
 	}
 
-	bindings := [4]vk.DescriptorSetLayoutBinding {
+	bindings := [5]vk.DescriptorSetLayoutBinding {
 		{
 			binding = 0,
 			descriptorType = .STORAGE_BUFFER,
@@ -1144,6 +1183,12 @@ create_ui_buffers_and_descriptors :: proc(
 		},
 		{
 			binding = 3,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			stageFlags = {.FRAGMENT},
+		},
+		{
+			binding = 4,
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			descriptorCount = 1,
 			stageFlags = {.FRAGMENT},
@@ -1170,16 +1215,16 @@ create_ui_buffers_and_descriptors :: proc(
 	pool_sizes := [2]vk.DescriptorPoolSize {
 		{
 			type = .STORAGE_BUFFER,
-			descriptorCount = 2 * MAX_FRAMES_IN_FLIGHT,
+			descriptorCount = 4 * MAX_FRAMES_IN_FLIGHT,
 		},
 		{
 			type = .COMBINED_IMAGE_SAMPLER,
-			descriptorCount = 2 * MAX_FRAMES_IN_FLIGHT,
+			descriptorCount = 6 * MAX_FRAMES_IN_FLIGHT,
 		},
 	}
 	pool_info := vk.DescriptorPoolCreateInfo {
 		sType         = .DESCRIPTOR_POOL_CREATE_INFO,
-		maxSets       = MAX_FRAMES_IN_FLIGHT,
+		maxSets       = 2 * MAX_FRAMES_IN_FLIGHT,
 		poolSizeCount = len(pool_sizes),
 		pPoolSizes    = raw_data(pool_sizes[:]),
 	}
@@ -1211,6 +1256,14 @@ create_ui_buffers_and_descriptors :: proc(
 		fmt.eprintf("vulkan: AllocateDescriptorSets: %v\n", res)
 		return false
 	}
+	if res := r.fn.AllocateDescriptorSets(
+		r.device,
+		&alloc_info,
+		raw_data(r.stream.cache_desc_sets[:]),
+	); res != .SUCCESS {
+		fmt.eprintf("vulkan: AllocateDescriptorSets (cache): %v\n", res)
+		return false
+	}
 
 	return true
 }
@@ -1227,6 +1280,11 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 		art.sampler, art.imageView =
 			r.stream.pictures.sampler, r.stream.pictures.view
 	}
+	cache_img := img_info
+	if r.stream.cache.view != 0 {
+		cache_img.sampler, cache_img.imageView =
+			r.stream.cache.sampler, r.stream.cache.view
+	}
 	q_info := vk.DescriptorBufferInfo {
 		buffer = r.quad_bufs[i].buffer,
 		offset = 0,
@@ -1237,7 +1295,7 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 		offset = 0,
 		range  = r.clip_bufs[i].size,
 	}
-	writes := [4]vk.WriteDescriptorSet {
+	writes := [5]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstSet = r.desc_sets[i],
@@ -1269,6 +1327,87 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 			descriptorCount = 1,
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &art,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.desc_sets[i],
+			dstBinding = 4,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &cache_img,
+		},
+	}
+	r.fn.UpdateDescriptorSets(
+		r.device,
+		len(writes),
+		raw_data(writes[:]),
+		0,
+		nil,
+	)
+}
+
+@(private = "file")
+write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
+	img_info := vk.DescriptorImageInfo {
+		sampler     = r.stream.font.sampler,
+		imageView   = r.stream.font.view,
+		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
+	}
+	art := img_info
+	if r.stream.pictures.view != 0 {
+		art.sampler, art.imageView =
+			r.stream.pictures.sampler, r.stream.pictures.view
+	}
+	q_info := vk.DescriptorBufferInfo {
+		buffer = r.stream.cache_quad_bufs[i].buffer,
+		offset = 0,
+		range  = r.stream.cache_quad_bufs[i].size,
+	}
+	c_info := vk.DescriptorBufferInfo {
+		buffer = r.clip_bufs[i].buffer,
+		offset = 0,
+		range  = r.clip_bufs[i].size,
+	}
+	writes := [5]vk.WriteDescriptorSet {
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			dstBinding = 0,
+			descriptorCount = 1,
+			descriptorType = .STORAGE_BUFFER,
+			pBufferInfo = &q_info,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			dstBinding = 1,
+			descriptorCount = 1,
+			descriptorType = .STORAGE_BUFFER,
+			pBufferInfo = &c_info,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			descriptorCount = 1,
+			dstBinding = 2,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &img_info,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			dstBinding = 3,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &art,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			dstBinding = 4,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &img_info,
 		},
 	}
 	r.fn.UpdateDescriptorSets(
@@ -1498,6 +1637,115 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 }
 
 @(private = "file")
+record_cache_bakes :: proc(
+	r: ^Renderer,
+	cmd: vk.CommandBuffer,
+	frame_idx: u32,
+) {
+	a := &r.cache_atlas
+	if a.bake_count == 0 do return
+	s := &r.stream
+	if s.cache_refresh[frame_idx] {
+		write_cache_descriptors(r, frame_idx)
+		s.cache_refresh[frame_idx] = false
+	}
+	color_range := vk.ImageSubresourceRange {
+		aspectMask = {.COLOR},
+		levelCount = 1,
+		layerCount = 1,
+	}
+	to_attach := vk.ImageMemoryBarrier2 {
+		sType               = .IMAGE_MEMORY_BARRIER_2,
+		srcStageMask        = {.FRAGMENT_SHADER} if s.cache_ready else {},
+		srcAccessMask       = {.SHADER_SAMPLED_READ} if s.cache_ready else {},
+		dstStageMask        = {.COLOR_ATTACHMENT_OUTPUT},
+		dstAccessMask       = {.COLOR_ATTACHMENT_WRITE},
+		oldLayout           = .SHADER_READ_ONLY_OPTIMAL if s.cache_ready else .UNDEFINED,
+		newLayout           = .COLOR_ATTACHMENT_OPTIMAL,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		image               = s.cache.image,
+		subresourceRange    = color_range,
+	}
+	dep_attach := vk.DependencyInfo {
+		sType                   = .DEPENDENCY_INFO,
+		imageMemoryBarrierCount = 1,
+		pImageMemoryBarriers    = &to_attach,
+	}
+	r.fn.CmdPipelineBarrier2(cmd, &dep_attach)
+	s.cache_ready = true
+
+	dset := s.cache_desc_sets[frame_idx]
+	texel_w := 1 / f32(s.font.extent.width)
+	texel_h := 1 / f32(s.font.extent.height)
+	for &b in a.bakes[:a.bake_count] {
+		att := vk.RenderingAttachmentInfo {
+			sType       = .RENDERING_ATTACHMENT_INFO,
+			imageView   = s.cache.view,
+			imageLayout = .COLOR_ATTACHMENT_OPTIMAL,
+			loadOp      = .CLEAR,
+			storeOp     = .STORE,
+			clearValue  = vk.ClearValue{color = vk.ClearColorValue{float32 = {0, 0, 0, 0}}},
+		}
+		info := vk.RenderingInfo {
+			sType                = .RENDERING_INFO,
+			renderArea           = {offset = {b.x, b.y}, extent = {u32(b.w), u32(b.h)}},
+			layerCount           = 1,
+			colorAttachmentCount = 1,
+			pColorAttachments    = &att,
+		}
+		r.fn.CmdBeginRendering(cmd, &info)
+		r.fn.CmdBindPipeline(cmd, .GRAPHICS, r.pipeline)
+		r.fn.CmdBindDescriptorSets(cmd, .GRAPHICS, r.pipeline_layout, 0, 1, &dset, 0, nil)
+		vp := vk.Viewport {
+			x        = f32(b.x),
+			y        = f32(b.y),
+			width    = f32(b.w),
+			height   = f32(b.h),
+			minDepth = 0,
+			maxDepth = 1,
+		}
+		sc := vk.Rect2D {
+			offset = {b.x, b.y},
+			extent = {u32(b.w), u32(b.h)},
+		}
+		r.fn.CmdSetViewport(cmd, 0, 1, &vp)
+		r.fn.CmdSetScissor(cmd, 0, 1, &sc)
+		pc := Push_Constants {
+			screen_w = b.logical_size.x,
+			screen_h = b.logical_size.y,
+			texel_w  = texel_w,
+			texel_h  = texel_h,
+			origin_x = b.origin.x,
+			origin_y = b.origin.y,
+		}
+		r.fn.CmdPushConstants(cmd, r.pipeline_layout, {.VERTEX}, 0, size_of(Push_Constants), &pc)
+		r.fn.CmdDraw(cmd, 4, b.count, 0, b.first)
+		r.fn.CmdEndRendering(cmd)
+	}
+
+	to_sample := vk.ImageMemoryBarrier2 {
+		sType               = .IMAGE_MEMORY_BARRIER_2,
+		srcStageMask        = {.COLOR_ATTACHMENT_OUTPUT},
+		srcAccessMask       = {.COLOR_ATTACHMENT_WRITE},
+		dstStageMask        = {.FRAGMENT_SHADER},
+		dstAccessMask       = {.SHADER_SAMPLED_READ},
+		oldLayout           = .COLOR_ATTACHMENT_OPTIMAL,
+		newLayout           = .SHADER_READ_ONLY_OPTIMAL,
+		srcQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		dstQueueFamilyIndex = vk.QUEUE_FAMILY_IGNORED,
+		image               = s.cache.image,
+		subresourceRange    = color_range,
+	}
+	dep_sample := vk.DependencyInfo {
+		sType                   = .DEPENDENCY_INFO,
+		imageMemoryBarrierCount = 1,
+		pImageMemoryBarriers    = &to_sample,
+	}
+	r.fn.CmdPipelineBarrier2(cmd, &dep_sample)
+}
+
+@(private = "file")
 record_ui_commands :: proc(
 	r: ^Renderer,
 	cmd: vk.CommandBuffer,
@@ -1518,6 +1766,7 @@ record_ui_commands :: proc(
 	}
 
 	record_images(r, cmd, frame_idx)
+	record_cache_bakes(r, cmd, frame_idx)
 	color_range := vk.ImageSubresourceRange {
 		aspectMask = {.COLOR},
 		levelCount = 1,

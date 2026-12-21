@@ -63,6 +63,7 @@ Context :: struct {
 	text_target:        uintptr,
 	text_password:      bool,
 	controller:         ^Controller,
+	renderer:           ^gpu.Renderer,
 	lines:              [dynamic]string,
 	density:            [2]f32, // device pixels per unit
 	pixel:              [2]f32, // logical size of one pixel
@@ -259,6 +260,7 @@ start_frame :: #force_inline proc(
 	r: ^gpu.Renderer,
 ) {
 	ctx.controller = nil
+	ctx.renderer = r
 	set_palette(&ctx.theme, light)
 	restore_quads(ctx)
 	clear(&ctx.quads)
@@ -293,6 +295,7 @@ end_frame :: proc(
 	}
 	renderer.clear_color = ctx.theme.clear
 	quads = ctx.quads[:]
+	ctx.renderer = nil
 	restore_quads(ctx)
 	return quads, ctx.clips[:]
 }
@@ -409,9 +412,14 @@ end_rotation :: proc(ctx: ^Context, r: Rotation) {
 	}
 }
 
-// Retained quad slice for immutable sub-regions. Caller owns the storage
-// and releases it with destroy_cache. Cached geometry inherits the clip
-// active at begin_cache; do not push inner clips inside a cached block.
+@(private = "file")
+CACHE_BAKE_MIN_QUADS :: 64
+
+// Retained geometry or GPU-baked surface for immutable sub-regions.
+// Caller owns the storage and releases it with destroy_cache. Large
+// regions bake once on the GPU into the renderer's cache atlas and
+// replay as a single textured quad; headless or small caches replay
+// their CPU quad slice directly.
 Cache :: struct {
 	area:           headless.Rect,
 	clip:           u32,
@@ -421,9 +429,14 @@ Cache :: struct {
 	theme_revision: u32,
 	quads:          [dynamic]gpu.UI_Quad,
 	target:         [dynamic]gpu.UI_Quad,
+	gpu_gen:        u32,
+	gpu_rect:       [4]i32,
+	gpu_alloc:      [2]i32,
+	gpu_bounds:     headless.Rect,
 	was_mapped:     bool,
 	recording:      bool,
 	valid:          bool,
+	gpu_backed:     bool,
 }
 
 destroy_cache :: proc(c: ^Cache) {
@@ -433,10 +446,40 @@ destroy_cache :: proc(c: ^Cache) {
 
 invalidate_cache :: proc(c: ^Cache) {
 	c.valid = false
+	c.gpu_backed = false
 	clear(&c.quads)
 }
 
-// Replay cached quads when bounds, clip, scale and theme match;
+@(private = "file")
+emit_cached_quad :: #force_inline proc(
+	ctx: ^Context,
+	c: ^Cache,
+	clip: u32,
+) {
+	inv :: f32(1) / f32(gpu.CACHE_SIDE)
+	append(
+		&ctx.quads,
+		gpu.UI_Quad {
+			rect = {
+				c.gpu_bounds.x,
+				c.gpu_bounds.y,
+				c.gpu_bounds.w,
+				c.gpu_bounds.h,
+			},
+			uv = {
+				f32(c.gpu_rect[0]) * inv,
+				f32(c.gpu_rect[1]) * inv,
+				f32(c.gpu_rect[0] + c.gpu_rect[2]) * inv,
+				f32(c.gpu_rect[1] + c.gpu_rect[3]) * inv,
+			},
+			color = gpu.pack_hex(0xffffff),
+			clip_index = clip,
+			flags = gpu.QUAD_FLAG_CACHE,
+		},
+	)
+}
+
+// Replay cached geometry when bounds, clip, scale and theme match;
 // otherwise record into CPU memory until end_cache.
 begin_cache :: proc(
 	ctx: ^Context,
@@ -448,13 +491,20 @@ begin_cache :: proc(
 	clip_rect := int(clip) < len(ctx.clips) ? ctx.clips[clip] : headless.Rect{}
 	if c.valid &&
 	   c.area == r &&
-	   c.clip == clip &&
 	   c.clip_rect == clip_rect &&
 	   c.density == ctx.density &&
 	   c.glyph_scale == ctx.glyph_scale &&
 	   c.theme_revision == ctx.theme.revision {
-		append(&ctx.quads, ..c.quads[:])
-		return false
+		if c.gpu_backed {
+			if ctx.renderer != nil &&
+			   c.gpu_gen == gpu.cache_generation(ctx.renderer) {
+				emit_cached_quad(ctx, c, clip)
+				return false
+			}
+		} else if c.clip == clip {
+			append(&ctx.quads, ..c.quads[:])
+			return false
+		}
 	}
 	c.area, c.clip, c.clip_rect = r, clip, clip_rect
 	c.density, c.glyph_scale = ctx.density, ctx.glyph_scale
@@ -463,6 +513,7 @@ begin_cache :: proc(
 	c.was_mapped = ctx.mapped
 	c.recording = true
 	c.valid = false
+	c.gpu_backed = false
 	ctx.quads = c.quads
 	ctx.mapped = false
 	clear(&ctx.quads)
@@ -477,6 +528,40 @@ end_cache :: proc(ctx: ^Context, c: ^Cache) {
 	c.was_mapped = false
 	c.recording = false
 	c.valid = true
+	if ctx.renderer != nil && len(c.quads) >= CACHE_BAKE_MIN_QUADS {
+		dx, dy := ctx.density.x, ctx.density.y
+		if dx > 0 && dy > 0 {
+			px0 := i32(math.floor(c.area.x * dx))
+			py0 := i32(math.floor(c.area.y * dy))
+			px1 := i32(math.ceil((c.area.x + c.area.w) * dx))
+			py1 := i32(math.ceil((c.area.y + c.area.h) * dy))
+			pw, ph := px1 - px0, py1 - py0
+			origin := [2]f32{f32(px0) / dx, f32(py0) / dy}
+			lsize := [2]f32{f32(pw) / dx, f32(ph) / dy}
+			rect, alloc, gen, ok := gpu.queue_cache_bake(
+				ctx.renderer,
+				c.gpu_gen,
+				c.gpu_rect,
+				c.gpu_alloc,
+				pw,
+				ph,
+				origin,
+				lsize,
+				c.quads[:],
+			)
+			if ok {
+				c.gpu_rect = rect
+				c.gpu_alloc = alloc
+				c.gpu_gen = gen
+				c.gpu_bounds = {origin.x, origin.y, lsize.x, lsize.y}
+				c.gpu_backed = true
+				delete(c.quads)
+				c.quads = nil
+				emit_cached_quad(ctx, c, c.clip)
+				return
+			}
+		}
+	}
 	append(&ctx.quads, ..c.quads[:])
 }
 

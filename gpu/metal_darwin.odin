@@ -24,10 +24,12 @@ Renderer :: struct {
 	device:               ^MTL.Device,
 	queue:                ^MTL.CommandQueue,
 	pipeline:             ^MTL.RenderPipelineState,
+	clear_pipeline:       ^MTL.RenderPipelineState,
 	completion:           ^MTL.SharedEvent,
 	slots:                [MAX_FRAMES_IN_FLIGHT]Metal_Slot,
 	quad_cap, clip_cap:   int,
 	stream:               Image_Stream,
+	cache_atlas:          Cache_Atlas,
 	clear_color:          [4]f32,
 	sequence:             u64,
 	frame_index:          u32,
@@ -89,6 +91,11 @@ make_pipeline :: proc(r: ^Renderer) -> bool {
 		desc,
 	)
 	if r.pipeline == nil do return metal_error("pipeline", err)
+	color->setBlendingEnabled(false)
+	r.clear_pipeline, err = r.device->newRenderPipelineStateWithDescriptor(
+		desc,
+	)
+	if r.clear_pipeline == nil do return metal_error("clear pipeline", err)
 	return true
 }
 
@@ -158,11 +165,13 @@ destroy_renderer :: proc(r: ^Renderer) {
 		release(slot.clips)
 	}
 	destroy_images(r)
+	destroy_cache_atlas(&r.cache_atlas)
 	if r.layer != nil {
 		r.win.native.view->setLayer(nil)
 		r.win.native.view->setWantsLayer(false)
 		release(r.layer)
 	}
+	release(r.clear_pipeline)
 	release(r.pipeline)
 	release(r.completion)
 	release(r.queue)
@@ -232,6 +241,98 @@ map_quads :: proc(r: ^Renderer) -> []UI_Quad {
 	return r.slots[r.frame_index].mapped
 }
 
+@(private = "file")
+record_cache_bakes_metal :: proc(
+	r: ^Renderer,
+	cmd: ^MTL.CommandBuffer,
+	slot_idx: u32,
+) -> bool {
+	a := &r.cache_atlas
+	if a.bake_count == 0 do return true
+	stream := &r.stream
+	slot := &r.slots[slot_idx]
+	// Prefix one transparent clear quad per bake so sub-rects clear without
+	// disturbing other live tiles in the cache atlas.
+	total := len(a.quads) + a.bake_count
+	bytes := NS.UInteger(total * size_of(UI_Quad))
+	buf := stream.cache_quad_bufs[slot_idx]
+	if buf == nil || buf->length() < bytes {
+		release(buf)
+		buf = r.device->newBufferWithLength(bytes, {.CPUCacheModeWriteCombined})
+		if buf == nil do return false
+		stream.cache_quad_bufs[slot_idx] = buf
+	}
+	dst := slice.from_ptr((^UI_Quad)(buf->contents()), total)
+	copy(dst, a.quads[:])
+	for &b, bi in a.bakes[:a.bake_count] {
+		dst[len(a.quads) + bi] = UI_Quad {
+			rect = {b.origin.x, b.origin.y, b.logical_size.x, b.logical_size.y},
+		}
+	}
+	pass := MTL.RenderPassDescriptor.renderPassDescriptor()
+	color := pass->colorAttachments()->objectAtIndexedSubscript(0)
+	color->setTexture(stream.cache)
+	color->setLoadAction(stream.cache_ready ? .Load : .Clear)
+	color->setStoreAction(.Store)
+	color->setClearColor({0, 0, 0, 0})
+	stream.cache_ready = true
+	encoder := cmd->renderCommandEncoderWithDescriptor(pass)
+	if encoder == nil do return false
+	encoder->setVertexBuffer(buf, 0, 0)
+	encoder->setFragmentBuffer(slot.clips, 0, 1)
+	encoder->setFragmentTexture(stream.font, 2)
+	encoder->setFragmentTexture(stream.pictures != nil ? stream.pictures : stream.font, 3)
+	encoder->setFragmentTexture(stream.font, 4)
+	encoder->setFragmentSamplerState(stream.glyph_sampler, 2)
+	encoder->setFragmentSamplerState(stream.picture_sampler, 3)
+	encoder->setFragmentSamplerState(stream.glyph_sampler, 4)
+	texel_w := 1 / f32(stream.font->width())
+	texel_h := 1 / f32(stream.font->height())
+	for &b, bi in a.bakes[:a.bake_count] {
+		encoder->setViewport({
+			originX = f64(b.x),
+			originY = f64(b.y),
+			width   = f64(b.w),
+			height  = f64(b.h),
+			znear   = 0,
+			zfar    = 1,
+		})
+		encoder->setScissorRect({
+			x      = NS.UInteger(b.x),
+			y      = NS.UInteger(b.y),
+			width  = NS.UInteger(b.w),
+			height = NS.UInteger(b.h),
+		})
+		pc := Push_Constants {
+			screen_w = b.logical_size.x,
+			screen_h = b.logical_size.y,
+			texel_w  = texel_w,
+			texel_h  = texel_h,
+			origin_x = b.origin.x,
+			origin_y = b.origin.y,
+		}
+		encoder->setVertexBytes(&pc, size_of(pc), 1)
+		encoder->setRenderPipelineState(r.clear_pipeline)
+		encoder->drawPrimitives(
+			.TriangleStrip,
+			0,
+			4,
+			1,
+			NS.UInteger(len(a.quads) + bi),
+		)
+		encoder->setRenderPipelineState(r.pipeline)
+		encoder->drawPrimitives(
+			.TriangleStrip,
+			0,
+			4,
+			NS.UInteger(b.count),
+			NS.UInteger(b.first),
+		)
+	}
+	encoder->endEncoding()
+	return true
+}
+
 @(private)
 encode_frame :: proc(
 	r: ^Renderer,
@@ -242,6 +343,7 @@ encode_frame :: proc(
 	slot := &r.slots[r.frame_index]
 	stream := &r.stream
 	if !record_images(stream, cmd, r.frame_index) do return false
+	if !record_cache_bakes_metal(r, cmd, r.frame_index) do return false
 	pass := MTL.RenderPassDescriptor.renderPassDescriptor()
 	color := pass->colorAttachments()->objectAtIndexedSubscript(
 		0,
@@ -257,10 +359,10 @@ encode_frame :: proc(
 	if encoder == nil do return false
 	encoder->setRenderPipelineState(r.pipeline)
 	pc := Push_Constants {
-		f32(r.win.width),
-		f32(r.win.height),
-		1 / f32(stream.font->width()),
-		1 / f32(stream.font->height()),
+		screen_w = f32(r.win.width),
+		screen_h = f32(r.win.height),
+		texel_w  = 1 / f32(stream.font->width()),
+		texel_h  = 1 / f32(stream.font->height()),
 	}
 	encoder->setVertexBuffer(slot.quads, 0, 0)
 	encoder->setVertexBytes(&pc, size_of(pc), 1)
@@ -270,8 +372,13 @@ encode_frame :: proc(
 		stream.pictures != nil ? stream.pictures : stream.font,
 		3,
 	)
+	encoder->setFragmentTexture(
+		stream.cache != nil ? stream.cache : stream.font,
+		4,
+	)
 	encoder->setFragmentSamplerState(stream.glyph_sampler, 2)
 	encoder->setFragmentSamplerState(stream.picture_sampler, 3)
+	encoder->setFragmentSamplerState(stream.glyph_sampler, 4)
 	if count > 0 do encoder->drawPrimitives(.TriangleStrip, 0, 4, NS.UInteger(count))
 	encoder->endEncoding()
 	return true
@@ -348,20 +455,39 @@ draw_frame :: proc(
 	quads: []UI_Quad,
 	clips: []headless.Rect,
 ) -> Frame_Status {
-	if r.win.native.minimized || !r.ring_ready do return .Minimized
+	if r.win.native.minimized || !r.ring_ready {
+		abort_cache_bakes(r)
+		return .Minimized
+	}
 	if len(quads) > r.quad_cap || len(clips) > r.clip_cap {
-		if !grow_ui_buffers(r, len(quads), len(clips)) do return .Error
+		if !grow_ui_buffers(r, len(quads), len(clips)) {
+			abort_cache_bakes(r)
+			return .Error
+		}
 	}
 	i := r.frame_index
 	slot := &r.slots[i]
-	if !wait_frame(r, i, 2 * time.Second) do return .Error
+	if !wait_frame(r, i, 2 * time.Second) {
+		abort_cache_bakes(r)
+		return .Error
+	}
 	NS.scoped_autoreleasepool()
+	if r.cache_atlas.bake_count == 0 && r.stream.cache_quad_bufs[i] != nil {
+		release(r.stream.cache_quad_bufs[i])
+		r.stream.cache_quad_bufs[i] = nil
+	}
 	if raw_data(quads) != raw_data(slot.mapped) do copy(slot.mapped, quads)
 	copy(slot.rects, clips)
 	drawable := r.layer->nextDrawable()
-	if drawable == nil do return .Recreated
+	if drawable == nil {
+		abort_cache_bakes(r)
+		return .Recreated
+	}
 	cmd := r.queue->commandBuffer()
-	if cmd == nil || !encode_frame(r, cmd, drawable->texture(), len(quads)) do return .Error
+	if cmd == nil || !encode_frame(r, cmd, drawable->texture(), len(quads)) {
+		abort_cache_bakes(r)
+		return .Error
+	}
 	r.sequence += 1
 	slot.signal = r.sequence
 	slot.command = cmd
@@ -372,6 +498,7 @@ draw_frame :: proc(
 	)
 	cmd->presentDrawable((^MTL.Drawable)(drawable))
 	cmd->commit()
+	finish_cache_bakes(r)
 	r.frame_index = (i + 1) % MAX_FRAMES_IN_FLIGHT
 	r.reserved = false
 	return .Presented

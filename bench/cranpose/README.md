@@ -5,8 +5,8 @@ Run [Cranpose’s three desktop benchmarks](https://github.com/samoylenkodmitry/
 | Scene | Tier | Changes each frame | Skjár reuses |
 | --- | ---: | --- | --- |
 | `gauntlet` | 16 | Feed, charts and rotating panels | No cached geometry |
-| `patchwork` | 17 | Seven panels and the chat | Tile and chart geometry in the two static panels |
-| `wall` | 20 | Clock and cursor | Geometry for 58,696 tiles |
+| `patchwork` | 17 | Seven panels and the chat | GPU-baked surfaces for the two static panels |
+| `wall` | 20 | Clock and cursor | GPU-baked surface for 58,696 tiles |
 
 From the Skjár root on Linux, with Odin, Rust 2024 and the [example dependencies](../../README.md#a-million-rows-in-odin) installed, run
 

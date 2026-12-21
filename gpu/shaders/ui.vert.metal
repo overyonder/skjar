@@ -79,6 +79,7 @@ struct Push
 {
     float2 screen_size;
     float2 atlas_texel;
+    float2 origin;
 };
 
 constant spvUnsafeArray<float2, 4> _114 = spvUnsafeArray<float2, 4>({ float2(1.0, 0.0), float2(1.0), float2(0.0), float2(0.0, 1.0) });
@@ -142,7 +143,7 @@ vertex ui_vert_out ui_vert(const device QuadBuf& _69 [[buffer(0)]], constant Pus
         }
         pos = (q.rect.xy + (q.rect.zw * 0.5)) + (float2x2(float2(axis), float2(float2(-axis.y, axis.x))) * local);
     }
-    float2 ndc = ((pos / pc.screen_size) * 2.0) - float2(1.0);
+    float2 ndc = (((pos - pc.origin) / pc.screen_size) * 2.0) - float2(1.0);
     out.gl_Position = float4(ndc, 0.0, 1.0);
     out.out_pixel_pos = pos;
     out.out_half_size = q.rect.zw * 0.5;
@@ -165,7 +166,7 @@ vertex ui_vert_out ui_vert(const device QuadBuf& _69 [[buffer(0)]], constant Pus
         }
     }
     out.out_uv = mix(q.uv.xy, q.uv.zw, tap);
-    if ((q.flags & 4u) == 0u)
+    if ((q.flags & 516u) == 0u)
     {
         out.out_uv *= pc.atlas_texel;
     }
