@@ -74,7 +74,21 @@ fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _
     }
     if ((in.in_flags & 4u) != 0u)
     {
-        out.out_color = pictures.sample(picturesSmplr, in.in_uv) * in.in_color;
+        float4 col = pictures.sample(picturesSmplr, in.in_uv) * in.in_color;
+        if (in.in_shape.x > 0.0)
+        {
+            float2 param = in.in_local_pos;
+            float2 param_1 = in.in_half_size;
+            float param_2 = in.in_shape.x;
+            float d = sd_rounded_box(param, param_1, param_2);
+            float outer_a = 1.0 - smoothstep(-0.5, 0.5, d);
+            if (outer_a <= 0.00200000009499490261077880859375)
+            {
+                discard_fragment();
+            }
+            col.w *= outer_a;
+        }
+        out.out_color = col;
         return out;
     }
     if ((in.in_flags & 2u) != 0u)
@@ -109,25 +123,25 @@ fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _
         float4 v = in.in_border_color;
         float a = (v.x * p.y) - (v.y * p.x);
         float b = (p.x * v.w) - (p.y * v.z);
-        float _299;
+        float _332;
         if (in.in_shape.y > 1.0)
         {
-            _299 = 1.0;
+            _332 = 1.0;
         }
         else
         {
-            float _306;
+            float _339;
             if (in.in_shape.y > 0.0)
             {
-                _306 = fast::max(a, b);
+                _339 = fast::max(a, b);
             }
             else
             {
-                _306 = fast::min(a, b);
+                _339 = fast::min(a, b);
             }
-            _299 = _306;
+            _332 = _339;
         }
-        float sweep = _299;
+        float sweep = _332;
         float t = 0.5 * in.in_shape.x;
         float ring = t - abs(length(p) - (in.in_half_size.x - t));
         float alpha_1 = smoothstep(-0.5, 0.5, fast::min(ring, sweep));
@@ -141,25 +155,25 @@ fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _
         out.out_color = in.in_color;
         return out;
     }
-    float2 param = in.in_local_pos;
-    float2 param_1 = in.in_half_size;
-    float param_2 = radius;
-    float d = sd_rounded_box(param, param_1, param_2);
-    float outer_a = 1.0 - smoothstep(-0.5, 0.5, d);
+    float2 param_3 = in.in_local_pos;
+    float2 param_4 = in.in_half_size;
+    float param_5 = radius;
+    float d_1 = sd_rounded_box(param_3, param_4, param_5);
+    float outer_a_1 = 1.0 - smoothstep(-0.5, 0.5, d_1);
     if ((in.in_flags & 256u) != 0u)
     {
-        outer_a = fast::clamp(0.5 - d, 0.0, fast::min(1.0, in.in_half_size.y * 2.0));
+        outer_a_1 = fast::clamp(0.5 - d_1, 0.0, fast::min(1.0, in.in_half_size.y * 2.0));
     }
-    if (outer_a <= 0.00200000009499490261077880859375)
+    if (outer_a_1 <= 0.00200000009499490261077880859375)
     {
         discard_fragment();
     }
-    float4 col = in.in_color;
+    float4 col_1 = in.in_color;
     if (border > 0.0)
     {
-        float inner_a = 1.0 - smoothstep(-0.5, 0.5, d + border);
-        col = mix(in.in_border_color, in.in_color, float4(inner_a));
+        float inner_a = 1.0 - smoothstep(-0.5, 0.5, d_1 + border);
+        col_1 = mix(in.in_border_color, in.in_color, float4(inner_a));
     }
-    out.out_color = float4(col.xyz, col.w * outer_a);
+    out.out_color = float4(col_1.xyz, col_1.w * outer_a_1);
     return out;
 }

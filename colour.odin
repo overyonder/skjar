@@ -153,6 +153,7 @@ colour_picker :: proc(
 			.Right,
 		)
 	}
+	if over do headless.set_cursor(&ctx.frame, .Text)
 	if x > r.x + 12 do push_rect(ctx, r.x, y, x - r.x - 12, 68, e.rgb, 7, 1, p[.Border])
 	push_rect(
 		ctx,

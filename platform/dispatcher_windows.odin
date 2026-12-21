@@ -1,6 +1,7 @@
 #+private
 package platform
 
+import "../headless"
 import "base:runtime"
 import "core:sync"
 import w "core:sys/windows"
@@ -34,6 +35,36 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 		return dispatch_messages(d.windows[:], 0)
 	}
 	return dispatch_messages(d.windows[:], timeout_ms)
+}
+
+@(private)
+win_cursor_handle :: proc(cursor: headless.Cursor) -> w.HCURSOR {
+	id: cstring = w.IDC_ARROW
+	switch cursor {
+	case .Default:
+		id = w.IDC_ARROW
+	case .Pointer:
+		id = w.IDC_HAND
+	case .Text:
+		id = w.IDC_IBEAM
+	case .Resize_EW:
+		id = w.IDC_SIZEWE
+	case .Resize_NS:
+		id = w.IDC_SIZENS
+	case .Move:
+		id = w.IDC_SIZEALL
+	case .Grab, .Grabbing:
+		id = w.IDC_HAND
+	case .Not_Allowed:
+		id = w.IDC_NO
+	}
+	return w.LoadCursorA(nil, id)
+}
+
+_set_cursor :: proc(win: ^Window) {
+	if win.input != nil && win.input.mouse_inside {
+		w.SetCursor(win_cursor_handle(win.cursor))
+	}
 }
 
 _set_title :: proc(win: ^Window) {

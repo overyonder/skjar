@@ -118,6 +118,7 @@ Preferences :: struct {
 Theme :: struct {
 	preferences:  Preferences,
 	light, dirty: bool,
+	revision:     u32,
 	palette:      Palette,
 	clear:        [4]f32,
 }
@@ -286,6 +287,7 @@ set_palette :: proc(t: ^Theme, desktop_light: bool) {
 	light := mode == .Light || mode == .System && desktop_light
 	if !t.dirty && t.light == light do return
 	t.light, t.dirty = light, false
+	t.revision += 1
 	p := resolve_choice(current_choice(t), light)
 	t.palette = p
 	t.clear = {

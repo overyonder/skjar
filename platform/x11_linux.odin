@@ -39,6 +39,7 @@ X11_Window :: struct {
 	marquee:              X11_Marquee,
 	transfer:             X11_Transfer,
 	preedit:              [dynamic]rune,
+	cursors:              [headless.Cursor]x.Cursor,
 }
 
 connect_x11 :: proc(win: ^Window) -> Window_Error {
@@ -144,6 +145,7 @@ open_x11 :: proc(
 			rawptr(nil),
 		)
 	}
+	apply_x11_cursor(win)
 	x.MapWindow(d, n.window)
 	// Flush the creation before the Vulkan loader sees this XID.
 	attr: x.XWindowAttributes
@@ -153,7 +155,50 @@ open_x11 :: proc(
 	return .None
 }
 
+@(private = "file")
+x11_cursor_shape :: proc(cursor: headless.Cursor) -> x.CursorShape {
+	switch cursor {
+	case .Default:
+		return .XC_left_ptr
+	case .Pointer:
+		return .XC_hand2
+	case .Text:
+		return .XC_xterm
+	case .Resize_EW:
+		return .XC_sb_h_double_arrow
+	case .Resize_NS:
+		return .XC_sb_v_double_arrow
+	case .Move:
+		return .XC_fleur
+	case .Grab:
+		return .XC_hand1
+	case .Grabbing:
+		return .XC_fleur
+	case .Not_Allowed:
+		return .XC_X_cursor
+	}
+	return .XC_left_ptr
+}
+
+@(private)
+apply_x11_cursor :: proc(win: ^Window) {
+	n := &win.native.x11
+	if n.display == nil || n.window == 0 do return
+	cur := n.cursors[win.cursor]
+	if cur == 0 {
+		cur = x.CreateFontCursor(n.display, x11_cursor_shape(win.cursor))
+		n.cursors[win.cursor] = cur
+	}
+	if cur != 0 {
+		x.DefineCursor(n.display, n.window, cur)
+		x.Flush(n.display)
+	}
+}
+
 close_x11 :: proc(n: ^Native_Window) {
+	for cur in n.x11.cursors {
+		if cur != 0 do x.FreeCursor(n.x11.display, cur)
+	}
 	if n.x11.ic != nil do XDestroyIC(n.x11.ic)
 	if n.x11.im != nil do XCloseIM(n.x11.im)
 	delete(n.x11.preedit)

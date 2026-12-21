@@ -33,5 +33,4 @@ lto = true
 EOF
 cargo build --manifest-path "$manifest" --target-dir "$out/skjar-cranpose" --release
 odin build bench/cranpose -o:speed -out:"$out/skjar" \
-    -define:SKJAR_QUADS=655360 -define:SKJAR_CLIPS=1024 \
     -extra-linker-flags:"-L$out/skjar-cranpose/release"

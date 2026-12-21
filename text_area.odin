@@ -160,6 +160,7 @@ text_area :: proc(
 	text := string(buf[:used^])
 	if len(area.starts) == 0 || area.size != used^ do index_text(area, text)
 	over, hit := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
+	if over || c.dragging do headless.set_cursor(&ctx.frame, .Text)
 	if input.mouse_pressed do area.focus = hit
 	p := &ctx.theme.palette
 	push_rect(

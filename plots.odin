@@ -178,9 +178,62 @@ bezier :: proc(
 	}
 }
 
+// Fill below a polyline down to `bottom` with a vertical fade to clear.
+area :: proc(
+	ctx: ^Context,
+	points: [][2]f32,
+	bottom: f32,
+	ink: u32,
+	alpha := u8(64),
+) {
+	if len(points) < 2 do return
+	top := bottom
+	for point in points do top = min(top, point.y)
+	height := bottom - top
+	if height <= 0 do return
+	clip := headless.current_clip_idx(&ctx.frame)
+	top_color := gpu.pack_hex(ink, alpha)
+	bottom_color := gpu.pack_hex(ink, 0)
+	for i in 1 ..< len(points) {
+		a, b := points[i - 1], points[i]
+		if a.x > b.x do a, b = b, a
+		w := b.x - a.x
+		if w <= 0 do continue
+		append(
+			&ctx.quads,
+			gpu.UI_Quad {
+				rect = {a.x, top, w, height},
+				uv = {
+					0,
+					1,
+					clamp((a.y - top) / height, 0, 1),
+					clamp((b.y - top) / height, 0, 1),
+				},
+				color = top_color,
+				border_color = bottom_color,
+				flags = gpu.QUAD_FLAG_GRADIENT,
+				clip_index = clip,
+			},
+		)
+	}
+}
+
+polyline :: proc(
+	ctx: ^Context,
+	points: [][2]f32,
+	ink: u32,
+	width := f32(1.7),
+) {
+	for i in 1 ..< len(points) {
+		a, b := points[i - 1], points[i]
+		stroke(ctx, a.x, a.y, b.x, b.y, ink, width)
+	}
+}
+
 Plot :: enum {
 	Line,
 	Bars,
+	Area,
 }
 
 // Supply the visible samples and their domain. Group dense
@@ -193,13 +246,49 @@ plot :: proc(
 	ink: u32,
 	kind: Plot = .Line,
 	width := f32(1.7),
+	alpha := u8(64),
 ) {
 	if len(values) == 0 || r.w <= 0 || r.h <= 0 || high <= low do return
 	k := r.h / (high - low)
-	dx := r.w / f32(max(1, len(values) - int(kind == .Line)))
+	dx := r.w / f32(max(1, len(values) - int(kind != .Bars)))
 	x, y := r.x, r.y
 	bottom := r.y + r.h
 	baseline := bottom - (clamp(f32(0), low, high) - low) * k
+	if kind == .Area && len(values) >= 2 {
+		top := baseline
+		for value in values {
+			ny := bottom - (clamp(value, low, high) - low) * k
+			top = min(top, ny)
+		}
+		height := baseline - top
+		if height > 0 {
+			clip := headless.current_clip_idx(&ctx.frame)
+			top_color := gpu.pack_hex(ink, alpha)
+			bottom_color := gpu.pack_hex(ink, 0)
+			px, py := r.x, bottom - (clamp(values[0], low, high) - low) * k
+			for i in 1 ..< len(values) {
+				nx := r.x + f32(i) * dx
+				ny := bottom - (clamp(values[i], low, high) - low) * k
+				append(
+					&ctx.quads,
+					gpu.UI_Quad {
+						rect = {px, top, nx - px, height},
+						uv = {
+							0,
+							1,
+							clamp((py - top) / height, 0, 1),
+							clamp((ny - top) / height, 0, 1),
+						},
+						color = top_color,
+						border_color = bottom_color,
+						flags = gpu.QUAD_FLAG_GRADIENT,
+						clip_index = clip,
+					},
+				)
+				px, py = nx, ny
+			}
+		}
+	}
 	for value, i in values {
 		nx := r.x + f32(i) * dx
 		ny := bottom - (clamp(value, low, high) - low) * k

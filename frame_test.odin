@@ -1217,3 +1217,200 @@ scrolling_columns_roundtrip :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+
+// Retained caches must replay identical geometry when bounds, clip,
+// scale and theme match, invalidate when any of them change, and
+// spill cleanly from a mapped buffer without leaking.
+@(test)
+cache_roundtrip_and_spill :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	win := platform.Window{width = 400, height = 300, scale = 120}
+	input: headless.Input
+	renderer: gpu.Renderer
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+
+	cache: Cache
+	defer destroy_cache(&cache)
+	area_pts := [3][2]f32{{10, 40}, {30, 20}, {50, 35}}
+	img := picture_rect(0, 0, 24, 24)
+	draw_body :: proc(ctx: ^Context, pts: [][2]f32, img: Glyph) {
+		push_rect(ctx, 10, 10, 40, 20, ctx.theme.palette[.Accent], 4)
+		push_outline(ctx, 10, 10, 40, 20, 2, 0xffffff, 4)
+		push_image(ctx, img, 60, 10, 24, 24, radius = 12)
+		area(ctx, pts, 50, 0x3b82f6)
+		polyline(ctx, pts, 0x3b82f6, 1.5)
+	}
+
+	// Frame 1: record into cache under clip 1.
+	begin_frame(&ctx, &win, &input)
+	headless.push_clip(&ctx.frame, 0, 0, 200, 150)
+	recorded := begin_cache(&ctx, &cache, {0, 0, 200, 150})
+	if recorded {
+		draw_body(&ctx, area_pts[:], img)
+		end_cache(&ctx, &cache)
+	}
+	headless.pop_clip(&ctx.frame)
+	q1, _ := end_frame(&ctx, &renderer)
+	saved := make([]gpu.UI_Quad, len(q1))
+	defer delete(saved)
+	copy(saved, q1)
+	testing.expect(t, recorded && len(saved) == 7)
+	testing.expect(t, saved[1].color == gpu.pack_hex(0xffffff, 0))
+	testing.expect(t, saved[2].corner_radius == 12)
+
+	// Frame 2: identical state hits cache and replays bit-for-bit.
+	begin_frame(&ctx, &win, &input)
+	headless.push_clip(&ctx.frame, 0, 0, 200, 150)
+	recorded = begin_cache(&ctx, &cache, {0, 0, 200, 150})
+	if recorded do end_cache(&ctx, &cache)
+	headless.pop_clip(&ctx.frame)
+	q2, _ := end_frame(&ctx, &renderer)
+	testing.expect(t, !recorded && len(q2) == len(saved))
+	if len(q2) == len(saved) {
+		for i in 0 ..< len(saved) do testing.expect(t, q2[i] == saved[i])
+	}
+
+	// Frame 3: same clip index (1) with different clip bounds must invalidate.
+	begin_frame(&ctx, &win, &input)
+	headless.push_clip(&ctx.frame, 0, 0, 180, 150)
+	recorded = begin_cache(&ctx, &cache, {0, 0, 200, 150})
+	if recorded {
+		draw_body(&ctx, area_pts[:], img)
+		end_cache(&ctx, &cache)
+	}
+	headless.pop_clip(&ctx.frame)
+	_, _ = end_frame(&ctx, &renderer)
+	testing.expect(t, recorded)
+
+	// Frame 4: theme change must invalidate cached palette colours.
+	use_preset(&ctx.theme, "base16/nord", false)
+	begin_frame(&ctx, &win, &input)
+	headless.push_clip(&ctx.frame, 0, 0, 180, 150)
+	recorded = begin_cache(&ctx, &cache, {0, 0, 200, 150})
+	if recorded {
+		draw_body(&ctx, area_pts[:], img)
+		end_cache(&ctx, &cache)
+	}
+	headless.pop_clip(&ctx.frame)
+	q4, _ := end_frame(&ctx, &renderer)
+	testing.expect(t, recorded && q4[0].color != saved[0].color)
+
+	// Frame 5: mapped buffer spill on cache replay preserves prefix + cache.
+	tiny: [4]gpu.UI_Quad
+	begin_frame(&ctx, &win, &input)
+	borrow_quads(&ctx, tiny[:])
+	push_rect(&ctx, 0, 0, 10, 10, 0x112233)
+	headless.push_clip(&ctx.frame, 0, 0, 180, 150)
+	recorded = begin_cache(&ctx, &cache, {0, 0, 200, 150})
+	if recorded do end_cache(&ctx, &cache)
+	headless.pop_clip(&ctx.frame)
+	q5, _ := end_frame(&ctx, &renderer)
+	testing.expect(t, !recorded && len(q5) == 1 + len(saved))
+	testing.expect(t, q5[0].color == gpu.pack_hex(0x112233))
+	testing.expect(t, q5[1] == q4[0])
+}
+
+// Nested rotations compose on both owned and mapped buffers, including
+// already-rotated strokes.
+@(test)
+rotation_composition_and_mapped_staging :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	win := platform.Window{width = 400, height = 300, scale = 120}
+	input: headless.Input
+	renderer: gpu.Renderer
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+
+	mapped: [32]gpu.UI_Quad
+	begin_frame(&ctx, &win, &input)
+	borrow_quads(&ctx, mapped[:])
+	push_rect(&ctx, 0, 0, 10, 10, 0x223344)
+	outer := begin_rotation(&ctx, 100, 100, 30)
+	inner := begin_rotation(&ctx, 100, 100, 60)
+	push_rect(&ctx, 110, 95, 20, 10, 0xff0000) // center (120, 100) -> +90deg -> (100, 120)
+	stroke(&ctx, 100, 100, 120, 100, 0x00ff00, 2)
+	end_rotation(&ctx, inner)
+	end_rotation(&ctx, outer)
+	quads, _ := end_frame(&ctx, &renderer)
+	testing.expect(t, len(quads) == 3)
+	if len(quads) == 3 {
+		// Prefix quad stayed unrotated.
+		testing.expect(t, (quads[0].flags & gpu.QUAD_FLAG_ROTATE) == 0)
+		// Rotated rect center moved from (120,100) to (100,120) with axis ~(0,1).
+		rc := [2]f32{quads[1].rect.x + quads[1].rect.z * 0.5, quads[1].rect.y + quads[1].rect.w * 0.5}
+		testing.expect(t, abs(rc.x - 100) < 1e-3 && abs(rc.y - 120) < 1e-3)
+		testing.expect(t, abs(quads[1].axis.x) < 1e-3 && abs(quads[1].axis.y - 1) < 1e-3)
+		// Horizontal stroke rotated 90 deg becomes vertical axis ~(0,1).
+		testing.expect(t, (quads[2].flags & gpu.QUAD_FLAG_STROKE) == gpu.QUAD_FLAG_STROKE)
+		testing.expect(t, abs(quads[2].axis.x) < 1e-3 && abs(quads[2].axis.y - 1) < 1e-3)
+	}
+}
+
+// Moving across interactive widgets must set their cursor and always
+// return to the default arrow on empty canvas.
+@(test)
+cursor_widget_transitions :: proc(t: ^testing.T) {
+	font := build_mono_font()
+	defer destroy_mono_font(&font)
+	pixels := bake_mono(&font, 1)
+	defer delete(pixels)
+	win := platform.Window{width = 600, height = 400, scale = 120}
+	ctx: Context
+	init_context(&ctx, &font)
+	defer destroy_context(&ctx)
+
+	caret: headless.Caret
+	area_buf: [64]u8
+	area_used := 0
+	ta: Text_Area
+	defer destroy_text_area(&ta)
+	drag: headless.Column_Drag
+	offset: i16
+	pan: headless.Pan
+
+	Case :: struct {
+		x, y: f32,
+		down: bool,
+		want: Cursor,
+	}
+	cases := [?]Case{
+		{5, 5, false, .Default},
+		{40, 25, false, .Text},       // over entry
+		{5, 5, false, .Default},      // back to empty canvas
+		{40, 90, false, .Text},       // over text_area
+		{5, 5, false, .Default},      // back to empty canvas
+		{40, 175, false, .Pointer},   // over hyperlink
+		{292, 20, false, .Resize_EW}, // over column_edge grip
+		{5, 5, false, .Default},      // back to empty canvas
+		{400, 250, true, .Grabbing},  // dragging pan_gesture
+		{5, 5, false, .Default},      // released back to default
+	}
+	for c in cases {
+		input := headless.Input{
+			mouse_inside  = true,
+			mouse_x       = c.x,
+			mouse_y       = c.y,
+			mouse_down    = c.down,
+			mouse_pressed = c.down,
+			press_x       = c.x,
+			press_y       = c.y,
+		}
+		begin_frame(&ctx, &win, &input)
+		_, _ = entry(&ctx, {20, 10, 180, 32}, "hello", false, &caret, id = 1)
+		_ = text_area(&ctx, {20, 60, 180, 80}, area_buf[:], &area_used, &ta)
+		_ = hyperlink(&ctx, {20, 160, 120, 28}, "Open", id = 2)
+		_, _, _ = column_edge(&ctx, &drag, 1, &offset, 300, 100, 500, 0)
+		headless.pan_gesture(&ctx.frame, &pan, {350, 200, 150, 150})
+		testing.expectf(t, ctx.cursor == c.want, "at (%.0f,%.0f) got %v, want %v", c.x, c.y, ctx.cursor, c.want)
+	}
+}

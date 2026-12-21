@@ -1,5 +1,6 @@
 // Run the upstream Cranpose scenes with Skjár's glyph atlas, picture
-// stream, clips and instanced quads. See build.sh for the Rust scene adapter.
+// stream, clips, retained caches, rotations and instanced quads.
+// See build.sh for the Rust scene adapter.
 package main
 
 import ui "../.."
@@ -21,10 +22,6 @@ foreign scenes {
 	close_scene :: proc(scene: rawptr) ---
 }
 
-Pose :: struct {
-	axis, shift: [2]f32,
-}
-
 Face :: struct {
 	font:              ui.Font,
 	block:             ui.Paragraph,
@@ -38,11 +35,12 @@ ctx: ui.Context
 renderer: gpu.Renderer
 faces: [24]Face
 sizes: [3][2001]u8
-poses: [3]Pose
+rotations: [4]ui.Rotation
 depth: int
+caches: [9]ui.Cache
 gauntlet: bool
 
-face_at :: #force_inline proc (em: f32, weight: u8) -> ^Face {
+face_at :: #force_inline proc(em: f32, weight: u8) -> ^Face {
 	i := sizes[weight][int(100 * em + 0.5)]
 	assert(i > 0)
 	return &faces[i]
@@ -90,40 +88,18 @@ bake :: proc(root: string, scale, tile, density: f32) -> [dynamic]u8 {
 	return atlas.pixels
 }
 
-rotate :: #force_inline proc "contextless" (
-	axis, v: [2]f32,
-) -> [2]f32 {
-	return {
-		axis.x * v.x - axis.y * v.y,
-		axis.y * v.x + axis.x * v.y,
-	}
-}
-
 @(export)
 sk_rotate :: proc "c" (x, y, degrees: f32) {
-	p := poses[depth]
-	s, c := math.sincos(degrees * (math.PI / 180))
-	a := rotate(p.axis, {c, s})
-	point := [2]f32{x, y}
+	context = host
+	rotations[depth] = ui.begin_rotation(&ctx, x, y, degrees)
 	depth += 1
-	poses[depth] = {
-		a,
-		p.shift + rotate(p.axis, point) - rotate(a, point),
-	}
 }
 
 @(export)
 sk_pop_rotation :: proc "c" () {
+	context = host
 	depth -= 1
-}
-
-place :: #force_inline proc "contextless" (q: ^gpu.UI_Quad) {
-	p := poses[depth]
-	h := q.rect.zw * 0.5
-	c := q.rect.xy + h
-	q.rect.xy = rotate(p.axis, c) + p.shift - h
-	q.axis = p.axis
-	q.flags |= gpu.QUAD_FLAG_ROTATE
+	ui.end_rotation(&ctx, rotations[depth])
 }
 
 @(export)
@@ -146,64 +122,49 @@ sk_rect :: proc "c" (
 	radius: f32,
 ) {
 	context = host
-	if w <= 0 || h <= 0 do return
 	ui.push_rect(&ctx, x, y, w, h, ink, radius, alpha = alpha)
-	if depth > 0 do place(&ctx.quads[len(ctx.quads) - 1])
 }
 
 @(export)
 sk_upload :: proc "c" (rgba: [^]u8, y, w, h: int) {
 	context = host
-	if !gpu.queue_picture(&renderer, rgba[:w*h*4], 0, y, w, h) do panic("picture upload")
+	if !gpu.queue_picture(&renderer, rgba[:w * h * 4], 0, y, w, h) do panic("picture upload")
 }
 
 @(export)
-sk_image :: proc "c" (x, y, w, h: f32, src_y, src_w, src_h: int) {
+sk_image :: proc "c" (
+	x, y, w, h: f32,
+	src_y, src_w, src_h: int,
+	radius: f32,
+) {
 	context = host
-	ui.push_image(&ctx, ui.picture_rect(0, src_y, src_w, src_h), x, y, w, h)
-	if depth > 0 do place(&ctx.quads[len(ctx.quads) - 1])
+	ui.push_image(
+		&ctx,
+		ui.picture_rect(0, src_y, src_w, src_h),
+		x,
+		y,
+		w,
+		h,
+		radius = radius,
+	)
 }
 
 @(export)
 sk_outline :: proc "c" (x, y, w, h, radius, width: f32, ink: u32) {
 	context = host
-	ui.push_rect(&ctx, x, y, w, h, 0, radius, width, ink)
-	ctx.quads[len(ctx.quads) - 1].color = 0
+	ui.push_outline(&ctx, x, y, w, h, width, ink, radius)
 }
-
-// Only the immutable wall, still patch and charts enter this cache.
-// Build their geometry in ordinary CPU memory, never read a mapped buffer.
-Layer :: struct {
-	area: [4]f32,
-	clip: u32,
-	quads: [dynamic]gpu.UI_Quad,
-}
-layers: [9]Layer
-destination: [dynamic]gpu.UI_Quad
 
 @(export)
 sk_begin_layer :: proc "c" (slot: int, x, y, w, h: f32) -> bool {
 	context = host
-	l := &layers[slot]
-	area := [4]f32{x, y, w, h}
-	clip := headless.current_clip_idx(&ctx.frame)
-	if l.area == area && l.clip == clip && len(l.quads) > 0 {
-		append(&ctx.quads, ..l.quads[:])
-		return false
-	}
-	l.area, l.clip = area, clip
-	destination = ctx.quads
-	ctx.quads = l.quads
-	clear(&ctx.quads)
-	return true
+	return ui.begin_cache(&ctx, &caches[slot], {x, y, w, h})
 }
 
 @(export)
 sk_end_layer :: proc "c" (slot: int) {
 	context = host
-	l := &layers[slot]
-	l.quads, ctx.quads = ctx.quads, destination
-	append(&ctx.quads, ..l.quads[:])
+	ui.end_cache(&ctx, &caches[slot])
 }
 
 @(export)
@@ -254,34 +215,7 @@ sk_text :: proc "c" (
 		)
 		return
 	}
-	if depth == 0 {
-		ui.push_line(
-			&ctx,
-			&f.font,
-			x,
-			base,
-			string(data[:n]),
-			ink,
-		)
-		return
-	}
-	pen := x
-	clip := headless.current_clip_idx(&ctx.frame)
-	for ch in string(data[:n]) {
-		g := ui.letter_of(&f.font, ch)
-		if g.w > 0 && g.h > 0 {
-			ui.push_glyph(
-				&ctx,
-				g.glyph,
-				pen,
-				base,
-				gpu.pack_hex(ink),
-				clip,
-			)
-			place(&ctx.quads[len(ctx.quads) - 1])
-		}
-		pen += g.advance
-	}
+	ui.push_line(&ctx, &f.font, x, base, string(data[:n]), ink)
 }
 
 @(export)
@@ -293,37 +227,8 @@ sk_path :: proc "c" (
 ) {
 	context = host
 	points := data[:n]
-	if bottom >= 0 {
-		top := bottom
-		for point in points do top = min(top, point.y)
-		height := bottom - top
-		if height > 0 {
-			clip := headless.current_clip_idx(&ctx.frame)
-			for i in 1 ..< n {
-				a, b := points[i - 1], points[i]
-				append(
-					&ctx.quads,
-					gpu.UI_Quad {
-						rect = {a.x, top, b.x - a.x, height},
-						uv = {
-							0,
-							1,
-							(a.y - top) / height,
-							(b.y - top) / height,
-						},
-						color = gpu.pack_hex(rgb, 64),
-						border_color = gpu.pack_hex(rgb, 0),
-						flags = gpu.QUAD_FLAG_GRADIENT,
-						clip_index = clip,
-					},
-				)
-			}
-		}
-	}
-	for i in 1 ..< n {
-		a, b := points[i - 1], points[i]
-		ui.stroke(&ctx, a.x, a.y, b.x, b.y, rgb, width)
-	}
+	if bottom >= 0 do ui.area(&ctx, points, bottom, rgb)
+	ui.polyline(&ctx, points, rgb, width)
 }
 
 main :: proc() {
@@ -332,7 +237,6 @@ main :: proc() {
 
 run :: proc() -> bool {
 	host = context
-	poses[0].axis = {1, 0}
 	root := os.get_env("PERF_FONTS", context.temp_allocator)
 	if root == "" do root = "fonts"
 	freeze, _ := strconv.parse_int(
@@ -347,7 +251,7 @@ run :: proc() -> bool {
 	scale, tile: f32
 	scene_sizes(&scale, &tile)
 	gauntlet = tile == 0
-	defer {for l in layers do delete(l.quads)}
+	defer {for &c in caches do ui.destroy_cache(&c)}
 	win: platform.Window
 	if err := platform.open_window(
 		&win,
