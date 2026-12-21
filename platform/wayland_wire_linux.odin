@@ -105,6 +105,23 @@ WL_KEYBOARD_EVT_KEY           :: u32(3)
 WL_KEYBOARD_EVT_MODIFIERS     :: u32(4)
 WL_KEYBOARD_KEY_STATE_PRESSED :: u32(1)
 
+// --- cursor-shape-v1 ------------------------------------------
+
+WP_CURSOR_SHAPE_MGR_REQ_DESTROY     :: u32(0)
+WP_CURSOR_SHAPE_MGR_REQ_GET_POINTER :: u32(1)
+WP_CURSOR_SHAPE_DEV_REQ_DESTROY     :: u32(0)
+WP_CURSOR_SHAPE_DEV_REQ_SET_SHAPE   :: u32(1)
+
+WP_CURSOR_SHAPE_DEFAULT     :: u32(1)
+WP_CURSOR_SHAPE_POINTER     :: u32(4)
+WP_CURSOR_SHAPE_TEXT        :: u32(9)
+WP_CURSOR_SHAPE_MOVE        :: u32(13)
+WP_CURSOR_SHAPE_NOT_ALLOWED :: u32(15)
+WP_CURSOR_SHAPE_GRAB        :: u32(16)
+WP_CURSOR_SHAPE_GRABBING    :: u32(17)
+WP_CURSOR_SHAPE_EW_RESIZE   :: u32(26)
+WP_CURSOR_SHAPE_NS_RESIZE   :: u32(27)
+
 // --- xdg-shell and xdg-decoration-unstable-v1 -----------------
 
 XDG_WM_BASE_REQ_DESTROY         :: u32(0)

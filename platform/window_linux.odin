@@ -10,6 +10,7 @@ directly over a Unix domain socket. XKB reads the desktop keymap.
 */
 package platform
 
+import "../headless"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -61,8 +62,13 @@ Native_Window :: struct {
 	syncobj_surf_id: u32,
 	seat_id:         u32,
 	seat_ver:        u32,
-	pointer_id:      u32,
-	keyboard_id:     u32,
+	pointer_id:            u32,
+	keyboard_id:           u32,
+	cursor_shape_mgr_name: u32,
+	cursor_shape_mgr_id:   u32,
+	cursor_shape_dev_id:   u32,
+	pointer_serial:        u32,
+	pointer_entered:       bool,
 	sync_cb_id:      u32,
 	unmap_cb:        u32,
 	mapped:          bool,
@@ -337,6 +343,22 @@ _close_window :: proc(win: ^Window) {
 	release_marquee(n)
 	if n.x11.display != nil do close_x11(n)
 	if w.sock >= 0 && !w.errored {
+		if n.cursor_shape_dev_id != 0 {
+			wl_send_words(
+				w,
+				n.cursor_shape_dev_id,
+				WP_CURSOR_SHAPE_DEV_REQ_DESTROY,
+				nil,
+			)
+		}
+		if n.cursor_shape_mgr_id != 0 {
+			wl_send_words(
+				w,
+				n.cursor_shape_mgr_id,
+				WP_CURSOR_SHAPE_MGR_REQ_DESTROY,
+				nil,
+			)
+		}
 		if n.pointer_id != 0 && n.seat_ver >= 3 {
 			wl_send_words(
 				w,
@@ -1108,9 +1130,15 @@ handle_registry_event :: proc(
 	if opcode == WL_REGISTRY_EVT_GLOBAL_REMOVE {
 		off := 0
 		if name, ok := wl_read_u32(payload, &off); ok {
-			m := &win.native.marquee
+			n := &win.native
+			m := &n.marquee
 			if name == m.shm_name do m.shm_name, m.shm = 0, 0
 			if name == m.shell_name do m.shell_name, m.shell = 0, 0
+			if name == n.cursor_shape_mgr_name {
+				n.cursor_shape_mgr_name = 0
+				n.cursor_shape_mgr_id = 0
+				n.cursor_shape_dev_id = 0
+			}
 			remove_output(win, name)
 		}
 		return
@@ -1175,6 +1203,18 @@ handle_registry_event :: proc(
 			1,
 			n.scaling.viewporter,
 		)
+	case "wp_cursor_shape_manager_v1":
+		n.cursor_shape_mgr_name = name
+		n.cursor_shape_mgr_id = wl_alloc_id(w)
+		wl_send_bind(
+			w,
+			n.registry_id,
+			name,
+			iface,
+			1,
+			n.cursor_shape_mgr_id,
+		)
+		ensure_cursor_shape_device(win)
 	case "wl_shm":
 		n.marquee.shm_name = name
 	case "zwlr_layer_shell_v1":
@@ -1476,7 +1516,18 @@ handle_seat_event :: proc(
 			WL_SEAT_REQ_GET_POINTER,
 			args[:],
 		)
+		ensure_cursor_shape_device(win)
 	} else if !has_ptr && n.pointer_id != 0 {
+		if n.cursor_shape_dev_id != 0 {
+			wl_send_words(
+				w,
+				n.cursor_shape_dev_id,
+				WP_CURSOR_SHAPE_DEV_REQ_DESTROY,
+				nil,
+			)
+			n.cursor_shape_dev_id = 0
+		}
+		n.pointer_entered = false
 		if n.seat_ver >= 3 {
 			wl_send_words(
 				w,
@@ -1514,32 +1565,106 @@ handle_seat_event :: proc(
 }
 
 @(private = "file")
+wayland_cursor_shape :: proc(cursor: headless.Cursor) -> u32 {
+	switch cursor {
+	case .Default:
+		return WP_CURSOR_SHAPE_DEFAULT
+	case .Pointer:
+		return WP_CURSOR_SHAPE_POINTER
+	case .Text:
+		return WP_CURSOR_SHAPE_TEXT
+	case .Resize_EW:
+		return WP_CURSOR_SHAPE_EW_RESIZE
+	case .Resize_NS:
+		return WP_CURSOR_SHAPE_NS_RESIZE
+	case .Move:
+		return WP_CURSOR_SHAPE_MOVE
+	case .Grab:
+		return WP_CURSOR_SHAPE_GRAB
+	case .Grabbing:
+		return WP_CURSOR_SHAPE_GRABBING
+	case .Not_Allowed:
+		return WP_CURSOR_SHAPE_NOT_ALLOWED
+	}
+	return WP_CURSOR_SHAPE_DEFAULT
+}
+
+@(private = "file")
+ensure_cursor_shape_device :: proc(win: ^Window) {
+	n := &win.native
+	w := &n.wire
+	if w.sock < 0 || w.errored do return
+	if n.cursor_shape_mgr_id == 0 || n.pointer_id == 0 || n.cursor_shape_dev_id != 0 do return
+	n.cursor_shape_dev_id = wl_alloc_id(w)
+	args := [2]u32{n.cursor_shape_dev_id, n.pointer_id}
+	wl_send_words(
+		w,
+		n.cursor_shape_mgr_id,
+		WP_CURSOR_SHAPE_MGR_REQ_GET_POINTER,
+		args[:],
+	)
+	if n.pointer_entered do apply_wayland_cursor(win)
+}
+
+@(private)
+apply_wayland_cursor :: proc(win: ^Window) {
+	n := &win.native
+	w := &n.wire
+	if w.sock < 0 || w.errored || !n.pointer_entered do return
+	ensure_cursor_shape_device(win)
+	if n.cursor_shape_dev_id == 0 do return
+	args := [2]u32{n.pointer_serial, wayland_cursor_shape(win.cursor)}
+	wl_send_words(
+		w,
+		n.cursor_shape_dev_id,
+		WP_CURSOR_SHAPE_DEV_REQ_SET_SHAPE,
+		args[:],
+	)
+	wl_wire_flush(w)
+}
+
+@(private = "file")
 handle_pointer_event :: proc(
 	win: ^Window,
 	opcode: u32,
 	payload: []u8,
 ) {
+	n := &win.native
 	inp := win.input
-	if inp == nil {
-		return
-	}
 	off := 0
 	switch opcode {
 	case WL_POINTER_EVT_ENTER:
-		_, _ = wl_read_u32(payload, &off) // serial
-		_, _ = wl_read_u32(payload, &off) // surface
+		serial, ok0 := wl_read_u32(payload, &off)
+		surface, ok_s := wl_read_u32(payload, &off)
 		fx, ok1 := wl_read_i32(payload, &off)
 		fy, ok2 := wl_read_i32(payload, &off)
-		if ok1 && ok2 {
+		if ok0 && ok_s && surface == n.surface_id {
+			n.pointer_serial = serial
+			n.pointer_entered = true
+			apply_wayland_cursor(win)
+		}
+		if inp != nil && ok1 && ok2 {
 			inp.mouse_inside = true
 			inp.mouse_x = f32(fx) / 256.0
 			inp.mouse_y = f32(fy) / 256.0
 			motion_event(win)
 		}
+		return
 	case WL_POINTER_EVT_LEAVE:
-		inp.mouse_inside = false
-		inp.mouse_down = false
-		win.needs_redraw = true
+		_, _ = wl_read_u32(payload, &off) // serial
+		surface, ok_s := wl_read_u32(payload, &off)
+		if !ok_s || surface == n.surface_id do n.pointer_entered = false
+		if inp != nil {
+			inp.mouse_inside = false
+			inp.mouse_down = false
+			win.needs_redraw = true
+		}
+		return
+	}
+	if inp == nil {
+		return
+	}
+	switch opcode {
 	case WL_POINTER_EVT_MOTION:
 		_, _ = wl_read_u32(payload, &off) // time
 		fx, ok1 := wl_read_i32(payload, &off)

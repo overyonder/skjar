@@ -151,6 +151,7 @@ entry :: proc(
 		enabled = enabled,
 	)
 	state.focused = (focus || state.pressed) && enabled
+	if enabled && (state.hovered || c.dragging) do headless.set_cursor(&ctx.frame, .Text)
 	headless.direction_field(
 		ctx,
 		value,

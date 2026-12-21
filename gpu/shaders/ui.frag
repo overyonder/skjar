@@ -35,7 +35,16 @@ void main() {
 	}
 
 	if ((in_flags & 4u) != 0u) {
-		out_color = texture(pictures, in_uv) * in_color;
+		vec4 col = texture(pictures, in_uv) * in_color;
+		if (in_shape.x > 0.0) {
+			float d = sd_rounded_box(in_local_pos, in_half_size, in_shape.x);
+			float outer_a = 1.0 - smoothstep(-0.5, 0.5, d);
+			if (outer_a <= 0.002) {
+				discard;
+			}
+			col.a *= outer_a;
+		}
+		out_color = col;
 		return;
 	}
 

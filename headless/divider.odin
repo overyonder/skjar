@@ -51,5 +51,6 @@ column_edge :: proc(
 			d^ = {}
 		}
 	}
+	if active || (over && !d.active) do set_cursor(ctx, .Resize_EW)
 	return
 }

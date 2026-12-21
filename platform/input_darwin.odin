@@ -12,6 +12,7 @@ register_input :: proc(cls: ObjC.Class) {
 	for name in ([13]cstring{"mouseMoved:", "mouseDragged:", "rightMouseDragged:", "otherMouseDragged:", "mouseEntered:", "mouseExited:", "mouseDown:", "mouseUp:", "rightMouseDown:", "rightMouseUp:", "otherMouseDown:", "otherMouseUp:", "scrollWheel:"}) {
 		view_method(cls, name, auto_cast mac_pointer, "v@:@")
 	}
+	view_method(cls, "cursorUpdate:", auto_cast mac_cursor_update, "v@:@")
 	for name in ([3]cstring{"keyDown:", "keyUp:", "flagsChanged:"}) do view_method(cls, name, auto_cast mac_key, "v@:@")
 	view_method(
 		cls,
@@ -98,6 +99,7 @@ mac_register_drop :: proc(view: ^NS.View) {
 		{
 			.MouseEnteredAndExited,
 			.MouseMoved,
+			.CursorUpdate,
 			.InVisibleRect,
 			.ActiveInKeyWindow,
 		},
@@ -106,6 +108,42 @@ mac_register_drop :: proc(view: ^NS.View) {
 	)
 	view->addTrackingArea(area)
 	area->release()
+}
+
+@(private)
+apply_mac_cursor :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	cur: ^NS.Cursor
+	switch win.cursor {
+	case .Default:
+		cur = NS.Cursor.arrowCursor()
+	case .Pointer:
+		cur = NS.Cursor.pointingHandCursor()
+	case .Text:
+		cur = NS.Cursor.IBeamCursor()
+	case .Resize_EW:
+		cur = NS.Cursor.resizeLeftRightCursor()
+	case .Resize_NS:
+		cur = NS.Cursor.resizeUpDownCursor()
+	case .Move, .Grab:
+		cur = NS.Cursor.openHandCursor()
+	case .Grabbing:
+		cur = NS.Cursor.closedHandCursor()
+	case .Not_Allowed:
+		cur = NS.Cursor.operationNotAllowedCursor()
+	}
+	if cur != nil do cur->set()
+}
+
+mac_cursor_update :: proc "c" (
+	self: ObjC.id,
+	_: ObjC.SEL,
+	_: ^NS.Event,
+) {
+	w := owner(self)
+	if w == nil do return
+	context = w.native.ctx
+	apply_mac_cursor(w)
 }
 
 mac_pointer :: proc "c" (
@@ -145,6 +183,9 @@ mac_pointer :: proc "c" (
 		button_event(w, .Right, kind == .RightMouseDown, false)
 	case .OtherMouseDown, .OtherMouseUp:
 		if event->buttonNumber() == 2 do button_event(w, .Middle, kind == .OtherMouseDown, false)
+	case .MouseEntered:
+		apply_mac_cursor(w)
+		motion_event(w)
 	case .MouseExited:
 		i.mouse_inside = false
 		motion_event(w)

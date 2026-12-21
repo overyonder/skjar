@@ -288,6 +288,7 @@ hyperlink :: proc(
 		enabled,
 	)
 	state.pressed &= enabled
+	if enabled && state.hovered do headless.set_cursor(&ctx.frame, .Pointer)
 	on := enabled && (state.hovered || state.focused)
 	ink := !enabled ? p[.Muted] : on ? p[.Text] : p[tone]
 	area := r

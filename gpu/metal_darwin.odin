@@ -26,6 +26,7 @@ Renderer :: struct {
 	pipeline:             ^MTL.RenderPipelineState,
 	completion:           ^MTL.SharedEvent,
 	slots:                [MAX_FRAMES_IN_FLIGHT]Metal_Slot,
+	quad_cap, clip_cap:   int,
 	stream:               Image_Stream,
 	clear_color:          [4]f32,
 	sequence:             u64,
@@ -111,23 +112,25 @@ init_renderer :: proc(
 	r.queue = r.device->newCommandQueue()
 	r.completion = r.device->newSharedEvent()
 	if r.queue == nil || r.completion == nil || !make_pipeline(r) do return false
+	r.quad_cap = MAX_UI_QUADS
+	r.clip_cap = MAX_CLIP_RECTS
 	for &slot in r.slots {
 		slot.quads = r.device->newBufferWithLength(
-			(MAX_UI_QUADS + 1) * size_of(UI_Quad),
+			NS.UInteger(r.quad_cap * size_of(UI_Quad)),
 			{.CPUCacheModeWriteCombined},
 		)
 		slot.clips = r.device->newBufferWithLength(
-			MAX_CLIP_RECTS * size_of(headless.Rect),
+			NS.UInteger(r.clip_cap * size_of(headless.Rect)),
 			{.CPUCacheModeWriteCombined},
 		)
 		if slot.quads == nil || slot.clips == nil do return false
 		slot.mapped = slice.from_ptr(
 			(^UI_Quad)(slot.quads->contents()),
-			MAX_UI_QUADS + 1,
+			r.quad_cap,
 		)
 		slot.rects = slice.from_ptr(
 			(^headless.Rect)(slot.clips->contents()),
-			MAX_CLIP_RECTS,
+			r.clip_cap,
 		)
 	}
 	r.stream.glyph_sampler = make_sampler(r, .Nearest)
@@ -274,13 +277,81 @@ encode_frame :: proc(
 	return true
 }
 
+@(private = "file")
+next_capacity :: proc(current, need: int) -> int {
+	capacity := max(current, 1)
+	for capacity < need do capacity *= 2
+	return capacity
+}
+
+@(private = "file")
+grow_ui_buffers :: proc(
+	r: ^Renderer,
+	want_quads, want_clips: int,
+) -> bool {
+	for j in 0 ..< MAX_FRAMES_IN_FLIGHT {
+		if !wait_frame(r, u32(j), 2 * time.Second) do return false
+	}
+	if want_quads > r.quad_cap {
+		new_cap := next_capacity(r.quad_cap, want_quads)
+		bytes := NS.UInteger(new_cap * size_of(UI_Quad))
+		fresh: [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer
+		for j in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			fresh[j] = r.device->newBufferWithLength(
+				bytes,
+				{.CPUCacheModeWriteCombined},
+			)
+			if fresh[j] == nil {
+				for k in 0 ..< j do release(fresh[k])
+				return false
+			}
+		}
+		for j in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			release(r.slots[j].quads)
+			r.slots[j].quads = fresh[j]
+			r.slots[j].mapped = slice.from_ptr(
+				(^UI_Quad)(fresh[j]->contents()),
+				new_cap,
+			)
+		}
+		r.quad_cap = new_cap
+	}
+	if want_clips > r.clip_cap {
+		new_cap := next_capacity(r.clip_cap, want_clips)
+		bytes := NS.UInteger(new_cap * size_of(headless.Rect))
+		fresh: [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer
+		for j in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			fresh[j] = r.device->newBufferWithLength(
+				bytes,
+				{.CPUCacheModeWriteCombined},
+			)
+			if fresh[j] == nil {
+				for k in 0 ..< j do release(fresh[k])
+				return false
+			}
+		}
+		for j in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			release(r.slots[j].clips)
+			r.slots[j].clips = fresh[j]
+			r.slots[j].rects = slice.from_ptr(
+				(^headless.Rect)(fresh[j]->contents()),
+				new_cap,
+			)
+		}
+		r.clip_cap = new_cap
+	}
+	return true
+}
+
 draw_frame :: proc(
 	r: ^Renderer,
 	quads: []UI_Quad,
 	clips: []headless.Rect,
 ) -> Frame_Status {
-	if len(clips) > MAX_CLIP_RECTS || len(quads) > MAX_UI_QUADS do return .Error
 	if r.win.native.minimized || !r.ring_ready do return .Minimized
+	if len(quads) > r.quad_cap || len(clips) > r.clip_cap {
+		if !grow_ui_buffers(r, len(quads), len(clips)) do return .Error
+	}
 	i := r.frame_index
 	slot := &r.slots[i]
 	if !wait_frame(r, i, 2 * time.Second) do return .Error

@@ -209,9 +209,10 @@ reveal :: proc(
 	// Only an active transition needs to read its quads again. Stage
 	// this range on the CPU so we never read back across the GPU bus.
 	// Nested transitions already share the outer range.
-	if raw_data(ctx.scratch) != nil {
+	if ctx.mapped {
 		r.prefix, ctx.quads, ctx.scratch =
 			ctx.quads, ctx.scratch, nil
+		ctx.mapped = false
 		clear(&ctx.quads)
 	}
 	r.first = len(ctx.quads)
@@ -229,11 +230,8 @@ finish_reveal :: proc(
 	defer {
 		if raw_data(r.prefix) != nil {
 			ctx.scratch, ctx.quads = ctx.quads, r.prefix
-			n := min(
-				len(ctx.scratch),
-				cap(ctx.quads) - len(ctx.quads),
-			)
-			append(&ctx.quads, ..ctx.scratch[:n])
+			ctx.mapped = true
+			append(&ctx.quads, ..ctx.scratch[:])
 		}
 	}
 	if r.rest <= 0 || ctx.reduced_motion do return

@@ -36,7 +36,16 @@ mod workload {
 unsafe extern "C" {
     fn sk_rect(x: f32, y: f32, w: f32, h: f32, ink: u32, alpha: u8, radius: f32);
     fn sk_upload(rgba: *const u8, y: usize, w: usize, h: usize);
-    fn sk_image(x: f32, y: f32, w: f32, h: f32, src_y: usize, src_w: usize, src_h: usize);
+    fn sk_image(
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        src_y: usize,
+        src_w: usize,
+        src_h: usize,
+        radius: f32,
+    );
     fn sk_outline(x: f32, y: f32, w: f32, h: f32, radius: f32, width: f32, ink: u32);
     fn sk_begin_layer(slot: usize, x: f32, y: f32, w: f32, h: f32) -> bool;
     fn sk_end_layer(slot: usize);
@@ -79,9 +88,8 @@ impl Painter for Canvas<'_> {
         unsafe { sk_rect(b.x, b.y, b.w, b.h, rgb(ink), a, r) }
     }
     fn image(&mut self, b: Box2, id: ImageId, radius: f32) {
-        debug_assert!(radius == 0. || b.w == radius * 2.);
         let tile = self.1.get(id);
-        unsafe { sk_image(b.x, b.y, b.w, b.h, tile.y, tile.w, tile.h) }
+        unsafe { sk_image(b.x, b.y, b.w, b.h, tile.y, tile.w, tile.h, radius) }
     }
     fn size(&mut self, s: &str, f: Font, width: Option<f32>) -> (f32, f32) {
         let mut size = [0.; 2];
@@ -165,17 +173,8 @@ pub extern "C" fn scene_sizes(scale: &mut f32, tile_height: &mut f32) {
 pub extern "C" fn open_scene() -> *mut Scene {
     let load = launch();
     let mut y = 0;
-    let pictures = assets::Pictures::new(load.scenario, |mut img| {
+    let pictures = assets::Pictures::new(load.scenario, |img| {
         let (w, h) = (img.w as usize, img.h as usize);
-        if load.scenario == Scenario::Gauntlet {
-            // Bake the round avatar mask once at the source resolution.
-            let radius = w as f32 / 2.;
-            for (i, pixel) in img.rgba.chunks_exact_mut(4).enumerate() {
-                let dx = (i % w) as f32 + 0.5 - radius;
-                let dy = (i / w) as f32 + 0.5 - radius;
-                pixel[3] = (255. * (radius + 0.5 - dx.hypot(dy)).clamp(0., 1.)) as u8;
-            }
-        }
         assert_eq!(img.rgba.len(), w * h * 4);
         let tile = Tile { y, w, h };
         unsafe { sk_upload(img.rgba.as_ptr(), y, w, h) }

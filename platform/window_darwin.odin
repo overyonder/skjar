@@ -322,6 +322,12 @@ _close_window :: proc(win: ^Window) {
 	n^ = {}
 }
 
+_set_cursor :: proc(win: ^Window) {
+	if win.input != nil && win.input.mouse_inside {
+		apply_mac_cursor(win)
+	}
+}
+
 _set_title :: proc(win: ^Window) {
 	NS.scoped_autoreleasepool()
 	name := NS.String.alloc()->initWithOdinString(

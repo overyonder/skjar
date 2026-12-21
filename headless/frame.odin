@@ -10,6 +10,18 @@ Rect :: struct #align (16) {
 	x, y, w, h: f32,
 }
 
+Cursor :: enum u8 {
+	Default,
+	Pointer,
+	Text,
+	Resize_EW,
+	Resize_NS,
+	Move,
+	Grab,
+	Grabbing,
+	Not_Allowed,
+}
+
 // The editor holding focus before a Tab owns the input up to that key.
 Tab :: struct {
 	id:     u64,
@@ -20,6 +32,7 @@ Frame :: struct {
 	now:                       time.Tick,
 	// Request another frame while scrolling or animating.
 	animating, reduced_motion: bool,
+	cursor:                    Cursor,
 	width, height:             f32,
 	zoom:                      Zoom,
 	input:                     ^Input,
@@ -50,7 +63,7 @@ begin_frame :: proc(
 	width, height: f32,
 	now: time.Tick,
 ) {
-	ctx.now, ctx.animating = now, false
+	ctx.now, ctx.animating, ctx.cursor = now, false, .Default
 	if ctx.zoom.scale == 0 {
 		ctx.zoom = {
 			percent = 100,
@@ -84,6 +97,13 @@ begin_frame :: proc(
 	clear(&ctx.clip_stack)
 	append(&ctx.clips, Rect{w = ctx.width, h = ctx.height})
 	navigate(ctx)
+}
+
+set_cursor :: #force_inline proc "contextless" (
+	ctx: ^Frame,
+	cursor: Cursor,
+) {
+	ctx.cursor = cursor
 }
 
 destroy_frame :: proc(ctx: ^Frame) {

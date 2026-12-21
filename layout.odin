@@ -3,9 +3,12 @@ package skjar
 import "headless"
 
 Frame :: Context
-Rect  :: headless.Rect
-Input :: headless.Input
-Key   :: headless.Key
+Rect   :: headless.Rect
+Input  :: headless.Input
+Key    :: headless.Key
+Cursor :: headless.Cursor
+
+set_cursor :: headless.set_cursor
 
 // Slots are just bounds paired with a draw destination. Layout is a
 // cursor, never a pointer to a parent or a collection of children.

@@ -80,6 +80,14 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 	return true
 }
 
+_set_cursor :: proc(win: ^Window) {
+	if win.native.x11.display != nil {
+		apply_x11_cursor(win)
+	} else {
+		apply_wayland_cursor(win)
+	}
+}
+
 _set_title :: proc(win: ^Window) {
 	n := &win.native
 	if d := n.x11.display; d != nil {

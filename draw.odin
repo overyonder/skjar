@@ -6,6 +6,7 @@ with no retained widget tree.
 */
 package skjar
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:simd"
@@ -57,6 +58,7 @@ Context :: struct {
 	scratch:            [dynamic]gpu.UI_Quad,
 	font:               ^Mono_Font,
 	owns_font:          bool,
+	mapped, spilled:    bool,
 	window:             ^Window,
 	text_target:        uintptr,
 	text_password:      bool,
@@ -120,7 +122,71 @@ destroy_context :: proc(ctx: ^Context) {
 // or destruction. Only the CPU allocation belongs to this context.
 @(private = "file")
 restore_quads :: #force_inline proc(ctx: ^Context) {
-	if raw_data(ctx.scratch) != nil do ctx.quads, ctx.scratch = ctx.scratch, nil
+	if raw_data(ctx.scratch) != nil {
+		if ctx.spilled {
+			delete(ctx.scratch)
+			ctx.scratch = nil
+			ctx.spilled = false
+		} else {
+			ctx.quads, ctx.scratch = ctx.scratch, nil
+		}
+	}
+	ctx.mapped = false
+}
+
+// Invoked only if a frame exceeds the mapped GPU buffer capacity.
+// Spills the used prefix to CPU memory so draw_frame can grow the GPU
+// buffers once and return to direct mapped writes on the next frame.
+@(private = "file")
+quad_spill_proc :: proc(
+	allocator_data: rawptr,
+	mode: runtime.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location := #caller_location,
+) -> (
+	[]byte,
+	runtime.Allocator_Error,
+) {
+	ctx := (^Context)(allocator_data)
+	#partial switch mode {
+	case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+		alloc := ctx.scratch.allocator
+		if alloc.procedure == nil do alloc = context.allocator
+		bytes, err := runtime.mem_alloc_non_zeroed(
+			size,
+			alignment,
+			alloc,
+			location,
+		)
+		if err != nil do return nil, err
+		copied := 0
+		if old_memory != nil && old_size > 0 {
+			used := len(ctx.quads) * size_of(gpu.UI_Quad)
+			copied = min(used, min(old_size, size))
+			if copied > 0 {
+				runtime.mem_copy_non_overlapping(
+					raw_data(bytes),
+					old_memory,
+					copied,
+				)
+			}
+		}
+		if (mode == .Alloc || mode == .Resize) && size > copied {
+			runtime.mem_zero(
+				raw_data(bytes[copied:]),
+				size - copied,
+			)
+		}
+		ctx.quads.allocator = alloc
+		ctx.mapped = false
+		ctx.spilled = true
+		return bytes, nil
+	case .Free, .Free_All:
+		return nil, nil
+	}
+	return nil, .Mode_Not_Implemented
 }
 
 @(private)
@@ -130,6 +196,12 @@ borrow_quads :: #force_inline proc(
 ) {
 	ctx.scratch = ctx.quads
 	ctx.quads = slice.into_dynamic(dst)
+	ctx.quads.allocator = {
+		procedure = quad_spill_proc,
+		data      = ctx,
+	}
+	ctx.mapped = true
+	ctx.spilled = false
 }
 
 /*
@@ -215,8 +287,9 @@ end_frame :: proc(
 	quads: []gpu.UI_Quad,
 	clips: []headless.Rect,
 ) {
-	when ODIN_OS == .Linux {
-		if renderer.win != nil do platform.text_input(renderer.win, ctx.text_target, ctx.text_password)
+	if renderer.win != nil {
+		platform.set_cursor(renderer.win, ctx.cursor)
+		when ODIN_OS == .Linux do platform.text_input(renderer.win, ctx.text_target, ctx.text_password)
 	}
 	renderer.clear_color = ctx.theme.clear
 	quads = ctx.quads[:]
@@ -251,6 +324,160 @@ push_rect :: proc(
 			clip_index = headless.current_clip_idx(&ctx.frame),
 		},
 	)
+}
+
+push_outline :: proc(
+	ctx: ^Context,
+	x, y, w, h: f32,
+	border_w: f32,
+	border_hex: u32,
+	radius: f32 = 0,
+	alpha: u8 = 255,
+) {
+	if w <= 0 || h <= 0 || border_w <= 0 {
+		return
+	}
+	append(
+		&ctx.quads,
+		gpu.UI_Quad {
+			rect = {x, y, w, h},
+			color = gpu.pack_hex(border_hex, 0),
+			border_color = gpu.pack_hex(border_hex, alpha),
+			corner_radius = radius,
+			border_width = border_w,
+			clip_index = headless.current_clip_idx(&ctx.frame),
+		},
+	)
+}
+
+// Rotate quads emitted before end_rotation clockwise by degrees around (x, y).
+// Stages on CPU only while active so unrotated drawing pays zero overhead.
+Rotation :: struct {
+	first:  int,
+	pivot:  [2]f32,
+	axis:   [2]f32,
+	prefix: [dynamic]gpu.UI_Quad,
+}
+
+@(private = "file")
+rotate_vec :: #force_inline proc "contextless" (
+	axis, v: [2]f32,
+) -> [2]f32 {
+	return {
+		axis.x * v.x - axis.y * v.y,
+		axis.y * v.x + axis.x * v.y,
+	}
+}
+
+begin_rotation :: proc(
+	ctx: ^Context,
+	x, y, degrees: f32,
+) -> (
+	r: Rotation,
+) {
+	if degrees == 0 do return
+	if ctx.mapped {
+		r.prefix, ctx.quads, ctx.scratch =
+			ctx.quads, ctx.scratch, nil
+		ctx.mapped = false
+		clear(&ctx.quads)
+	}
+	s, c := math.sincos(degrees * (math.PI / 180))
+	r.first = len(ctx.quads)
+	r.pivot = {x, y}
+	r.axis = {c, s}
+	return
+}
+
+end_rotation :: proc(ctx: ^Context, r: Rotation) {
+	if r.axis == {} do return
+	for &q in ctx.quads[r.first:] {
+		h := q.rect.zw * 0.5
+		c := q.rect.xy + h
+		q.rect.xy = r.pivot + rotate_vec(r.axis, c - r.pivot) - h
+		if (q.flags & gpu.QUAD_FLAG_ROTATE) != 0 {
+			q.axis = rotate_vec(r.axis, q.axis)
+		} else {
+			q.axis = r.axis
+			q.flags |= gpu.QUAD_FLAG_ROTATE
+		}
+	}
+	if raw_data(r.prefix) != nil {
+		ctx.scratch, ctx.quads = ctx.quads, r.prefix
+		ctx.mapped = true
+		append(&ctx.quads, ..ctx.scratch[:])
+	}
+}
+
+// Retained quad slice for immutable sub-regions. Caller owns the storage
+// and releases it with destroy_cache. Cached geometry inherits the clip
+// active at begin_cache; do not push inner clips inside a cached block.
+Cache :: struct {
+	area:           headless.Rect,
+	clip:           u32,
+	clip_rect:      headless.Rect,
+	density:        [2]f32,
+	glyph_scale:    f32,
+	theme_revision: u32,
+	quads:          [dynamic]gpu.UI_Quad,
+	target:         [dynamic]gpu.UI_Quad,
+	was_mapped:     bool,
+	recording:      bool,
+	valid:          bool,
+}
+
+destroy_cache :: proc(c: ^Cache) {
+	delete(c.quads)
+	c^ = {}
+}
+
+invalidate_cache :: proc(c: ^Cache) {
+	c.valid = false
+	clear(&c.quads)
+}
+
+// Replay cached quads when bounds, clip, scale and theme match;
+// otherwise record into CPU memory until end_cache.
+begin_cache :: proc(
+	ctx: ^Context,
+	c: ^Cache,
+	r: headless.Rect,
+) -> bool {
+	assert(!c.recording)
+	clip := headless.current_clip_idx(&ctx.frame)
+	clip_rect := int(clip) < len(ctx.clips) ? ctx.clips[clip] : headless.Rect{}
+	if c.valid &&
+	   c.area == r &&
+	   c.clip == clip &&
+	   c.clip_rect == clip_rect &&
+	   c.density == ctx.density &&
+	   c.glyph_scale == ctx.glyph_scale &&
+	   c.theme_revision == ctx.theme.revision {
+		append(&ctx.quads, ..c.quads[:])
+		return false
+	}
+	c.area, c.clip, c.clip_rect = r, clip, clip_rect
+	c.density, c.glyph_scale = ctx.density, ctx.glyph_scale
+	c.theme_revision = ctx.theme.revision
+	c.target = ctx.quads
+	c.was_mapped = ctx.mapped
+	c.recording = true
+	c.valid = false
+	ctx.quads = c.quads
+	ctx.mapped = false
+	clear(&ctx.quads)
+	return true
+}
+
+end_cache :: proc(ctx: ^Context, c: ^Cache) {
+	if !c.recording do return
+	c.quads, ctx.quads = ctx.quads, c.target
+	c.target = nil
+	ctx.mapped = c.was_mapped
+	c.was_mapped = false
+	c.recording = false
+	c.valid = true
+	append(&ctx.quads, ..c.quads[:])
 }
 
 stroke :: proc(

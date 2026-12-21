@@ -27,4 +27,3 @@ Close each window to advance to the next scene. Text wrapping, rounding and blen
 
 For timing, omit `PERF_FREEZE=120`. Compare frame 120 at 1280 × 820 first. Use the same scale, presentation mode and external counter for each app.
 
-Still Wall needs room for 58,696 tiles. The build script raises `SKJAR_QUADS` from 65,536 to 655,360 and `SKJAR_CLIPS` from 256 to 1,024 for the benchmark alone.

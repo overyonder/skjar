@@ -277,6 +277,11 @@ window_proc :: proc "system" (
 			motion_event(win)
 		}
 		return 0
+	case w.WM_SETCURSOR:
+		if u16(lp & 0xffff) == w.HTCLIENT {
+			w.SetCursor(win_cursor_handle(win.cursor))
+			return 1
+		}
 	case w.WM_MOUSELEAVE:
 		if input != nil do input.mouse_inside = false
 		win.needs_redraw = true

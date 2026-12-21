@@ -66,6 +66,8 @@ Renderer :: struct {
 	desc_sets:        [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet,
 	quad_bufs:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
 	clip_bufs:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
+	quad_cap:         int,
+	clip_cap:         int,
 	cmd_buffers:      [MAX_FRAMES_IN_FLIGHT]vk.CommandBuffer,
 	in_flight_fences: [MAX_FRAMES_IN_FLIGHT]vk.Fence,
 	clear_color:      [4]f32,
@@ -334,13 +336,72 @@ try_frame :: proc(r: ^Renderer) -> (available, ok: bool) {
 // A busy slot can keep rendering while the CPU builds its next frame.
 map_quads :: proc(r: ^Renderer) -> []UI_Quad {
 	i := r.frame_index
-	if !r.ring_ready do return nil
+	if !r.ring_ready || r.quad_cap <= 0 do return nil
 	if !r.reserved && !wait_frame(r, i, 0) do return nil
-	// Keep one overflow slot so draw_frame can reject an oversized frame.
 	return slice.from_ptr(
 		cast(^UI_Quad)r.quad_bufs[i].mapped,
-		MAX_UI_QUADS + 1,
+		r.quad_cap,
 	)
+}
+
+@(private = "file")
+next_capacity :: proc(current, need: int) -> int {
+	capacity := max(current, 1)
+	for capacity < need do capacity *= 2
+	return capacity
+}
+
+@(private = "file")
+grow_ui_buffers :: proc(
+	r: ^Renderer,
+	want_quads, want_clips: int,
+) -> bool {
+	r.fn.DeviceWaitIdle(r.device)
+	if want_quads > r.quad_cap {
+		new_cap := next_capacity(r.quad_cap, want_quads)
+		bytes := vk.DeviceSize(new_cap * size_of(UI_Quad))
+		fresh: [MAX_FRAMES_IN_FLIGHT]Host_Buffer
+		for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			if !create_host_buffer(
+				r,
+				bytes,
+				{.STORAGE_BUFFER},
+				&fresh[i],
+			) {
+				for j in 0 ..< i do destroy_host_buffer(r, &fresh[j])
+				return false
+			}
+		}
+		for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			destroy_host_buffer(r, &r.quad_bufs[i])
+			r.quad_bufs[i] = fresh[i]
+		}
+		r.quad_cap = new_cap
+		r.stream.refresh = true
+	}
+	if want_clips > r.clip_cap {
+		new_cap := next_capacity(r.clip_cap, want_clips)
+		bytes := vk.DeviceSize(new_cap * size_of(headless.Rect))
+		fresh: [MAX_FRAMES_IN_FLIGHT]Host_Buffer
+		for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			if !create_host_buffer(
+				r,
+				bytes,
+				{.STORAGE_BUFFER},
+				&fresh[i],
+			) {
+				for j in 0 ..< i do destroy_host_buffer(r, &fresh[j])
+				return false
+			}
+		}
+		for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
+			destroy_host_buffer(r, &r.clip_bufs[i])
+			r.clip_bufs[i] = fresh[i]
+		}
+		r.clip_cap = new_cap
+		r.stream.refresh = true
+	}
+	return true
 }
 
 // Frame fences protect command buffers, streamed images and acquisition
@@ -350,17 +411,13 @@ draw_frame :: proc(
 	quads: []UI_Quad,
 	clips: []headless.Rect,
 ) -> Frame_Status {
-	if len(clips) > MAX_CLIP_RECTS ||
-	   len(quads) > MAX_UI_QUADS {
-		fmt.eprintf(
-			"vulkan: frame exceeds buffer capacity (%d clips, %d quads)\n",
-			len(clips),
-			len(quads),
-		)
-		return .Error
-	}
 	if r.win.native.minimized || !r.ring_ready {
 		return .Minimized
+	}
+	if len(quads) > r.quad_cap || len(clips) > r.clip_cap {
+		if !grow_ui_buffers(r, len(quads), len(clips)) {
+			return .Error
+		}
 	}
 
 	fi := r.frame_index
@@ -1038,11 +1095,13 @@ destroy_host_buffer :: proc(r: ^Renderer, hb: ^Host_Buffer) {
 create_ui_buffers_and_descriptors :: proc(
 	r: ^Renderer,
 ) -> bool {
+	r.quad_cap = MAX_UI_QUADS
+	r.clip_cap = MAX_CLIP_RECTS
 	quad_bytes := vk.DeviceSize(
-		(MAX_UI_QUADS + 1) * size_of(UI_Quad),
+		r.quad_cap * size_of(UI_Quad),
 	)
 	clip_bytes := vk.DeviceSize(
-		MAX_CLIP_RECTS * size_of(headless.Rect),
+		r.clip_cap * size_of(headless.Rect),
 	)
 
 	for i in 0 ..< MAX_FRAMES_IN_FLIGHT {

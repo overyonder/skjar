@@ -23,6 +23,7 @@ push_image :: proc(
 	x, y, w, h: f32,
 	rotation := 0,
 	opacity := u8(255),
+	radius := f32(0),
 ) {
 	if w <= 0 || h <= 0 || g.w <= 0 || g.h <= 0 do return
 	// Inset half a texel to prevent bilinear bleed from adjacent tiles.
@@ -37,6 +38,7 @@ push_image :: proc(
 				g.v1 - 0.5,
 			} /
 			gpu.PICTURE_SIDE,
+			corner_radius = radius,
 			clip_index = headless.current_clip_idx(&ctx.frame),
 			flags = gpu.QUAD_FLAG_RGBA | u32(rotation & 3) << 3,
 			color = gpu.pack_hex(0xffffff, opacity),
@@ -107,6 +109,7 @@ fit_image :: proc(
 	turns := 0,
 	opacity := u8(255),
 	fill := false,
+	radius := f32(0),
 ) {
 	if g.w <= 0 || g.h <= 0 || w <= 0 || h <= 0 do return
 	iw, ih := g.w, g.h
@@ -123,6 +126,7 @@ fit_image :: proc(
 		sh,
 		turns,
 		opacity,
+		radius,
 	)
 	if fill do headless.pop_clip(&ctx.frame)
 }

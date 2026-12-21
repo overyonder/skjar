@@ -98,6 +98,7 @@ Window :: struct {
 	fixed_size:         [2]u32,
 	hidden, fullscreen: bool,
 	redraw_on_wake:     bool,
+	cursor:             headless.Cursor,
 	width:              u32, // logical surface dimensions
 	height:             u32,
 	scale:              u32,  // pixels per SCALE_UNIT logical units
@@ -244,4 +245,13 @@ set_visible :: proc(win: ^Window, visible: bool) {
 	win.hidden = !visible
 	_set_visible(win)
 	if visible do win.needs_redraw = true
+}
+
+set_cursor :: #force_inline proc(
+	win: ^Window,
+	cursor: headless.Cursor,
+) {
+	if win.cursor == cursor do return
+	win.cursor = cursor
+	_set_cursor(win)
 }
