@@ -20,7 +20,8 @@ import "core:sys/linux"
 // Linux Vulkan loader and window state
 // ==============================================================
 
-_VULKAN_LOADER_LIB :: "libvulkan.so.1"
+_VULKAN_LOADER_LIB   :: "libvulkan.so.1"
+_VULKAN_SOFTWARE_LIB :: "" // Mesa’s software driver uses the same loader
 
 MAX_DMABUF_MODIFIERS :: 64
 MAX_TRACKED_BUFFERS  :: 16
@@ -95,8 +96,17 @@ connect_display :: proc(win: ^Window) -> Window_Error {
 	// A Wayland session often advertises both. An explicit X11
 	// display takes precedence over probing a default Wayland socket.
 	if wl_disp != "" || !has_x11 {
+		opened := Window{width = win.width, height = win.height, scale = win.scale}
 		issue := connect_wayland(win, wl_disp)
-		if issue == .None || !has_x11 || win.native.wire.sock >= 0 do return issue
+		if !has_x11 || issue != .None && win.native.wire.sock >= 0 do return issue
+		if issue == .None {
+			if win.native.dmabuf_id != 0 do return .None
+			// This compositor cannot take GPU buffers, as on some software
+			// rendered desktops. Xwayland still presents through Vulkan.
+			_close_window(win)
+			win^ = opened
+			win.native.wire.sock = linux.Fd(-1)
+		}
 	}
 	return connect_x11(win)
 }

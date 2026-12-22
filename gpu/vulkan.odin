@@ -104,11 +104,24 @@ Inputs:
 - atlas_pixels: Single-channel R8 coverage pixels (`w * h`).
 
 Returns:
-- ok: `true` if Vulkan 1.3 initialized cleanly on hardware GPU.
+- ok: `true` if Vulkan 1.3 initialized cleanly on any device.
 */
 init_renderer :: proc(
 	r: ^Renderer,
 	win: ^platform.Window,
+	atlas_w: u32,
+	atlas_pixels: []u8,
+) -> bool {
+	if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
+	return platform.VULKAN_SOFTWARE_LIB != "" &&
+	       start_renderer(r, win, platform.VULKAN_SOFTWARE_LIB, atlas_w, atlas_pixels)
+}
+
+@(private = "file")
+start_renderer :: proc(
+	r: ^Renderer,
+	win: ^platform.Window,
+	library: string,
 	atlas_w: u32,
 	atlas_pixels: []u8,
 ) -> (
@@ -123,14 +136,9 @@ init_renderer :: proc(
 		destroy_renderer(r)
 	}
 
-	lib, lib_ok := dynlib.load_library(
-		platform.VULKAN_LOADER_LIB,
-	)
+	lib, lib_ok := dynlib.load_library(library)
 	if !lib_ok {
-		fmt.eprintf(
-			"vulkan: failed to load %s\n",
-			platform.VULKAN_LOADER_LIB,
-		)
+		fmt.eprintf("vulkan: failed to load %s\n", library)
 		return false
 	}
 	r.lib = lib
@@ -813,10 +821,6 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 		props: vk.PhysicalDeviceProperties
 		r.fn.GetPhysicalDeviceProperties(dev, &props)
 
-		// Refuse silent CPU software rasterizers (e.g. llvmpipe).
-		if props.deviceType == .CPU {
-			continue
-		}
 		if props.apiVersion < vk.API_VERSION_1_3 {
 			continue
 		}
@@ -860,8 +864,11 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 			score = 100
 		case .INTEGRATED_GPU:
 			score = 50
-		case .VIRTUAL_GPU, .OTHER, .CPU:
+		case .VIRTUAL_GPU, .OTHER:
 			score = 10
+		case .CPU:
+			// Software rendering, only when there is no usable GPU.
+			score = 0
 		}
 		if can_explicit {
 			score += 5
@@ -879,8 +886,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 
 	if best_score < 0 {
 		fmt.eprintln(
-			"vulkan: no hardware Vulkan 1.3 GPU with display support found " +
-			"(CPU fallback disabled)",
+			"vulkan: no Vulkan 1.3 device with display support found",
 		)
 		return false
 	}
