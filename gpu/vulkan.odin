@@ -113,6 +113,12 @@ init_renderer :: proc(
 	atlas_pixels: []u8,
 ) -> bool {
 	if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
+	// This Wayland desktop takes GPU buffers, but the only driver able to draw
+	// here is software, which has none to give. That is every computer whose GPU
+	// is too old for Vulkan 1.3.
+	when ODIN_OS == .Linux {
+		if platform.use_xwayland(win) do return start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels)
+	}
 	return platform.VULKAN_SOFTWARE_LIB != "" &&
 	       start_renderer(r, win, platform.VULKAN_SOFTWARE_LIB, atlas_w, atlas_pixels)
 }

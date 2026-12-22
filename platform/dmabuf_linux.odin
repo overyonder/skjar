@@ -1,5 +1,7 @@
 package platform
 
+import "core:os"
+
 // DRM fourcc codes matching `VK_FORMAT_B8G8R8A8_SRGB` bytes.
 DRM_FORMAT_XRGB8888 :: u32(0x34325258) // 'X','R','2','4'
 DRM_FORMAT_ARGB8888 :: u32(0x34325241) // 'A','R','2','4'
@@ -132,4 +134,18 @@ Returns `true` when `buf_id` has been released by the compositor
 */
 buffer_is_released :: proc(win: ^Window, buf_id: u32) -> bool {
 	return _buffer_is_released(win, buf_id)
+}
+
+// Move a window which has shown nothing yet to Xwayland, which presents for
+// every driver. Other threads may already hold the wake event, so keep it.
+use_xwayland :: proc(win: ^Window) -> bool {
+	buf: [256]u8
+	if win.native.x11.display != nil || os.get_env(buf[:], "DISPLAY") == "" do return false
+	wake := win.native.wake_fd
+	win.native.can_wake = false
+	_close_window(win)
+	win.native.wake_fd, win.native.can_wake = wake, true
+	if connect_x11(win) != .None do return false
+	watch_appearance(win)
+	return open_x11(win, win.caption, win.app_id) == .None
 }
