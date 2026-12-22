@@ -11,7 +11,7 @@ NOTIFICATIONS :: cstring("org.freedesktop.Notifications")
 
 // Tell the user about a failure when there is no renderer to draw it.
 // The desktop keeps the notification after the program exits.
-show_error :: proc(title, text: string) {
+show_error :: proc(_: ^Window, title, text: string) {
 	bus: rawptr
 	if sd_bus_open_user(&bus) < 0 do return
 	defer sd_bus_close_unref(bus)
