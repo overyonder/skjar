@@ -9,7 +9,7 @@ foreign CoreFoundation {
 
 // Tell the user about a failure when there is no renderer to draw it.
 // Returns once they dismiss the dialog.
-show_error :: proc(title, text: string) {
+show_error :: proc(_: ^Window, title, text: string) {
 	head := NS.String.alloc()->initWithOdinString(title)
 	body := NS.String.alloc()->initWithOdinString(text)
 	defer head->release()
