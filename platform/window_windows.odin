@@ -7,7 +7,8 @@ import "core:sync"
 import w "core:sys/windows"
 import "core:unicode/utf16"
 
-_VULKAN_LOADER_LIB :: "vulkan-1.dll"
+_VULKAN_LOADER_LIB   :: "vulkan-1.dll"
+_VULKAN_SOFTWARE_LIB :: "vk_swiftshader.dll" // Ship SwiftShader beside the program
 
 foreign import user32 "system:User32.lib"
 foreign user32 {

@@ -6,10 +6,11 @@ import "../headless"
 import "base:runtime"
 import "core:strings"
 
-
-// Vulkan loader dynamic library name for the target OS.
+// Vulkan loader dynamic library name for the target OS, then a software
+// driver to open directly when the loader offers no usable device.
 when ODIN_OS != .Darwin {
-	VULKAN_LOADER_LIB :: _VULKAN_LOADER_LIB
+	VULKAN_LOADER_LIB   :: _VULKAN_LOADER_LIB
+	VULKAN_SOFTWARE_LIB :: _VULKAN_SOFTWARE_LIB
 }
 
 // Native pickers return a path. The caller opens or creates the file.
