@@ -157,6 +157,33 @@ queue_blocks :: proc(
 	return true
 }
 
+// The first compressed picture needs a texture for all of them. A program that
+// will show some can have it made while it starts, on whatever thread.
+prepare_blocks :: proc(r: ^Renderer) -> bool {
+	return open_sheet(r, &r.stream.blocks, .BC7_RGBAUnorm_sRGB)
+}
+
+@(private = "file")
+open_sheet :: proc(
+	r: ^Renderer,
+	sheet: ^^MTL.Texture,
+	format: MTL.PixelFormat,
+) -> bool {
+	if sheet^ != nil do return true
+	NS.scoped_autoreleasepool()
+	desc :=
+		MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(
+			format,
+			PICTURE_SIDE,
+			PICTURE_SIDE,
+			false,
+		)
+	desc->setStorageMode(.Private)
+	desc->setUsage({.ShaderRead})
+	sheet^ = r.device->newTextureWithDescriptor(desc)
+	return sheet^ != nil
+}
+
 @(private = "file")
 stage_picture :: proc(
 	r: ^Renderer,
@@ -167,20 +194,7 @@ stage_picture :: proc(
 	x, y, w, h: int,
 ) -> bool {
 	s := &r.stream
-	if sheet^ == nil {
-		NS.scoped_autoreleasepool()
-		desc :=
-			MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(
-				format,
-				PICTURE_SIDE,
-				PICTURE_SIDE,
-				false,
-			)
-		desc->setStorageMode(.Private)
-		desc->setUsage({.ShaderRead})
-		sheet^ = r.device->newTextureWithDescriptor(desc)
-		if sheet^ == nil do return false
-	}
+	if !open_sheet(r, sheet, format) do return false
 	if s.stage == nil {
 		s.stage = r.device->newBufferWithLength(
 			PICTURE_BUDGET,
