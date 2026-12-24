@@ -22,6 +22,7 @@ configure_mono :: proc(
 	scale := type_scale(ctx, win)
 	pixels: [dynamic]u8
 	if scale != ctx.font.scale {
+		context.allocator = context.temp_allocator
 		pixels = bake_mono(ctx.font, scale)
 	}
 	return configure_renderer(r, win, pixels)
@@ -57,6 +58,10 @@ escape_pressed :: proc(input: ^headless.Input) -> bool {
 
 /*
 Run a native window until it closes or Escape is pressed.
+
+What the window keeps comes from context.allocator, which can be an arena.
+Once it's open, a frame like the last one allocates nothing.
+
 Disable close_on_escape when controls handle Escape themselves.
 Returns false on a window, rendering or validation error.
 

@@ -11,6 +11,7 @@ Swapchain_State :: struct {
 	surface:    vk.SurfaceKHR,
 	swapchain:  vk.SwapchainKHR,
 	slots:      []Present_Slot,
+	slot_store: [16]Present_Slot,
 	acquired:   [MAX_FRAMES_IN_FLIGHT]vk.Semaphore,
 	suboptimal: bool,
 }
@@ -29,14 +30,12 @@ supports_swapchain :: proc(
 ) -> bool {
 	n: u32
 	if r.fn.EnumerateDeviceExtensionProperties(dev, nil, &n, nil) != .SUCCESS || n == 0 do return false
-	extensions := make([]vk.ExtensionProperties, n)
-	defer delete(extensions)
+	extensions := make([]vk.ExtensionProperties, n, context.temp_allocator)
 	if r.fn.EnumerateDeviceExtensionProperties(dev, nil, &n, raw_data(extensions)) != .SUCCESS do return false
 	for &ext in extensions[:n] {
 		if cstr_buf_to_string(ext.extensionName[:]) != vk.KHR_SWAPCHAIN_EXTENSION_NAME do continue
 		if r.fn.GetPhysicalDeviceSurfaceFormatsKHR(dev, r.surface, &n, nil) != .SUCCESS || n == 0 do return false
-		formats := make([]vk.SurfaceFormatKHR, n)
-		defer delete(formats)
+		formats := make([]vk.SurfaceFormatKHR, n, context.temp_allocator)
 		if r.fn.GetPhysicalDeviceSurfaceFormatsKHR(dev, r.surface, &n, raw_data(formats)) != .SUCCESS do return false
 		for f in formats[:n] {
 			if f.format == r.color_format && f.colorSpace == .SRGB_NONLINEAR do return true
@@ -59,7 +58,6 @@ destroy_present_ring :: proc(r: ^Renderer) {
 		if slot.view != 0 do r.fn.DestroyImageView(r.device, slot.view, nil)
 		if slot.sync_sem != 0 do r.fn.DestroySemaphore(r.device, slot.sync_sem, nil)
 	}
-	delete(r.slots)
 	r.slots = nil
 	for &sem in r.acquired {
 		if sem != 0 do r.fn.DestroySemaphore(r.device, sem, nil)
@@ -150,10 +148,14 @@ create_present_ring :: proc(
 	r.swapchain, r.extent = next, extent
 	defer if !ok do destroy_present_ring(r)
 	if r.fn.GetSwapchainImagesKHR(r.device, next, &n, nil) != .SUCCESS || n == 0 do return false
-	images := make([]vk.Image, n)
-	defer delete(images)
+	images := make([]vk.Image, n, context.temp_allocator)
 	if r.fn.GetSwapchainImagesKHR(r.device, next, &n, raw_data(images)) != .SUCCESS do return false
-	r.slots = make([]Present_Slot, n)
+	if n > len(r.slot_store) {
+		fmt.eprintfln("vulkan: %d images in a swapchain are more than we can use", n)
+		return false
+	}
+	r.slot_store = {}
+	r.slots = r.slot_store[:n]
 	sem_info := vk.SemaphoreCreateInfo {
 		sType = .SEMAPHORE_CREATE_INFO,
 	}

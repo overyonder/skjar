@@ -49,8 +49,7 @@ both :: proc(a, b: Area) -> Area {
 has_extension :: proc(r: ^Renderer, dev: vk.PhysicalDevice, wanted: cstring) -> bool {
 	count: u32
 	if r.fn.EnumerateDeviceExtensionProperties(dev, nil, &count, nil) != .SUCCESS do return false
-	list := make([]vk.ExtensionProperties, count)
-	defer delete(list)
+	list := make([]vk.ExtensionProperties, count, context.temp_allocator)
 	if r.fn.EnumerateDeviceExtensionProperties(dev, nil, &count, raw_data(list)) != .SUCCESS do return false
 	for &it in list do if cstr_buf_to_string(it.extensionName[:]) == string(wanted) do return true
 	return false
