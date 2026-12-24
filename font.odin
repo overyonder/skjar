@@ -572,6 +572,9 @@ bake_fallback :: proc(
 	rest := data[size_of(Fallback_Pages):]
 	blocks := ([^]Fallback_Block)(raw_data(rest))[:count]
 	glyphs := rest[int(count) * size_of(Fallback_Block):]
+	wanted := 0
+	for page, high in pages do if page != 0 do for code in high<<8 ..< min(high<<8+256, len(used)) do wanted += int(used[code])
+	reserve(&font.extended, len(font.extended)+wanted)
 	for page, high in pages {
 		if page == 0 do continue
 		block := &blocks[page - 1]
