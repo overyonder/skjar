@@ -33,22 +33,19 @@ gradient :: proc(
 	axis: headless.Axis = .Horizontal,
 ) {
 	if r.w <= 0 || r.h <= 0 do return
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {r.x, r.y, r.w, r.h},
-			uv = {
-				f32(int(axis == .Horizontal)),
-				f32(int(axis == .Vertical)),
-				0,
-				0,
-			},
-			color = gpu.pack_hex(first),
-			border_color = gpu.pack_hex(last),
-			flags = gpu.QUAD_FLAG_GRADIENT,
-			clip_index = headless.current_clip_idx(&ctx.frame),
+	next_quad(ctx)^ = {
+		rect = {r.x, r.y, r.w, r.h},
+		uv = {
+			f32(int(axis == .Horizontal)),
+			f32(int(axis == .Vertical)),
+			0,
+			0,
 		},
-	)
+		color = gpu.pack_hex(first),
+		border_color = gpu.pack_hex(last),
+		flags = gpu.QUAD_FLAG_GRADIENT,
+		clip_index = headless.current_clip_idx(&ctx.frame),
+	}
 }
 
 // Turns run clockwise from twelve o'clock. One instance per
@@ -61,23 +58,20 @@ arc :: proc(
 	if turns <= 0 || width <= 0 || radius <= 0 do return
 	ax, ay := math.sincos(start * math.TAU)
 	bx, by := math.sincos((start + min(turns, 1)) * math.TAU)
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {
-				x - radius,
-				y - radius,
-				2 * radius,
-				2 * radius,
-			},
-			uv = {ax, -ay, bx, -by},
-			color = gpu.pack_hex(ink),
-			corner_radius = min(width, radius),
-			border_width = turns >= 1 ? 2 : turns > 0.5 ? 1 : 0,
-			flags = gpu.QUAD_FLAG_ARC,
-			clip_index = headless.current_clip_idx(&ctx.frame),
+	next_quad(ctx)^ = {
+		rect = {
+			x - radius,
+			y - radius,
+			2 * radius,
+			2 * radius,
 		},
-	)
+		uv = {ax, -ay, bx, -by},
+		color = gpu.pack_hex(ink),
+		corner_radius = min(width, radius),
+		border_width = turns >= 1 ? 2 : turns > 0.5 ? 1 : 0,
+		flags = gpu.QUAD_FLAG_ARC,
+		clip_index = headless.current_clip_idx(&ctx.frame),
+	}
 }
 
 spinner :: proc(
@@ -199,22 +193,19 @@ area :: proc(
 		if a.x > b.x do a, b = b, a
 		w := b.x - a.x
 		if w <= 0 do continue
-		append(
-			&ctx.quads,
-			gpu.UI_Quad {
-				rect = {a.x, top, w, height},
-				uv = {
-					0,
-					1,
-					clamp((a.y - top) / height, 0, 1),
-					clamp((b.y - top) / height, 0, 1),
-				},
-				color = top_color,
-				border_color = bottom_color,
-				flags = gpu.QUAD_FLAG_GRADIENT,
-				clip_index = clip,
+		next_quad(ctx)^ = {
+			rect = {a.x, top, w, height},
+			uv = {
+				0,
+				1,
+				clamp((a.y - top) / height, 0, 1),
+				clamp((b.y - top) / height, 0, 1),
 			},
-		)
+			color = top_color,
+			border_color = bottom_color,
+			flags = gpu.QUAD_FLAG_GRADIENT,
+			clip_index = clip,
+		}
 	}
 }
 
@@ -269,22 +260,19 @@ plot :: proc(
 			for i in 1 ..< len(values) {
 				nx := r.x + f32(i) * dx
 				ny := bottom - (clamp(values[i], low, high) - low) * k
-				append(
-					&ctx.quads,
-					gpu.UI_Quad {
-						rect = {px, top, nx - px, height},
-						uv = {
-							0,
-							1,
-							clamp((py - top) / height, 0, 1),
-							clamp((ny - top) / height, 0, 1),
-						},
-						color = top_color,
-						border_color = bottom_color,
-						flags = gpu.QUAD_FLAG_GRADIENT,
-						clip_index = clip,
+				next_quad(ctx)^ = {
+					rect = {px, top, nx - px, height},
+					uv = {
+						0,
+						1,
+						clamp((py - top) / height, 0, 1),
+						clamp((ny - top) / height, 0, 1),
 					},
-				)
+					color = top_color,
+					border_color = bottom_color,
+					flags = gpu.QUAD_FLAG_GRADIENT,
+					clip_index = clip,
+				}
 				px, py = nx, ny
 			}
 		}
