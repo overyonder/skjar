@@ -14,6 +14,7 @@ Pump :: struct {
 	program, messages: rawptr,
 	thread:            w.DWORD,
 	reading, quit:     bool,
+	inside:            bool, // Windows is still in the middle of a message
 }
 
 pump: Pump
@@ -44,7 +45,10 @@ drain_messages :: proc() -> bool {
 // Called from a window's own procedure. Returns when the program next asks for
 // messages. A message that the program sent itself gives nothing up.
 yield_to_program :: proc() {
-	if pump.reading && w.GetCurrentThreadId() == pump.thread do SwitchToFiber(pump.program)
+	if !pump.reading || w.GetCurrentThreadId() != pump.thread do return
+	pump.inside = true
+	SwitchToFiber(pump.program)
+	pump.inside = false
 }
 
 @(private = "file")
