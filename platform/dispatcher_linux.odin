@@ -115,6 +115,7 @@ _set_title :: proc(win: ^Window) {
 
 _fix_size :: proc(win: ^Window) {
 	n := &win.native
+	win.frame.offered -= {.Maximize}
 	if d := n.x11.display; d != nil {
 		w, h := buffer_size(win)
 		hints := x.XSizeHints {
@@ -220,6 +221,7 @@ _set_visible :: proc(win: ^Window) {
 		)
 	} else {
 		if n.configured do return
+		n.shell_frame.size = {}
 		_set_title(win)
 		wl_send_string(
 			&n.wire,

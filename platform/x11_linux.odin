@@ -40,6 +40,7 @@ X11_Window :: struct {
 	transfer:             X11_Transfer,
 	preedit:              [dynamic]rune,
 	cursors:              [headless.Cursor]x.Cursor,
+	frame:                X11_Frame,
 }
 
 connect_x11 :: proc(win: ^Window) -> Window_Error {
@@ -146,6 +147,7 @@ open_x11 :: proc(
 		)
 	}
 	apply_x11_cursor(win)
+	open_x11_frame(win)
 	x.MapWindow(d, n.window)
 	// Flush the creation before the Vulkan loader sees this XID.
 	attr: x.XWindowAttributes
@@ -168,6 +170,10 @@ x11_cursor_shape :: proc(cursor: headless.Cursor) -> x.CursorShape {
 		return .XC_sb_h_double_arrow
 	case .Resize_NS:
 		return .XC_sb_v_double_arrow
+	case .Resize_NWSE:
+		return .XC_bottom_right_corner
+	case .Resize_NESW:
+		return .XC_bottom_left_corner
 	case .Move:
 		return .XC_fleur
 	case .Grab:
@@ -184,10 +190,11 @@ x11_cursor_shape :: proc(cursor: headless.Cursor) -> x.CursorShape {
 apply_x11_cursor :: proc(win: ^Window) {
 	n := &win.native.x11
 	if n.display == nil || n.window == 0 do return
-	cur := n.cursors[win.cursor]
+	shown := shown_cursor(win)
+	cur := n.cursors[shown]
 	if cur == 0 {
-		cur = x.CreateFontCursor(n.display, x11_cursor_shape(win.cursor))
-		n.cursors[win.cursor] = cur
+		cur = x.CreateFontCursor(n.display, x11_cursor_shape(shown))
+		n.cursors[shown] = cur
 	}
 	if cur != 0 {
 		x.DefineCursor(n.display, n.window, cur)
@@ -404,6 +411,7 @@ x11_event :: proc(win: ^Window, e: ^x.XEvent) {
 	     .SelectionRequest,
 	     .SelectionNotify,
 	     .PropertyNotify:
+		if e.type == .PropertyNotify do x11_frame_property(win, e.xproperty.atom)
 		x11_selection_event(win, e)
 	case .ClientMessage:
 		x11_drag(win, &e.xclient)
@@ -468,6 +476,7 @@ x11_pointer :: proc(
 		m.y >= 0 &&
 		m.x < i32(win.native.pixels.x) &&
 		m.y < i32(win.native.pixels.y)
+	if x11_frame_pointer(win, e) do return
 	if e.type != .ButtonPress && e.type != .ButtonRelease {
 		motion_event(win)
 		return

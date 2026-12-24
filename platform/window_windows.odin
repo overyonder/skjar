@@ -29,6 +29,7 @@ Native_Window :: struct {
 	notice:         Notice,
 	pads:           ^Gamepads,
 	call:           Window_Call,
+	tracking:       Tracking,
 }
 
 // Kept beside the window, so that no other program's message can name one.
@@ -185,6 +186,19 @@ window_proc :: proc "system" (
 	if win == nil do return w.DefWindowProcW(hwnd, msg, wp, lp)
 
 	input := win.input
+	if win.frame.on && !win.fullscreen {
+		switch msg {
+		case w.WM_NCCALCSIZE:
+			return own_frame_size(win, wp, lp)
+		case w.WM_NCHITTEST:
+			return own_frame_hit(win, wp, lp)
+		case WM_GETTITLEBARINFOEX:
+			title_bar_info(win, (^Title_Bar_Info)(uintptr(lp)))
+			return 0
+		case w.WM_NCMOUSEMOVE, w.WM_NCLBUTTONDOWN, w.WM_NCLBUTTONDBLCLK, w.WM_NCLBUTTONUP, w.WM_NCRBUTTONUP:
+			if own_frame_pointer(win, msg, wp, lp) do return 0
+		}
+	}
 	switch msg {
 	case w.WM_INPUT, w.WM_INPUT_DEVICE_CHANGE:
 		if win.native.pads != nil {
@@ -222,8 +236,22 @@ window_proc :: proc "system" (
 		win.needs_redraw = true
 	case w.WM_SIZE:
 		win.native.minimized = wp == w.SIZE_MINIMIZED
-		if !win.native.minimized do client_size(win)
+		if !win.native.minimized {
+			win.frame.maximized = wp == w.SIZE_MAXIMIZED
+			client_size(win)
+		}
+		// Draw this size before the edge moves on.
+		yield_to_program()
 		return 0
+	case w.WM_ENTERSIZEMOVE, w.WM_ENTERMENULOOP:
+		w.SetTimer(hwnd, LOOP_TIMER, w.USER_TIMER_MINIMUM, nil)
+	case w.WM_EXITSIZEMOVE, w.WM_EXITMENULOOP:
+		w.KillTimer(hwnd, LOOP_TIMER)
+	case w.WM_TIMER:
+		if wp == LOOP_TIMER {
+			yield_to_program()
+			return 0
+		}
 	case w.WM_DPICHANGED:
 		r := (^w.RECT)(uintptr(lp))
 		w.SetWindowPos(
@@ -257,15 +285,8 @@ window_proc :: proc "system" (
 		x := f32(i16(u16(lp))) / scale
 		y := f32(i16(u16(lp >> 16))) / scale
 		input.mouse_x, input.mouse_y = x, y
-		if !input.mouse_inside {
-			track := w.TRACKMOUSEEVENT {
-				cbSize    = size_of(w.TRACKMOUSEEVENT),
-				dwFlags   = w.TME_LEAVE,
-				hwndTrack = hwnd,
-			}
-			w.TrackMouseEvent(&track)
-			input.mouse_inside = true
-		}
+		track_pointer(win, .Content)
+		input.mouse_inside = true
 		ctrl := wp & w.MK_CONTROL != 0
 		switch msg {
 		case w.WM_LBUTTONDOWN:
@@ -297,8 +318,14 @@ window_proc :: proc "system" (
 			w.SetCursor(win_cursor_handle(win.cursor))
 			return 1
 		}
-	case w.WM_MOUSELEAVE:
-		if input != nil do input.mouse_inside = false
+	case w.WM_MOUSELEAVE, w.WM_NCMOUSELEAVE:
+		// Crossing between the bar and the content isn't leaving.
+		if win.native.tracking != (msg == w.WM_MOUSELEAVE ? Tracking.Content : .Frame) do break
+		win.native.tracking = .None
+		if input != nil {
+			input.mouse_inside = false
+			if msg == w.WM_NCMOUSELEAVE do input.mouse_down = false
+		}
 		win.needs_redraw = true
 	case w.WM_CAPTURECHANGED:
 		if input != nil && input.mouse_down do button_event(win, .Left, false, false)
@@ -377,7 +404,9 @@ _open_window :: proc(
 	win: ^Window,
 	title, app_id: cstring,
 	width, height: u32,
+	own_frame: bool,
 ) -> Window_Error {
+	win.frame = {on = own_frame, offered = {.Minimize, .Maximize, .Close}}
 	w.SetProcessDpiAwarenessContext(
 		w.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 	)
@@ -430,7 +459,7 @@ _open_window :: proc(
 			right  = i32(width * dpi / 96),
 			bottom = i32(height * dpi / 96),
 		}
-		w.AdjustWindowRectExForDpi(&frame, style, false, 0, dpi)
+		outer_rect(win, &frame, style)
 		area := work.rcWork
 		cx := min(
 			frame.right - frame.left,
@@ -501,14 +530,6 @@ dispatch_messages :: proc(
 		MWMO_INPUTAVAILABLE :: 4
 		if MsgWaitForMultipleObjectsEx(0, nil, u32(timeout_ms), w.QS_ALLINPUT, MWMO_INPUTAVAILABLE) == w.WAIT_FAILED do return false
 	}
-	msg: w.MSG
-	for w.PeekMessageW(&msg, nil, 0, 0, w.PM_REMOVE) {
-		if msg.message == w.WM_QUIT {
-			for win in windows do win.should_close = true
-			break
-		}
-		w.TranslateMessage(&msg)
-		w.DispatchMessageW(&msg)
-	}
+	if drain_messages() do for win in windows do win.should_close = true
 	return true
 }

@@ -61,7 +61,7 @@ window :: proc(
 	title := options.title if options.title != nil else id
 	size := options.size
 	if size == {} do size = {800, 600}
-	if !open_native(&w.native, title, id, size.x, size.y) do return nil, false
+	if !open_native(&w.native, title, id, size.x, size.y, options.own_frame) do return nil, false
 	defer if !ok do platform.close_window(&w.native)
 	w.native.owner = w
 	platform.bind_input(&w.native, &w.input)

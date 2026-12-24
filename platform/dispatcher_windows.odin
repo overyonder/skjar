@@ -51,6 +51,10 @@ win_cursor_handle :: proc(cursor: headless.Cursor) -> w.HCURSOR {
 		id = w.IDC_SIZEWE
 	case .Resize_NS:
 		id = w.IDC_SIZENS
+	case .Resize_NWSE:
+		id = w.IDC_SIZENWSE
+	case .Resize_NESW:
+		id = w.IDC_SIZENESW
 	case .Move:
 		id = w.IDC_SIZEALL
 	case .Grab, .Grabbing:
@@ -82,13 +86,8 @@ _fix_size :: proc(win: ^Window) {
 	if !w.GetClientRect(hwnd, &rect) do return
 	style &~= w.LONG_PTR(w.WS_THICKFRAME | w.WS_MAXIMIZEBOX)
 	w.SetWindowLongPtrW(hwnd, w.GWL_STYLE, style)
-	w.AdjustWindowRectExForDpi(
-		&rect,
-		u32(style),
-		false,
-		0,
-		w.GetDpiForWindow(hwnd),
-	)
+	win.frame.offered -= {.Maximize}
+	outer_rect(win, &rect, u32(style))
 	w.SetWindowPos(
 		hwnd,
 		nil,

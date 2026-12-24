@@ -119,6 +119,7 @@ mac_fullscreen :: proc "c" (
 	if w == nil do return
 	context = w.native.ctx
 	w.fullscreen = .FullScreen in w.native.window->styleMask()
+	if w.frame.on do w.frame.inset = w.fullscreen ? 0 : MAC_BUTTONS
 	geometry(w)
 }
 
@@ -148,6 +149,10 @@ mac_close :: proc "c" (
 mac_yes :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> bool {return(
 		true \
 	)}
+
+// Otherwise AppKit takes every press where its title bar would be.
+@(private)
+mac_no :: proc "c" (_: ObjC.id, _: ObjC.SEL) -> bool {return false}
 
 // Deliver the click that activates a second window. The desktop
 // dispatcher has the destination even before it becomes key.
@@ -185,6 +190,7 @@ view_class :: proc() -> ObjC.Class {
 		0,
 	)
 	view_method(cls, "isFlipped", auto_cast mac_yes, "B@:")
+	view_method(cls, "mouseDownCanMoveWindow", auto_cast mac_no, "B@:")
 	view_method(
 		cls,
 		"acceptsFirstMouse:",
@@ -256,6 +262,7 @@ _open_window :: proc(
 	win: ^Window,
 	title, app_id: cstring,
 	width, height: u32,
+	own_frame: bool,
 ) -> Window_Error {
 	NS.scoped_autoreleasepool()
 	app := appkit()
@@ -265,19 +272,26 @@ _open_window :: proc(
 		height       = height,
 		scale        = SCALE_UNIT,
 		needs_redraw = true,
+		frame        = {on = own_frame, inset = own_frame ? MAC_BUTTONS : 0},
 	}
 	n := &win.native
 	n.ctx = context
 	frame := NS.Rect {
 		size = {f64(width), f64(height)},
 	}
+	style := NS.WindowStyleMask{.Titled, .Closable, .Resizable, .Miniaturizable}
+	if own_frame do style += {.FullSizeContentView}
 	n.window = NS.Window.alloc()->initWithContentRect(
 		frame,
-		{.Titled, .Closable, .Resizable, .Miniaturizable},
+		style,
 		.Buffered,
 		false,
 	)
 	if n.window == nil do return .Surface_Failed
+	if own_frame {
+		n.window->setTitlebarAppearsTransparent(true)
+		n.window->setTitleVisibility(.Hidden)
+	}
 	n.window->setReleasedWhenClosed(false)
 	n.view = (^NS.View)(
 		ObjC.class_createInstance(

@@ -16,6 +16,8 @@ Cursor :: enum u8 {
 	Text,
 	Resize_EW,
 	Resize_NS,
+	Resize_NWSE,
+	Resize_NESW,
 	Move,
 	Grab,
 	Grabbing,
@@ -45,6 +47,11 @@ Frame :: struct {
 	directions:                ^Directions,
 	candidates:                [dynamic]Candidate,
 	surfaces:                  [dynamic]Surface,
+
+	// The height of the bar at the top of the window, and everything in it that
+	// answers the pointer. The rest of the bar moves the window.
+	bar:                       f32,
+	bar_controls:              [dynamic]Rect,
 
 	// Only controls with an explicit ID join the tab order.
 	focus, activated:          u64,
@@ -95,6 +102,7 @@ begin_frame :: proc(
 	}
 	clear(&ctx.clips)
 	clear(&ctx.clip_stack)
+	clear(&ctx.bar_controls)
 	append(&ctx.clips, Rect{w = ctx.width, h = ctx.height})
 	navigate(ctx)
 }
@@ -112,6 +120,7 @@ destroy_frame :: proc(ctx: ^Frame) {
 	delete(ctx.tab_order)
 	delete(ctx.candidates)
 	delete(ctx.surfaces)
+	delete(ctx.bar_controls)
 	ctx^ = {}
 }
 
@@ -169,6 +178,19 @@ hit_rect :: proc(
 	hovered: bool,
 	clicked: bool,
 ) {
+	// A pane that starts in the bar and goes on well below it is no control.
+	return over_rect(ctx, x, y, w, h, h <= 2 * ctx.bar)
+}
+
+@(private = "file")
+over_rect :: proc(
+	ctx: ^Frame,
+	x, y, w, h: f32,
+	control: bool,
+) -> (
+	hovered: bool,
+	clicked: bool,
+) {
 	inp := ctx.input
 	if inp == nil {
 		return false, false
@@ -176,6 +198,7 @@ hit_rect :: proc(
 	c := ctx.clips[current_clip_idx(ctx)]
 	l, t := max(c.x, x), max(c.y, y)
 	r, b := min(c.x + c.w, x + w), min(c.y + c.h, y + h)
+	if control && t < ctx.bar && l < r && t < b do append(&ctx.bar_controls, Rect{l, t, r - l, b - t})
 	hovered =
 		inp.mouse_inside &&
 		inp.mouse_x >= l &&
@@ -254,7 +277,7 @@ pressable :: proc(
 ) -> (
 	state: Interaction,
 ) {
-	state.hovered, state.pressed = hit_rect(ctx, x, y, w, h)
+	state.hovered, state.pressed = over_rect(ctx, x, y, w, h, true)
 	if !enabled {
 		state.pressed = false
 		return
