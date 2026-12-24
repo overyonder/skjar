@@ -109,14 +109,8 @@ map_marquee :: proc(frame: ^Marquee_Frame) -> bool {
 	return true
 }
 
-// Wire operations stay on the window thread.
 @(private)
-open_layer :: proc(
-	win: ^Window,
-	t: Marquee_Target,
-	key: u64,
-) -> bool {
-	n := &win.native
+bind_layer_shell :: proc(n: ^Native_Window) -> bool {
 	m, w := &n.marquee, &n.wire
 	if m.shell == 0 {
 		m.shell = wl_alloc_id(w)
@@ -126,6 +120,19 @@ open_layer :: proc(
 		m.shm = wl_alloc_id(w)
 		if !wl_send_bind(w, n.registry_id, m.shm_name, "wl_shm", 1, m.shm) do return false
 	}
+	return true
+}
+
+// Wire operations stay on the window thread.
+@(private)
+open_layer :: proc(
+	win: ^Window,
+	t: Marquee_Target,
+	key: u64,
+) -> bool {
+	n := &win.native
+	m, w := &n.marquee, &n.wire
+	if !bind_layer_shell(n) do return false
 	l := &m.layer
 	l.output, l.key = t.id, key
 	l.surface, l.role, l.viewport =

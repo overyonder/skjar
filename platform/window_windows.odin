@@ -26,6 +26,7 @@ Native_Window :: struct {
 	minimized:      bool,
 	outputs:        [dynamic]Display,
 	marquee:        Marquee_Output,
+	notice:         Notice,
 	pads:           ^Gamepads,
 	call:           Window_Call,
 }
@@ -460,6 +461,7 @@ _open_window :: proc(
 
 _close_window :: proc(win: ^Window) {
 	stop_marquee(win)
+	hide_notice(win)
 	release_marquee(&win.native)
 	delete(win.native.outputs)
 	if win.native.hwnd != nil do w.DestroyWindow(win.native.hwnd)
