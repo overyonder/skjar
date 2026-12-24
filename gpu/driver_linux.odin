@@ -35,15 +35,6 @@ DRIVER_OF := [?]struct {kernel, library: string} {
 
 // The drivers for the cards in this computer, the fastest card's first
 find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
-	count := 0
-	temp := context.temp_allocator
-	list := os.get_env("VK_DRIVER_FILES", temp)
-	if list == "" do list = os.get_env("VK_ICD_FILENAMES", temp)
-	if list != "" {
-		for path in strings.split_iterator(&list, ":") do add_driver(path, "", found, &count)
-		return order_drivers(found[:count])
-	}
-
 	wanted: [MOST_DRIVERS]string
 	cards := 0
 	for minor in 128 ..< 128 + MOST_DRIVERS {
@@ -60,6 +51,19 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 			break
 		}
 	}
+
+	count := 0
+	temp := context.temp_allocator
+	list := os.get_env("VK_DRIVER_FILES", temp)
+	if list == "" do list = os.get_env("VK_ICD_FILENAMES", temp)
+	if list != "" {
+		// Files, whatever card they are for, or folders
+		for path in strings.split_iterator(&list, ":") {
+			if os.is_directory(path) do add_folder(path, wanted[:cards], found, &count)
+			else do add_driver(path, "", found, &count)
+		}
+		return order_drivers(found[:count])
+	}
 	if cards == 0 do return nil
 
 	home := os.get_env("HOME", temp)
@@ -75,15 +79,17 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 		"/usr/local/share",
 		"/usr/share",
 	}
-	for place in places {
-		folder := fmt.tprintf("%s/vulkan/icd.d", place)
-		files, problem := os.read_all_directory_by_path(folder, temp)
-		if problem != nil do continue
-		for file in files do if strings.has_suffix(file.name, ".json") {
-			for card in wanted[:cards] do add_driver(file.fullpath, card, found, &count)
-		}
-	}
+	for place in places do add_folder(fmt.tprintf("%s/vulkan/icd.d", place), wanted[:cards], found, &count)
 	return order_drivers(found[:count])
+}
+
+@(private = "file")
+add_folder :: proc(folder: string, cards: []string, found: ^[MOST_DRIVERS]string, count: ^int) {
+	files, problem := os.read_all_directory_by_path(folder, context.temp_allocator)
+	if problem != nil do return
+	for file in files do if strings.has_suffix(file.name, ".json") {
+		for card in cards do add_driver(file.fullpath, card, found, count)
+	}
 }
 
 // Take the library from a driver's file, if its name says that it's for this
