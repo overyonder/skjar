@@ -183,6 +183,8 @@ _minimize :: proc(win: ^Window) {
 _set_maximized :: proc(win: ^Window, on: bool) {
 	n := &win.native
 	if n.x11.open {
+		n.x11.maximize = on
+		if !n.mapped do return
 		a := &n.x11.frame.atoms
 		tell_window_manager(&n.x11, a[.State], {u32(on), a[.Vertical], a[.Horizontal], 1, 0})
 		return

@@ -2,6 +2,7 @@
 #+private
 package gpu
 
+import "../platform"
 import "core:fmt"
 import vk "vendor:vulkan"
 
@@ -224,6 +225,7 @@ present_slot :: proc(r: ^Renderer, index: u32) -> Frame_Status {
 	when ODIN_OS == .Linux {
 		if r.surface == 0 do return r.shared.on ? present_shared(r, index) : present_dmabuf(r, index)
 	}
+	platform.show_first_picture(r.win)
 	// Presentation can outlive a frame fence. Reuse the signal semaphore
 	// only when the same image comes back.
 	i := index
