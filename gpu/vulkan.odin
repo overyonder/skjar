@@ -113,14 +113,11 @@ init_renderer :: proc(
 	atlas_pixels: []u8,
 ) -> bool {
 	if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
-	// This Wayland desktop takes GPU buffers, but the only driver able to draw
-	// here is software, which has none to give. That is every computer whose GPU
-	// is too old for Vulkan 1.3.
+	library := platform.VULKAN_SOFTWARE_LIB
 	when ODIN_OS == .Linux {
-		if platform.use_xwayland(win) do return start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels)
+		library = beside_program(library)
 	}
-	return platform.VULKAN_SOFTWARE_LIB != "" &&
-	       start_renderer(r, win, platform.VULKAN_SOFTWARE_LIB, atlas_w, atlas_pixels)
+	return start_renderer(r, win, library, atlas_w, atlas_pixels)
 }
 
 @(private = "file")
@@ -296,6 +293,9 @@ renderer_device_name :: proc(r: ^Renderer) -> string {
 presentation_name :: proc(r: ^Renderer) -> string {
 	when ODIN_OS == .Windows do return "Win32 swapchain"
 	if r.surface != 0 do return "X11 swapchain"
+	when ODIN_OS == .Linux {
+		if r.shared.on do return "Wayland shared memory"
+	}
 	return(
 		"Wayland DMA-BUF with explicit sync" if r.explicit_sync else "Wayland DMA-BUF" \
 	)
@@ -541,6 +541,9 @@ draw_frame :: proc(
 		)
 	}
 
+	when ODIN_OS == .Linux {
+		if r.shared.on do find_changes(r, quads, clips, screen)
+	}
 	cmd := r.cmd_buffers[fi]
 	if res := r.fn.ResetCommandBuffer(cmd, {});
 	   res != .SUCCESS {
@@ -574,6 +577,9 @@ draw_frame :: proc(
 		pCommandBufferInfos      = &cmd_info,
 		signalSemaphoreInfoCount = 1,
 		pSignalSemaphoreInfos    = &signal_info,
+	}
+	when ODIN_OS == .Linux {
+		if r.shared.on do submit_info.signalSemaphoreInfoCount = 0
 	}
 	wait_info: vk.SemaphoreSubmitInfo
 	if r.surface != 0 {
@@ -828,6 +834,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 	best_gfx := u32(0)
 	best_foreign := false
 	best_explicit := false
+	best_plain := false
 	best_props: vk.PhysicalDeviceProperties
 
 	for dev in devs {
@@ -838,7 +845,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 			continue
 		}
 
-		has_foreign, can_explicit := false, false
+		has_foreign, can_explicit, plain := false, false, false
 		if r.surface != 0 {
 			if !supports_swapchain(r, dev) do continue
 		} else {
@@ -846,8 +853,9 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 				supported: bool
 				supported, has_foreign =
 					check_dmabuf_extensions(r, dev)
-				if !supported do continue
+				plain = !supported || r.win.native.dmabuf_id == 0
 				can_explicit =
+					!plain &&
 					r.drm_fd >= 0 &&
 					platform.window_has_explicit_sync(r.win)
 			}
@@ -893,6 +901,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 			best_gfx = gfx
 			best_foreign = has_foreign
 			best_explicit = can_explicit
+			best_plain = plain
 			best_props = props
 		}
 	}
@@ -908,6 +917,8 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 	r.graphics_family = best_gfx
 	when ODIN_OS == .Linux {
 		r.has_foreign_queue = best_foreign
+		r.shared.on = best_plain
+		r.shared.can_import = r.surface == 0 && has_extension(r, best_dev, vk.EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)
 		r.foreign_queue_family =
 			QUEUE_FAMILY_FOREIGN if best_foreign else vk.QUEUE_FAMILY_EXTERNAL
 	}
@@ -967,21 +978,28 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 			pQueuePriorities = &prio,
 		}
 
-	dev_exts: [5]cstring
+	dev_exts: [6]cstring
 	ext_count: u32
 	if r.surface != 0 {
 		dev_exts[0], ext_count =
 			vk.KHR_SWAPCHAIN_EXTENSION_NAME, 1
 	} else {
 		when ODIN_OS == .Linux {
-			dev_exts = {
-				vk.KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
-				vk.EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
-				vk.EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
-				vk.KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
-				vk.EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
+			if !r.shared.on {
+				dev_exts = {
+					vk.KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+					vk.EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+					vk.EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
+					vk.KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+					vk.EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
+					"",
+				}
+				ext_count = u32(5 if r.has_foreign_queue else 4)
 			}
-			ext_count = u32(5 if r.has_foreign_queue else 4)
+			if r.shared.can_import {
+				dev_exts[ext_count] = vk.EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME
+				ext_count += 1
+			}
 		}
 	}
 
@@ -1805,6 +1823,18 @@ record_ui_commands :: proc(
 		image               = slot.image,
 		subresourceRange    = color_range,
 	}
+	area := vk.Rect2D {
+		extent = r.extent,
+	}
+	when ODIN_OS == .Linux {
+		if r.shared.on {
+			to_color.srcStageMask = {.COPY}
+			if r.shared.kept do to_color.oldLayout = .TRANSFER_SRC_OPTIMAL
+			r.shared.kept = true
+			c := r.shared.changed
+			area = {{c.x0, c.y0}, {u32(c.x1 - c.x0), u32(c.y1 - c.y0)}}
+		}
+	}
 	dep_to_color := vk.DependencyInfo {
 		sType                   = .DEPENDENCY_INFO,
 		imageMemoryBarrierCount = 1,
@@ -1824,10 +1854,7 @@ record_ui_commands :: proc(
 	}
 	render_info := vk.RenderingInfo {
 		sType = .RENDERING_INFO,
-		renderArea = vk.Rect2D {
-			offset = {0, 0},
-			extent = r.extent,
-		},
+		renderArea = area,
 		layerCount = 1,
 		colorAttachmentCount = 1,
 		pColorAttachments = &color_att,
@@ -1843,12 +1870,8 @@ record_ui_commands :: proc(
 		minDepth = 0.0,
 		maxDepth = 1.0,
 	}
-	scissor := vk.Rect2D {
-		offset = {0, 0},
-		extent = r.extent,
-	}
 	r.fn.CmdSetViewport(cmd, 0, 1, &viewport)
-	r.fn.CmdSetScissor(cmd, 0, 1, &scissor)
+	r.fn.CmdSetScissor(cmd, 0, 1, &area)
 
 	if quad_count > 0 {
 		dset := r.desc_sets[frame_idx]
@@ -1881,6 +1904,12 @@ record_ui_commands :: proc(
 
 	r.fn.CmdEndRendering(cmd)
 
+	when ODIN_OS == .Linux {
+		if r.shared.on {
+			record_shared_copy(r, cmd, slot_idx)
+			return end_commands(r, cmd)
+		}
+	}
 	to_present := vk.ImageMemoryBarrier2 {
 		sType               = .IMAGE_MEMORY_BARRIER_2,
 		srcStageMask        = {.COLOR_ATTACHMENT_OUTPUT},
@@ -1908,7 +1937,11 @@ record_ui_commands :: proc(
 		pImageMemoryBarriers    = &to_present,
 	}
 	r.fn.CmdPipelineBarrier2(cmd, &dep_to_present)
+	return end_commands(r, cmd)
+}
 
+@(private = "file")
+end_commands :: proc(r: ^Renderer, cmd: vk.CommandBuffer) -> bool {
 	if res := r.fn.EndCommandBuffer(cmd); res != .SUCCESS {
 		fmt.eprintf("vulkan: EndCommandBuffer: %v\n", res)
 		return false

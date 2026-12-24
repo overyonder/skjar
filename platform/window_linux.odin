@@ -22,7 +22,7 @@ import "keys"
 // ==============================================================
 
 _VULKAN_LOADER_LIB   :: "libvulkan.so.1"
-_VULKAN_SOFTWARE_LIB :: "" // Mesa’s software driver uses the same loader
+_VULKAN_SOFTWARE_LIB :: "libvk_swiftshader.so" // Ship SwiftShader beside the program
 
 MAX_DMABUF_MODIFIERS :: 64
 MAX_TRACKED_BUFFERS  :: 16
@@ -99,17 +99,9 @@ connect_display :: proc(win: ^Window) -> Window_Error {
 	// A Wayland session often advertises both. An explicit X11
 	// display takes precedence over probing a default Wayland socket.
 	if wl_disp != "" || !has_x11 {
-		opened := Window{width = win.width, height = win.height, scale = win.scale}
 		issue := connect_wayland(win, wl_disp)
 		if !has_x11 || issue != .None && win.native.wire.sock >= 0 do return issue
-		if issue == .None {
-			if win.native.dmabuf_id != 0 do return .None
-			// This compositor cannot take GPU buffers, as on some software
-			// rendered desktops. Xwayland still presents through Vulkan.
-			_close_window(win)
-			win^ = opened
-			win.native.wire.sock = linux.Fd(-1)
-		}
+		if issue == .None do return .None
 	}
 	return connect_x11(win)
 }
@@ -620,16 +612,18 @@ _create_dmabuf_buffer :: proc(
 		return 0, false
 	}
 
-	for &b in n.buffers {
-		if b.id == 0 {
-			b = Buffer_Track {
-				id       = buf_id,
-				released = true,
-			}
-			break
-		}
-	}
+	track_buffer(n, buf_id)
 	return buf_id, true
+}
+
+track_buffer :: proc(n: ^Native_Window, id: u32) {
+	for &b in n.buffers do if b.id == 0 {
+		b = {
+			id       = id,
+			released = true,
+		}
+		break
+	}
 }
 
 _destroy_dmabuf_buffer :: proc(win: ^Window, buf_id: u32) {
@@ -708,6 +702,7 @@ _present_dmabuf :: proc(
 	acquire_pt: u64,
 	release_tl: u32,
 	release_pt: u64,
+	changed: [4]u32,
 ) -> bool {
 	n := &win.native
 	w := &n.wire
@@ -730,6 +725,7 @@ _present_dmabuf :: proc(
 	dmg_args := [4]u32{0, 0, width, height}
 	if n.compositor_ver >= 4 {
 		dmg_op = WL_SURFACE_REQ_DAMAGE_BUFFER
+		if changed != {} do dmg_args = changed
 	} else {
 		dmg_args[2], dmg_args[3] = win.width, win.height
 	}

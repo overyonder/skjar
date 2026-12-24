@@ -3,6 +3,7 @@ package gpu
 import "../platform"
 import "core:c"
 import "core:fmt"
+import "core:os"
 import "core:sys/linux"
 import vk "vendor:vulkan"
 
@@ -136,6 +137,7 @@ Present_State :: struct {
 	foreign_queue_family: u32,
 	ring_cursor:          u32,
 	has_foreign_queue:    bool,
+	shared:               Shared_State,
 }
 
 @(private)
@@ -144,6 +146,13 @@ reset_present :: proc(r: ^Renderer) {
 	for &slot in r.buffers {
 		slot.dmabuf_fd = -1
 	}
+}
+
+// Windows looks there by itself.
+@(private)
+beside_program :: proc(library: string) -> string {
+	folder, _ := os.get_executable_directory(context.temp_allocator)
+	return fmt.tprintf("%s/%s", folder, library)
 }
 
 @(private)
