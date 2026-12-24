@@ -18,14 +18,15 @@ Picture_Copy :: struct {
 @(private)
 Image_Stream :: struct {
 	width:                          u32,
-	font, pictures, cache:          ^MTL.Texture,
+	font, pictures, cache, blocks:  ^MTL.Texture,
 	cache_ready:                    bool,
 	cache_quad_bufs:                [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer,
 	glyph_sampler, picture_sampler: ^MTL.SamplerState,
 	stage:                          ^MTL.Buffer,
 	buffers:                        [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer,
 	regions:                        [64]Picture_Copy,
-	count, bytes:                   int,
+	block_regions:                  [256]Picture_Copy,
+	count, block_count, bytes:      int,
 }
 
 @(private)
@@ -92,6 +93,7 @@ destroy_images :: proc(r: ^Renderer) {
 	release(s.font)
 	release(s.pictures)
 	release(s.cache)
+	release(s.blocks)
 	release(s.glyph_sampler)
 	release(s.picture_sampler)
 	release(s.stage)
@@ -150,18 +152,7 @@ queue_picture :: proc(
 		s.pictures = r.device->newTextureWithDescriptor(desc)
 		if s.pictures == nil do return false
 	}
-	if s.stage == nil {
-		s.stage = r.device->newBufferWithLength(
-			PICTURE_BUDGET,
-			{.CPUCacheModeWriteCombined},
-		)
-		if s.stage == nil do return false
-	}
-	mem.copy(
-		mem.ptr_offset((^u8)(s.stage->contents()), s.bytes),
-		raw_data(pixels),
-		len(pixels),
-	)
+	if !stage_picture(r, pixels) do return false
 	s.regions[s.count] = {
 			offset = NS.UInteger(s.bytes),
 			origin = {NS.UInteger(x), NS.UInteger(y), 0},
@@ -169,6 +160,40 @@ queue_picture :: proc(
 		}
 	s.count += 1
 	s.bytes += len(pixels)
+	return true
+}
+
+@(private = "file")
+stage_picture :: proc(r: ^Renderer, bytes: []u8) -> bool {
+	s := &r.stream
+	if s.stage == nil {
+		s.stage = r.device->newBufferWithLength(PICTURE_BUDGET, {.CPUCacheModeWriteCombined})
+		if s.stage == nil do return false
+	}
+	mem.copy(mem.ptr_offset((^u8)(s.stage->contents()), s.bytes), raw_data(bytes), len(bytes))
+	return true
+}
+
+queue_blocks :: proc(r: ^Renderer, blocks: []u8, x, y, w, h: int) -> bool {
+	s := &r.stream
+	if !blocks_fit(r, x, y, w, h) || len(blocks) != block_bytes(w, h) do return false
+	if s.blocks == nil {
+		NS.scoped_autoreleasepool()
+		desc := MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(.BC7_RGBAUnorm_sRGB, BLOCK_SIDE, BLOCK_SIDE, false)
+		desc->setStorageMode(.Private)
+		desc->setUsage({.ShaderRead})
+		s.blocks = r.device->newTextureWithDescriptor(desc)
+		if s.blocks == nil do return false
+	}
+	s.bytes = (s.bytes+15) &~ int(15)
+	if !stage_picture(r, blocks) do return false
+	s.block_regions[s.block_count] = {
+		offset = NS.UInteger(s.bytes),
+		origin = {NS.UInteger(x), NS.UInteger(y), 0},
+		size   = {NS.UInteger((w+3)&~int(3)), NS.UInteger((h+3)&~int(3)), 1},
+	}
+	s.block_count += 1
+	s.bytes += len(blocks)
 	return true
 }
 
@@ -180,7 +205,7 @@ record_images :: proc(
 	cmd: ^MTL.CommandBuffer,
 	slot: u32,
 ) -> bool {
-	if s.count == 0 do return true
+	if s.bytes == 0 do return true
 	blit := cmd->blitCommandEncoder()
 	if blit == nil do return false
 	for &part in s.regions[:s.count] {
@@ -196,8 +221,12 @@ record_images :: proc(
 			part.origin,
 		)
 	}
+	// A row of blocks is four pixels high, at four bytes a pixel of its width.
+	for &part in s.block_regions[:s.block_count] {
+		blit->copyFromBuffer(s.stage, part.offset, part.size.width * 4, 0, part.size, s.blocks, 0, 0, part.origin)
+	}
 	blit->endEncoding()
 	s.stage, s.buffers[slot] = s.buffers[slot], s.stage
-	s.count, s.bytes = 0, 0
+	s.count, s.block_count, s.bytes = 0, 0, 0
 	return true
 }

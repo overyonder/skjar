@@ -16,6 +16,8 @@ QUAD_FLAG_STROKE   :: QUAD_FLAG_ROTATE | u32(256)
 PICTURE_SIDE    :: 4096
 PICTURE_BUDGET  :: 12 * 1024 * 1024
 QUAD_FLAG_RGBA  :: u32(4)
+BLOCK_SIDE      :: 4096
+QUAD_FLAG_BLOCKS :: u32(1024) // With QUAD_FLAG_RGBA, sample the BC7 texture
 CACHE_SIDE      :: 4096
 QUAD_FLAG_CACHE :: u32(512)
 
@@ -103,6 +105,27 @@ queue_font :: proc(
 picture_room :: proc(r: ^Renderer) -> int {
 	if r.stream.count == len(r.stream.regions) do return 0
 	return PICTURE_BUDGET - r.stream.bytes
+}
+
+// BC7 keeps sixteen pixels in sixteen bytes, so a picture that was compressed
+// once goes from the disk to the graphics card unchanged. Its place must begin
+// on a whole block. False means that this frame has no room for it left.
+blocks_fit :: proc(r: ^Renderer, x, y, w, h: int) -> bool {
+	s := &r.stream
+	if !r.has_blocks || s.block_count == len(s.block_regions) || x&3 != 0 || y&3 != 0 ||
+	   x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > BLOCK_SIDE || y+h > BLOCK_SIDE ||
+	   (s.bytes+15)&~int(15) + block_bytes(w, h) > PICTURE_BUDGET {
+		return false
+	}
+	for &region in s.block_regions[:s.block_count] {
+		left, top, width, height := picture_bounds(&region)
+		if x < left+width && y < top+height && left < x+w && top < y+h do return false
+	}
+	return true
+}
+
+block_bytes :: #force_inline proc "contextless" (w, h: int) -> int {
+	return (w+3)/4 * ((h+3)/4) * 16
 }
 
 // A pending frame can survive a redraw or surface resize. Don't let two

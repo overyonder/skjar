@@ -25,6 +25,7 @@ Font_Upload :: struct {
 Image_Stream :: struct {
 	width:           u32,
 	font, pictures:  Sampled_Image,
+	blocks:          Sampled_Image,
 	cache:           Sampled_Image,
 	cache_ready:     bool,
 	cache_quad_bufs: [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
@@ -36,8 +37,11 @@ Image_Stream :: struct {
 	buffers:         [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
 	stage:           Host_Buffer,
 	regions:         [64]vk.BufferImageCopy,
+	block_regions:   [256]vk.BufferImageCopy,
 	count, bytes:    int,
+	block_count:     int,
 	initialized:     bool,
+	blocks_written:  bool,
 }
 
 @(private = "file")
@@ -185,6 +189,7 @@ destroy_images :: proc(r: ^Renderer) {
 	s := &r.stream
 	destroy_image(r, &s.font)
 	destroy_image(r, &s.pictures)
+	destroy_image(r, &s.blocks)
 	destroy_image(r, &s.cache)
 	destroy_upload(r, &s.next)
 	for &retired, i in s.retired {
@@ -272,22 +277,7 @@ queue_picture :: proc(
 		if !create_image(r, &s.pictures, PICTURE_SIDE, PICTURE_SIDE, .R8G8B8A8_SRGB) do return false
 		s.refresh = true
 	}
-	if s.stage.buffer == 0 {
-		if !create_host_buffer(
-			r,
-			PICTURE_BUDGET,
-			{.TRANSFER_SRC},
-			&s.stage,
-		) {
-			destroy_host_buffer(r, &s.stage)
-			return false
-		}
-	}
-	mem.copy(
-		mem.ptr_offset((^u8)(s.stage.mapped), s.bytes),
-		raw_data(pixels),
-		len(pixels),
-	)
+	if !stage_picture(r, pixels) do return false
 	s.regions[s.count] = {
 		bufferOffset = vk.DeviceSize(s.bytes),
 		imageSubresource = {
@@ -299,6 +289,37 @@ queue_picture :: proc(
 	}
 	s.count += 1
 	s.bytes += len(pixels)
+	return true
+}
+
+@(private = "file")
+stage_picture :: proc(r: ^Renderer, bytes: []u8) -> bool {
+	s := &r.stream
+	if s.stage.buffer == 0 && !create_host_buffer(r, PICTURE_BUDGET, {.TRANSFER_SRC}, &s.stage) {
+		destroy_host_buffer(r, &s.stage)
+		return false
+	}
+	mem.copy(mem.ptr_offset((^u8)(s.stage.mapped), s.bytes), raw_data(bytes), len(bytes))
+	return true
+}
+
+queue_blocks :: proc(r: ^Renderer, blocks: []u8, x, y, w, h: int) -> bool {
+	s := &r.stream
+	if !blocks_fit(r, x, y, w, h) || len(blocks) != block_bytes(w, h) do return false
+	if s.blocks.image == 0 {
+		if !create_image(r, &s.blocks, BLOCK_SIDE, BLOCK_SIDE, .BC7_SRGB_BLOCK) do return false
+		s.refresh = true
+	}
+	s.bytes = (s.bytes+15) &~ int(15)
+	if !stage_picture(r, blocks) do return false
+	s.block_regions[s.block_count] = {
+		bufferOffset = vk.DeviceSize(s.bytes),
+		imageSubresource = {aspectMask = {.COLOR}, layerCount = 1},
+		imageOffset = {i32(x), i32(y), 0},
+		imageExtent = {u32(w+3)&~u32(3), u32(h+3)&~u32(3), 1},
+	}
+	s.block_count += 1
+	s.bytes += len(blocks)
 	return true
 }
 
@@ -399,9 +420,15 @@ record_images :: proc(
 			s.regions[:s.count],
 			!s.initialized,
 		)
-		s.stage, s.buffers[i] = s.buffers[i], s.stage
 		s.initialized = true
-		s.count, s.bytes = 0, 0
+	}
+	if s.block_count > 0 {
+		copy_pixels(r, cmd, s.blocks.image, s.stage.buffer, s.block_regions[:s.block_count], !s.blocks_written)
+		s.blocks_written = true
+	}
+	if s.bytes > 0 {
+		s.stage, s.buffers[i] = s.buffers[i], s.stage
+		s.count, s.block_count, s.bytes = 0, 0, 0
 	}
 	if s.refresh[i] {
 		write_ui_descriptors(r, i)
