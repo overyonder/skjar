@@ -68,7 +68,7 @@ Context :: struct {
 	density:            [2]f32, // device pixels per unit
 	pixel:              [2]f32, // logical size of one pixel
 	window_buttons:     [platform.Window_Button]headless.Rect,
-	window_press:       u64, // The window's own button that is held down
+	window_press:       Maybe(platform.Window_Button), // The window's own button that is held down
 }
 
 // Upload each sheet once. Ordinary resizes reuse the GPU copy.

@@ -23,30 +23,28 @@ window_room :: proc(ctx: ^Context, win: ^platform.Window) -> (left, right: f32) 
 	return win.frame.inset / ctx.zoom.scale, f32(intrinsics.count_ones(transmute(u8)win.frame.offered)) * WINDOW_BUTTON.x
 }
 
-// What the pointer and the keyboard are doing to one of the window's own buttons
+// What the pointer is doing to one of the window's own buttons
 Window_Button_State :: struct {
-	hovered, held, focused: bool,
+	hovered, held: bool,
 }
 
 // One of the window's own buttons, wherever the program puts it. The program draws
-// it from what comes back. It acts once the pointer lets go of it. Leave out the
-// ones that aren't in win.frame.offered, because this desktop can't do them.
+// it from what comes back. It acts once the pointer lets go of it. Tab, Enter and a
+// gamepad never reach it, as in any other window: the desktop has keys of its own for
+// that. Leave out the ones that aren't in win.frame.offered, because this desktop
+// can't do them.
 window_button :: proc(ctx: ^Context, win: ^platform.Window, button: platform.Window_Button, r: headless.Rect) -> (state: Window_Button_State) {
 	if !platform.frame_visible(win) || button not_in win.frame.offered do return
 	input := ctx.input
 	ctx.window_buttons[button] = r
-	id := u64(0x57_494e_444f_5700) + u64(button) + 1
-	control := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
-	acts := ctx.activated == id
-	if control.pressed && !acts {
-		// The keyboard's focus stays off a button that the pointer has pressed.
-		ctx.window_press, ctx.focus, control.focused = id, 0, false
-	}
-	state = {control.hovered, ctx.window_press == id, control.focused}
+	hovered, pressed := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
+	if pressed do ctx.window_press = button
+	state = {hovered, ctx.window_press == button}
+	acts := false
 	if state.held && input.mouse_released {
 		acts = input.release_x >= r.x && input.release_x < r.x + r.w && input.release_y >= r.y && input.release_y < r.y + r.h
 	}
-	if state.held && !input.mouse_down do ctx.window_press = 0
+	if state.held && !input.mouse_down do ctx.window_press = nil
 	if !acts do return
 	switch button {
 	case .Minimize: platform.minimize(win)
@@ -67,12 +65,10 @@ window_buttons :: proc(ctx: ^Context, win: ^platform.Window) {
 		x += r.w
 		state := window_button(ctx, win, button, r)
 		if room == 0 do continue
-		hot := state.hovered || state.focused
-		ink := hot ? p[.Text] : win.focused ? p[.Secondary] : p[.Muted]
+		ink := state.hovered ? p[.Text] : win.focused ? p[.Secondary] : p[.Muted]
 		fill := p[.Hover]
-		if button == .Close && hot do ink, fill = p[.On_Accent], p[.Accent]
-		if hot do push_rect(ctx, r.x, r.y, r.w, r.h, state.held && state.hovered && button != .Close ? p[.Selection] : fill)
-		if state.focused && !state.hovered do push_rect(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, fill, 4, 1.5, ink)
+		if button == .Close && state.hovered do ink, fill = p[.On_Accent], p[.Accent]
+		if state.hovered do push_rect(ctx, r.x, r.y, r.w, r.h, state.held && button != .Close ? p[.Selection] : fill)
 		window_mark(ctx, button, win.frame.maximized, r.x + r.w / 2, r.y + r.h / 2, ink)
 	}
 }
