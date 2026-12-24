@@ -478,7 +478,8 @@ _open_window :: proc(
 			y,
 			cx,
 			cy,
-			w.SWP_NOZORDER | w.SWP_NOACTIVATE,
+			// The frame is only asked about again if we say that it changed.
+			w.SWP_NOZORDER | w.SWP_NOACTIVATE | w.SWP_FRAMECHANGED,
 		)
 	}
 	read_appearance(win)
