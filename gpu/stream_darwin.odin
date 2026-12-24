@@ -158,7 +158,7 @@ queue_blocks :: proc(
 }
 
 // The first compressed picture needs a texture for all of them. A program that
-// will show some can have it made while it starts, on whatever thread.
+// will show some can have it made before the first frame.
 prepare_blocks :: proc(r: ^Renderer) -> bool {
 	return open_sheet(r, &r.stream.blocks, .BC7_RGBAUnorm_sRGB)
 }
