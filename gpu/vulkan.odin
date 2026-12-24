@@ -121,7 +121,7 @@ init_renderer :: proc(
 	}
 	if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
 	when ODIN_OS == .Linux {
-		library = beside_program(library)
+		library = beside_program(platform.software_driver)
 	}
 	return start_renderer(r, win, library, atlas_w, atlas_pixels)
 }
