@@ -190,8 +190,6 @@ _open_window :: proc(
 	}
 	// What a desktop can do that is too old to say
 	win.native.shell_frame.can = {.Menu, .Maximize, .Fullscreen, .Minimize}
-	signature: [256]u8
-	win.native.shell_frame.hyprland = os.get_env(signature[:], "HYPRLAND_INSTANCE_SIGNATURE") != ""
 	offer_buttons(win)
 	defer if err != .None {
 		_close_window(win)
@@ -1346,6 +1344,10 @@ handle_registry_event :: proc(
 				n.seat_id,
 			)
 		}
+	case:
+		// It has protocols of its own. The environment also names it to a desktop inside it.
+		HYPRLAND :: "hyprland_"
+		if len(iface) > len(HYPRLAND) && iface[:len(HYPRLAND)] == HYPRLAND do n.shell_frame.hyprland = true
 	}
 }
 
