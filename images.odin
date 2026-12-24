@@ -4,8 +4,9 @@ import "core:math"
 import "gpu"
 import "headless"
 
-// Upload a tile with gpu.queue_picture and keep its location
-// for as long as that rectangle is resident in the RGBA texture.
+// Upload a tile with gpu.queue_picture and keep its location for as long as
+// that rectangle is resident in the RGBA texture. With gpu.queue_blocks, draw it
+// with `blocks`.
 picture_rect :: proc(x, y, w, h: int) -> Glyph {
 	return {
 		w = f32(w),
@@ -24,6 +25,7 @@ push_image :: proc(
 	rotation := 0,
 	opacity := u8(255),
 	radius := f32(0),
+	blocks := false,
 ) {
 	if w <= 0 || h <= 0 || g.w <= 0 || g.h <= 0 do return
 	// Inset half a texel to prevent bilinear bleed from adjacent tiles.
@@ -40,7 +42,7 @@ push_image :: proc(
 			gpu.PICTURE_SIDE,
 			corner_radius = radius,
 			clip_index = headless.current_clip_idx(&ctx.frame),
-			flags = gpu.QUAD_FLAG_RGBA | u32(rotation & 3) << 3,
+			flags = (blocks ? gpu.QUAD_FLAG_BLOCKS : gpu.QUAD_FLAG_RGBA) | u32(rotation & 3) << 3,
 			color = gpu.pack_hex(0xffffff, opacity),
 		},
 	)
@@ -110,6 +112,7 @@ fit_image :: proc(
 	opacity := u8(255),
 	fill := false,
 	radius := f32(0),
+	blocks := false,
 ) {
 	if g.w <= 0 || g.h <= 0 || w <= 0 || h <= 0 do return
 	iw, ih := g.w, g.h
@@ -127,6 +130,7 @@ fit_image :: proc(
 		turns,
 		opacity,
 		radius,
+		blocks,
 	)
 	if fill do headless.pop_clip(&ctx.frame)
 }

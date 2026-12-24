@@ -283,9 +283,11 @@ record_cache_bakes_metal :: proc(
 	encoder->setFragmentTexture(stream.font, 2)
 	encoder->setFragmentTexture(stream.pictures != nil ? stream.pictures : stream.font, 3)
 	encoder->setFragmentTexture(stream.font, 4)
+	encoder->setFragmentTexture(stream.blocks != nil ? stream.blocks : stream.font, 5)
 	encoder->setFragmentSamplerState(stream.glyph_sampler, 2)
 	encoder->setFragmentSamplerState(stream.picture_sampler, 3)
 	encoder->setFragmentSamplerState(stream.glyph_sampler, 4)
+	encoder->setFragmentSamplerState(stream.picture_sampler, 5)
 	texel_w := 1 / f32(stream.font->width())
 	texel_h := 1 / f32(stream.font->height())
 	for &b, bi in a.bakes[:a.bake_count] {
@@ -376,9 +378,11 @@ encode_frame :: proc(
 		stream.cache != nil ? stream.cache : stream.font,
 		4,
 	)
+	encoder->setFragmentTexture(stream.blocks != nil ? stream.blocks : stream.font, 5)
 	encoder->setFragmentSamplerState(stream.glyph_sampler, 2)
 	encoder->setFragmentSamplerState(stream.picture_sampler, 3)
 	encoder->setFragmentSamplerState(stream.glyph_sampler, 4)
+	encoder->setFragmentSamplerState(stream.picture_sampler, 5)
 	if count > 0 do encoder->drawPrimitives(.TriangleStrip, 0, 4, NS.UInteger(count))
 	encoder->endEncoding()
 	return true

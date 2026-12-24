@@ -7,6 +7,7 @@ layout(std430, set = 0, binding = 1) readonly buffer ClipBuf {
 layout(set = 0, binding = 2) uniform sampler2D font_atlas;
 layout(set = 0, binding = 3) uniform sampler2D pictures;
 layout(set = 0, binding = 4) uniform sampler2D caches;
+layout(set = 0, binding = 5) uniform sampler2D blocks;
 
 layout(location = 0) in vec2      in_pixel_pos;
 layout(location = 1) in vec2      in_local_pos;
@@ -45,7 +46,7 @@ void main() {
 	}
 
 	if ((in_flags & 4u) != 0u) {
-		vec4 col = texture(pictures, in_uv) * in_color;
+		vec4 col = ((in_flags & 1024u) != 0u ? texture(blocks, in_uv) : texture(pictures, in_uv)) * in_color;
 		if (in_shape.x > 0.0) {
 			float d = sd_rounded_box(in_local_pos, in_half_size, in_shape.x);
 			float outer_a = 1.0 - smoothstep(-0.5, 0.5, d);

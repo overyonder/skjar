@@ -25,6 +25,7 @@ Font_Upload :: struct {
 Image_Stream :: struct {
 	width:           u32,
 	font, pictures:  Sampled_Image,
+	blocks:          Sampled_Image,
 	cache:           Sampled_Image,
 	cache_ready:     bool,
 	cache_quad_bufs: [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
@@ -36,8 +37,10 @@ Image_Stream :: struct {
 	buffers:         [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
 	stage:           Host_Buffer,
 	regions:         [64]vk.BufferImageCopy,
-	count, bytes:    int,
+	count, bytes:    int, // Pictures wait at the start of `regions`,
+	block_count:     int, // and blocks at its end.
 	initialized:     bool,
+	blocks_ready:    bool,
 }
 
 @(private = "file")
@@ -185,6 +188,7 @@ destroy_images :: proc(r: ^Renderer) {
 	s := &r.stream
 	destroy_image(r, &s.font)
 	destroy_image(r, &s.pictures)
+	destroy_image(r, &s.blocks)
 	destroy_image(r, &s.cache)
 	destroy_upload(r, &s.next)
 	for &retired, i in s.retired {
@@ -266,10 +270,39 @@ queue_picture :: proc(
 	pixels: []u8,
 	x, y, w, h: int,
 ) -> bool {
-	s := &r.stream
 	if !picture_fits(r, x, y, w, h) || len(pixels) != w * h * 4 do return false
-	if s.pictures.image == 0 {
-		if !create_image(r, &s.pictures, PICTURE_SIDE, PICTURE_SIDE, .R8G8B8A8_SRGB) do return false
+	s := &r.stream
+	if !stage_picture(r, &s.pictures, .R8G8B8A8_SRGB, &s.regions[s.count], pixels, x, y, w, h) do return false
+	s.count += 1
+	return true
+}
+
+// The same for BC7, at a byte for each pixel in blocks of 4 by 4. They have a
+// texture of their own, and `blocks` can be part of a mapped file.
+queue_blocks :: proc(
+	r: ^Renderer,
+	blocks: []u8,
+	x, y, w, h: int,
+) -> bool {
+	s := &r.stream
+	if !picture_fits(r, x, y, w, h, true) || len(blocks) != w * h do return false
+	if !stage_picture(r, &s.blocks, .BC7_SRGB_BLOCK, &s.regions[len(s.regions) - 1 - s.block_count], blocks, x, y, w, h) do return false
+	s.block_count += 1
+	return true
+}
+
+@(private = "file")
+stage_picture :: proc(
+	r: ^Renderer,
+	sheet: ^Sampled_Image,
+	format: vk.Format,
+	region: ^vk.BufferImageCopy,
+	pixels: []u8,
+	x, y, w, h: int,
+) -> bool {
+	s := &r.stream
+	if sheet.image == 0 {
+		if !create_image(r, sheet, PICTURE_SIDE, PICTURE_SIDE, format) do return false
 		s.refresh = true
 	}
 	if s.stage.buffer == 0 {
@@ -288,7 +321,7 @@ queue_picture :: proc(
 		raw_data(pixels),
 		len(pixels),
 	)
-	s.regions[s.count] = {
+	region^ = {
 		bufferOffset = vk.DeviceSize(s.bytes),
 		imageSubresource = {
 			aspectMask = {.COLOR},
@@ -297,8 +330,8 @@ queue_picture :: proc(
 		imageOffset = {i32(x), i32(y), 0},
 		imageExtent = {u32(w), u32(h), 1},
 	}
-	s.count += 1
-	s.bytes += len(pixels)
+	// Blocks have to start at a multiple of their own size.
+	s.bytes += (len(pixels) + 15) &~ 15
 	return true
 }
 
@@ -399,9 +432,15 @@ record_images :: proc(
 			s.regions[:s.count],
 			!s.initialized,
 		)
-		s.stage, s.buffers[i] = s.buffers[i], s.stage
 		s.initialized = true
-		s.count, s.bytes = 0, 0
+	}
+	if s.block_count > 0 {
+		copy_pixels(r, cmd, s.blocks.image, s.stage.buffer, s.regions[len(s.regions) - s.block_count:], !s.blocks_ready)
+		s.blocks_ready = true
+	}
+	if s.count + s.block_count > 0 {
+		s.stage, s.buffers[i] = s.buffers[i], s.stage
+		s.count, s.block_count, s.bytes = 0, 0, 0
 	}
 	if s.refresh[i] {
 		write_ui_descriptors(r, i)

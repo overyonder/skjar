@@ -18,14 +18,15 @@ Picture_Copy :: struct {
 @(private)
 Image_Stream :: struct {
 	width:                          u32,
-	font, pictures, cache:          ^MTL.Texture,
+	font, pictures, blocks, cache:  ^MTL.Texture,
 	cache_ready:                    bool,
 	cache_quad_bufs:                [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer,
 	glyph_sampler, picture_sampler: ^MTL.SamplerState,
 	stage:                          ^MTL.Buffer,
 	buffers:                        [MAX_FRAMES_IN_FLIGHT]^MTL.Buffer,
 	regions:                        [64]Picture_Copy,
-	count, bytes:                   int,
+	count, bytes:                   int, // Pictures wait at the start of `regions`,
+	block_count:                    int, // and blocks at its end.
 }
 
 @(private)
@@ -91,6 +92,7 @@ destroy_images :: proc(r: ^Renderer) {
 	s := &r.stream
 	release(s.font)
 	release(s.pictures)
+	release(s.blocks)
 	release(s.cache)
 	release(s.glyph_sampler)
 	release(s.picture_sampler)
@@ -136,19 +138,48 @@ queue_picture :: proc(
 ) -> bool {
 	s := &r.stream
 	if !picture_fits(r, x, y, w, h) || len(pixels) != w * h * 4 do return false
-	if s.pictures == nil {
+	if !stage_picture(r, &s.pictures, .RGBA8Unorm_sRGB, &s.regions[s.count], pixels, x, y, w, h) do return false
+	s.count += 1
+	return true
+}
+
+// The same for BC7, at a byte for each pixel in blocks of 4 by 4. They have a
+// texture of their own, and `blocks` can be part of a mapped file.
+queue_blocks :: proc(
+	r: ^Renderer,
+	blocks: []u8,
+	x, y, w, h: int,
+) -> bool {
+	s := &r.stream
+	if !picture_fits(r, x, y, w, h, true) || len(blocks) != w * h do return false
+	if !stage_picture(r, &s.blocks, .BC7_RGBAUnorm_sRGB, &s.regions[len(s.regions) - 1 - s.block_count], blocks, x, y, w, h) do return false
+	s.block_count += 1
+	return true
+}
+
+@(private = "file")
+stage_picture :: proc(
+	r: ^Renderer,
+	sheet: ^^MTL.Texture,
+	format: MTL.PixelFormat,
+	region: ^Picture_Copy,
+	pixels: []u8,
+	x, y, w, h: int,
+) -> bool {
+	s := &r.stream
+	if sheet^ == nil {
 		NS.scoped_autoreleasepool()
 		desc :=
 			MTL.TextureDescriptor.texture2DDescriptorWithPixelFormat(
-				.RGBA8Unorm_sRGB,
+				format,
 				PICTURE_SIDE,
 				PICTURE_SIDE,
 				false,
 			)
 		desc->setStorageMode(.Private)
 		desc->setUsage({.ShaderRead})
-		s.pictures = r.device->newTextureWithDescriptor(desc)
-		if s.pictures == nil do return false
+		sheet^ = r.device->newTextureWithDescriptor(desc)
+		if sheet^ == nil do return false
 	}
 	if s.stage == nil {
 		s.stage = r.device->newBufferWithLength(
@@ -162,13 +193,13 @@ queue_picture :: proc(
 		raw_data(pixels),
 		len(pixels),
 	)
-	s.regions[s.count] = {
+	region^ = {
 			offset = NS.UInteger(s.bytes),
 			origin = {NS.UInteger(x), NS.UInteger(y), 0},
 			size   = {NS.UInteger(w), NS.UInteger(h), 1},
 		}
-	s.count += 1
-	s.bytes += len(pixels)
+	// Blocks have to start at a multiple of their own size.
+	s.bytes += (len(pixels) + 15) &~ 15
 	return true
 }
 
@@ -180,17 +211,19 @@ record_images :: proc(
 	cmd: ^MTL.CommandBuffer,
 	slot: u32,
 ) -> bool {
-	if s.count == 0 do return true
+	if s.count + s.block_count == 0 do return true
 	blit := cmd->blitCommandEncoder()
 	if blit == nil do return false
-	for &part in s.regions[:s.count] {
+	for &part, i in s.regions {
+		if i >= s.count && i < len(s.regions) - s.block_count do continue
+		// A row of blocks is four rows of pixels, and as many bytes as one.
 		blit->copyFromBuffer(
 			s.stage,
 			part.offset,
 			part.size.width * 4,
 			0,
 			part.size,
-			s.pictures,
+			i < s.count ? s.pictures : s.blocks,
 			0,
 			0,
 			part.origin,
@@ -198,6 +231,6 @@ record_images :: proc(
 	}
 	blit->endEncoding()
 	s.stage, s.buffers[slot] = s.buffers[slot], s.stage
-	s.count, s.bytes = 0, 0
+	s.count, s.block_count, s.bytes = 0, 0, 0
 	return true
 }

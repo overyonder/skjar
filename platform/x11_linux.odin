@@ -84,7 +84,7 @@ open_x11 :: proc(
 	if !open_selection(n) do return .Configure_Failed
 	change_property(d, n.window, XA_WM_NAME, XA_STRING, transmute([]u8)string(title))
 	id := string(app_id)
-	change_property(d, n.window, XA_WM_CLASS, XA_STRING, transmute([]u8)strings.concatenate({id, "\\x00", id, "\\x00"}, context.temp_allocator))
+	change_property(d, n.window, XA_WM_CLASS, XA_STRING, transmute([]u8)strings.concatenate({id, "\x00", id, "\x00"}, context.temp_allocator))
 	change_property_words(d, n.window, atoms[3], XA_CARDINAL, u32(linux.getpid()))
 	change_property_words(d, n.window, n.protocols, XA_ATOM, n.delete_wm)
 	select_x11_events(
