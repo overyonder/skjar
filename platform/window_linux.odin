@@ -919,7 +919,7 @@ prepare_display :: proc(
 		events = {.IN},
 	}
 	count := 1
-	if win.appearance.bus != nil {
+	if win.appearance.bus.open {
 		pfd[count] = win.appearance.fd
 		count += 1
 	}
@@ -951,7 +951,7 @@ service_display :: proc(
 ) -> (
 	readable, ok: bool,
 ) {
-	has_bus := win.appearance.bus != nil
+	has_bus := win.appearance.bus.open
 	if has_bus && pfd[1].revents != {} do process_appearance(win)
 	if win.native.can_wake && .IN in pfd[len(pfd) - 1].revents {
 		if !drain_fd(win.native.wake_fd) do return false, false

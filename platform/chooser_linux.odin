@@ -7,110 +7,87 @@ import "core:strings"
 // Use the desktop's own file chooser on the same session bus
 // as the colour scheme. Replies wake the normal display poll.
 File_Chooser :: struct {
-	window:           ^Window,
-	response, method: rawptr,
-	request:          [256]u8,
-	uri:              [3 * 4096 + 32]u8,
-	length:           int,
-	issue:            string,
-	done:             bool,
+	window:  ^Window,
+	next:    ^File_Chooser,
+	method:  u32, // The call that opens it
+	request: [256]u8, // Where its answer comes from
+	named:   int,
+	uri:     [3 * 4096 + 32]u8,
+	length:  int,
+	issue:   string,
+	done:    bool,
 }
 
-CHOOSER    :: cstring("org.freedesktop.portal.FileChooser")
-REQUEST    :: cstring("org.freedesktop.portal.Request")
+CHOOSER    :: "org.freedesktop.portal.FileChooser"
+REQUEST    :: "org.freedesktop.portal.Request"
 NO_CHOOSER :: "Cannot open the system picker. Enter a path instead."
 
-foreign import chooser_bus "system:systemd"
-foreign chooser_bus {
-	sd_bus_is_ready                :: proc(bus: rawptr) -> i32 ---
-	sd_bus_get_unique_name         :: proc(bus: rawptr, name: ^cstring) -> i32 ---
-	sd_bus_slot_unref              :: proc(slot: rawptr) -> rawptr ---
-	sd_bus_message_unref           :: proc(msg: rawptr) -> rawptr ---
-	sd_bus_message_new_method_call :: proc(bus: rawptr, msg: ^rawptr, dest, path, iface, member: cstring) -> i32 ---
-	sd_bus_message_append          :: proc(msg: rawptr, types: cstring, #c_vararg args: ..any) -> i32 ---
-	sd_bus_message_append_array    :: proc(msg: rawptr, kind: u8, data: rawptr, size: uint) -> i32 ---
-	sd_bus_message_open_container  :: proc(msg: rawptr, kind: u8, contents: cstring) -> i32 ---
-	sd_bus_message_close_container :: proc(msg: rawptr) -> i32 ---
-	sd_bus_message_exit_container  :: proc(msg: rawptr) -> i32 ---
-	sd_bus_message_skip            :: proc(msg: rawptr, types: cstring) -> i32 ---
-	sd_bus_call_async              :: proc(bus: rawptr, slot: ^rawptr, msg: rawptr, callback: Portal_Handler, data: rawptr, usec: u64) -> i32 ---
-}
-
-chooser_result :: proc "c" (msg, data, err: rawptr) -> i32 {
-	p := (^File_Chooser)(data)
-	if p.done do return 0
+@(private)
+chooser_result :: proc(p: ^File_Chooser, m: ^Bus_Message) {
+	if p.done do return
 	p.window.needs_redraw = true
 	p.done, p.issue = true, NO_CHOOSER
-	code: u32
-	if sd_bus_message_read_basic(msg, 'u', &code) <= 0 do return 0
-	if code == 1 do p.issue = "" // Cancel keeps the draft.
-	if code != 0 do return 0
-	if sd_bus_message_enter_container(msg, 'a', "{sv}") <= 0 do return 0
-	for sd_bus_message_enter_container(msg, 'e', "sv") > 0 {
-		key: cstring
-		if sd_bus_message_read_basic(msg, 's', &key) <= 0 do break
-		if string(key) == "uris" {
-			value: cstring
-			if sd_bus_message_enter_container(msg, 'v', "as") <=
-				   0 ||
-			   sd_bus_message_enter_container(msg, 'a', "s") <=
-				   0 ||
-			   sd_bus_message_read_basic(msg, 's', &value) <=
-				   0 {
-				break
-			}
-			if len(value) > len(p.uri) {
-				p.issue = "The selected path is too long."
-				break
-			}
-			p.length = copy(p.uri[:], string(value))
-			p.issue = ""
-			break
+	if m.contents != "ua{sv}" do return
+	r := &m.body
+	code := bus_u32(r)
+	if code == 1 && !r.bad do p.issue = "" // Cancel keeps the draft.
+	if code != 0 do return
+	size := int(bus_u32(r))
+	bus_align(r, 8)
+	for end := r.at + size; r.at < end && !r.bad; {
+		bus_align(r, 8)
+		key, kind := bus_string(r), bus_signature(r)
+		if key != "uris" {
+			bus_skip(r, kind)
+			continue
 		}
-		if sd_bus_message_skip(msg, "v") <= 0 ||
-		   sd_bus_message_exit_container(msg) < 0 {
-			break
+		if kind != "as" || bus_u32(r) == 0 do return
+		value := bus_string(r)
+		if r.bad do return
+		if len(value) > len(p.uri) {
+			p.issue = "The selected path is too long."
+			return
 		}
+		p.length = copy(p.uri[:], value)
+		p.issue = ""
+		return
 	}
-	return 0
 }
 
-chooser_opened :: proc "c" (msg, data, err: rawptr) -> i32 {
-	p := (^File_Chooser)(data)
-	if p.done do return 0
-	handle: cstring
-	if sd_bus_message_is_method_error(msg, nil) <= 0 &&
-	   sd_bus_message_read_basic(msg, 'o', &handle) > 0 &&
-	   string(handle) == string(cstring(&p.request[0])) {
-		return 0
+// It has to say that it will answer from where we listen.
+@(private)
+chooser_opened :: proc(first: ^File_Chooser, m: ^Bus_Message) {
+	for p := first; p != nil; p = p.next {
+		if p.method != m.reply || p.done do continue
+		if m.kind == .Return && m.contents == "o" && bus_string(&m.body) == string(p.request[:p.named]) do return
+		p.done, p.issue = true, NO_CHOOSER
+		p.window.needs_redraw = true
+		return
 	}
-	p.done, p.issue = true, NO_CHOOSER
-	p.window.needs_redraw = true
-	return 0
 }
 
 close_chooser :: proc(p: ^File_Chooser) {
 	if p.window == nil do return
-	bus := p.window.appearance.bus
-	if bus != nil && !p.done && p.method != nil {
-		sd_bus_call_method_async(
-			bus,
-			nil,
-			PORTAL,
-			cstring(&p.request[0]),
-			REQUEST,
-			"Close",
-			nil,
-			nil,
-			"",
-		)
+	a := &p.window.appearance
+	for at := &a.chooser; at^ != nil; at = &at^.next {
+		if at^ == p {
+			at^ = p.next
+			break
+		}
 	}
-	sd_bus_slot_unref(p.response)
-	sd_bus_slot_unref(p.method)
+	if a.bus.open && p.method != 0 {
+		request := string(p.request[:p.named])
+		if !p.done {
+			w := bus_call(&a.bus, PORTAL, request, REQUEST, "Close", answer = false)
+			end_call(&w)
+		}
+		bus_match(&a.bus, "RemoveMatch", request, REQUEST, "Response")
+		if flush_bus(&a.bus) do a.fd = bus_events(&a.bus)
+	}
 	p^ = {}
 }
 
-// Match the exact request before calling the portal. A fast reply
+// Listen for the exact request before calling the portal. A fast answer
 // may already be queued when the method returns its handle.
 open_chooser :: proc(
 	p: ^File_Chooser,
@@ -123,119 +100,45 @@ open_chooser :: proc(
 ) {
 	close_chooser(p)
 	if strings.contains_any(dir, "\x00\r\n") || strings.contains_any(suggested, "/\\\x00\r\n") do return "Enter a valid file name."
-	bus := win.appearance.bus
-	name: cstring
-	if bus == nil ||
-	   sd_bus_is_ready(bus) <= 0 ||
-	   sd_bus_get_unique_name(bus, &name) < 0 {
-		return NO_CHOOSER
-	}
-	p.window = win
-	defer if issue != "" do close_chooser(p)
+	a := &win.appearance
+	b := &a.bus
+	if !b.open || b.length < 2 do return NO_CHOOSER
 	context.allocator = context.temp_allocator
-	sender, _ := strings.replace_all(string(name)[1:], ".", "_")
+	sender, _ := strings.replace_all(string(b.name[1:b.length]), ".", "_")
 	token: [36]u8
 	uuid.to_string(uuid.generate_v4(), token[:])
 	for &c in token do if c == '-' do c = '_'
-	id := strings.clone_to_cstring(
-		fmt.tprintf("file_%s", string(token[:])),
-	)
-	target := fmt.tprintf(
-		"/org/freedesktop/portal/desktop/request/%s/%s",
-		sender,
-		id,
-	)
-	if len(target) >= len(p.request) do return NO_CHOOSER
-	copy(p.request[:], target)
+	id := fmt.tprintf("file_%s", string(token[:]))
+	target := fmt.tprintf("%s/request/%s/%s", PORTAL_PATH, sender, id)
+	if len(target) > len(p.request) do return NO_CHOOSER
+	p.window, p.next, a.chooser = win, a.chooser, p
+	p.named = copy(p.request[:], target)
+	bus_match(b, "AddMatch", target, REQUEST, "Response")
+
 	save := mode == .Save_File
-	title :=
-		save ? cstring("Save as") : mode == .Open_Folder ? cstring("Choose a folder") : cstring("Choose a file")
-	msg: rawptr
-	if sd_bus_message_new_method_call(
-		   bus,
-		   &msg,
-		   PORTAL,
-		   PORTAL_PATH,
-		   CHOOSER,
-		   save ? cstring("SaveFile") : cstring("OpenFile"),
-	   ) <
-	   0 {
-		return NO_CHOOSER
+	w := bus_call(b, PORTAL, PORTAL_PATH, CHOOSER, save ? "SaveFile" : "OpenFile", "ssa{sv}")
+	put_string(&w, win.native.x11.display != nil ? fmt.tprintf("x11:%x", uint(win.native.x11.window)) : "")
+	put_string(&w, save ? "Save as" : mode == .Open_Folder ? "Choose a folder" : "Choose a file")
+	options := open_array(&w, 8)
+	put_option(&w, "handle_token", "s")
+	put_string(&w, id)
+	if save && suggested != "" {
+		put_option(&w, "current_name", "s")
+		put_string(&w, suggested)
 	}
-	defer sd_bus_message_unref(msg)
-	parent := cstring("")
-	parent_buf: [32]u8
-	if win.native.x11.display != nil {
-		fmt.bprintf(
-			parent_buf[:],
-			"x11:%x",
-			uint(win.native.x11.window),
-		)
-		parent = cast(cstring)&parent_buf[0]
-	}
-	if sd_bus_message_append(msg, "ss", parent, title) < 0 ||
-	   sd_bus_message_open_container(msg, 'a', "{sv}") < 0 ||
-	   sd_bus_message_append(
-		   msg,
-		   "{sv}",
-		   cstring("handle_token"),
-		   cstring("s"),
-		   id,
-	   ) <
-		   0 {
-		return NO_CHOOSER
-	}
-	if save {
-		if suggested != "" && sd_bus_message_append(msg, "{sv}", cstring("current_name"), cstring("s"), strings.clone_to_cstring(suggested)) < 0 do return NO_CHOOSER
-	} else if mode == .Open_Folder {
-		if sd_bus_message_append(msg, "{sv}", cstring("directory"), cstring("b"), i32(1)) < 0 do return NO_CHOOSER
+	if mode == .Open_Folder {
+		put_option(&w, "directory", "b")
+		put_u32(&w, 1)
 	}
 	if dir != "" {
-		bytes := strings.clone_to_cstring(dir)
-		if sd_bus_message_open_container(msg, 'e', "sv") < 0 ||
-		   sd_bus_message_append(
-			   msg,
-			   "s",
-			   cstring("current_folder"),
-		   ) <
-			   0 ||
-		   sd_bus_message_open_container(msg, 'v', "ay") < 0 ||
-		   sd_bus_message_append_array(
-			   msg,
-			   'y',
-			   rawptr(bytes),
-			   uint(len(dir) + 1),
-		   ) <
-			   0 ||
-		   sd_bus_message_close_container(msg) < 0 ||
-		   sd_bus_message_close_container(msg) < 0 {
-			return NO_CHOOSER
-		}
+		// A path is bytes, not text, and ends with a zero.
+		put_option(&w, "current_folder", "ay")
+		put_u32(&w, u32(len(dir) + 1))
+		append(&b.out, dir)
+		append(&b.out, 0)
 	}
-	if sd_bus_message_close_container(msg) < 0 ||
-	   sd_bus_match_signal_async(
-		   bus,
-		   &p.response,
-		   PORTAL,
-		   cstring(&p.request[0]),
-		   REQUEST,
-		   "Response",
-		   chooser_result,
-		   nil,
-		   p,
-	   ) <
-		   0 ||
-	   sd_bus_call_async(
-		   bus,
-		   &p.method,
-		   msg,
-		   chooser_opened,
-		   p,
-		   0,
-	   ) <
-		   0 {
-		return NO_CHOOSER
-	}
+	close_array(&w, options)
+	p.method = end_call(&w)
 	process_appearance(win)
 	return ""
 }
@@ -248,7 +151,7 @@ finish_chooser :: proc(
 	file, issue: string,
 ) {
 	if p.window == nil do return
-	if !p.done && p.window.appearance.bus != nil do return
+	if !p.done && p.window.appearance.bus.open do return
 	defer close_chooser(p)
 	if !p.done do return true, "", NO_CHOOSER
 	if p.issue != "" || p.length == 0 do return true, "", p.issue
