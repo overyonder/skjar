@@ -1,5 +1,6 @@
 package skjar
 
+import "base:runtime"
 import "core:time"
 import "gpu"
 import "headless"
@@ -15,6 +16,7 @@ Desktop :: struct {
 	log:        ^Event_Log,
 	retired:    ^Window,
 	failed:     bool,
+	allocator:  runtime.Allocator, // The one that was in use at open
 }
 
 // The frame, input and renderer belong to this window, not to the last
@@ -42,6 +44,7 @@ open :: proc(
 	if id == nil || d.id != nil do return false
 	if !platform.open_dispatcher(&d.dispatcher) do return false
 	d.id = id
+	d.allocator = context.allocator
 	if events do d.log = create_log()
 	return true
 }
@@ -54,6 +57,8 @@ window :: proc(
 	ok: bool,
 ) {
 	if d.id == nil || d.failed do return nil, false
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	context.allocator = d.allocator
 	w := new(Window)
 	w.desktop = d
 	defer if !ok do free(w)
@@ -94,7 +99,7 @@ release_closed :: proc(d: ^Desktop) {
 	for d.retired != nil {
 		w := d.retired
 		d.retired = w.next
-		free(w)
+		free(w, d.allocator)
 	}
 }
 
@@ -102,6 +107,7 @@ release_closed :: proc(d: ^Desktop) {
 close_native_window :: proc(w: ^Window) {
 	if w == nil || w.desktop == nil do return
 	d := w.desktop
+	context.allocator = d.allocator
 	if w.picker != nil do cancel(w.picker)
 	platform.detach(&d.dispatcher, &w.native)
 	w.native.listener = nil
@@ -127,6 +133,7 @@ close_native_window :: proc(w: ^Window) {
 @(private)
 close_desktop :: proc(d: ^Desktop) {
 	if d.id == nil do return
+	context.allocator = d.allocator
 	for len(d.dispatcher.windows) > 0 {
 		close_native_window(
 			(^Window)(
@@ -203,6 +210,8 @@ timeout_ms :: proc(d: ^Desktop) -> i32 {
 // Dispatch at least once even on an animating desktop. All windows
 // retain their input until they draw, independent of each other's pace.
 wait :: proc(d: ^Desktop) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	context.allocator = d.allocator
 	clear(&d.batch)
 	release_closed(d)
 	if d.quit || d.failed do return !d.failed

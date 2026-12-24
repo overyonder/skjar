@@ -102,6 +102,13 @@ init_context :: proc(ctx: ^Context, font: ^Mono_Font) {
 		quads = make([dynamic]gpu.UI_Quad, 0, 8192),
 		font = font,
 	}
+	// These grow while the program draws, perhaps with another allocator in use.
+	ctx.lines.allocator = context.allocator
+	ctx.clip_stack.allocator = context.allocator
+	ctx.candidates.allocator = context.allocator
+	ctx.surfaces.allocator = context.allocator
+	ctx.bar_controls.allocator = context.allocator
+	ctx.tab_order.allocator = context.allocator
 	ctx.theme.dirty = true
 	set_palette(&ctx.theme, false)
 }

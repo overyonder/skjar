@@ -22,10 +22,10 @@ import vk "vendor:vulkan"
 // ==============================================================
 
 @(private = "file")
-UI_VERT_SPV :: #load("shaders/ui.vert.spv")
+UI_VERT_SPV := #load("shaders/ui.vert.spv", []u32)
 
 @(private = "file")
-UI_FRAG_SPV :: #load("shaders/ui.frag.spv")
+UI_FRAG_SPV := #load("shaders/ui.frag.spv", []u32)
 
 @(private = "file")
 VALIDATION_LAYER_NAME :: cstring("VK_LAYER_KHRONOS_validation")
@@ -722,8 +722,7 @@ has_instance_layer :: proc(
 	   count == 0 {
 		return false
 	}
-	props := make([]vk.LayerProperties, count)
-	defer delete(props)
+	props := make([]vk.LayerProperties, count, context.temp_allocator)
 	if r.fn.EnumerateInstanceLayerProperties(
 		   &count,
 		   raw_data(props),
@@ -755,8 +754,7 @@ has_instance_extension :: proc(
 	   count == 0 {
 		return false
 	}
-	props := make([]vk.ExtensionProperties, count)
-	defer delete(props)
+	props := make([]vk.ExtensionProperties, count, context.temp_allocator)
 	if r.fn.EnumerateInstanceExtensionProperties(
 		   nil,
 		   &count,
@@ -848,8 +846,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 		return false
 	}
 
-	devs := make([]vk.PhysicalDevice, count)
-	defer delete(devs)
+	devs := make([]vk.PhysicalDevice, count, context.temp_allocator)
 	if r.fn.EnumeratePhysicalDevices(
 		   r.instance,
 		   &count,
@@ -968,8 +965,7 @@ find_graphics_queue_family :: proc(
 		return 0, false
 	}
 
-	fams := make([]vk.QueueFamilyProperties, count)
-	defer delete(fams)
+	fams := make([]vk.QueueFamilyProperties, count, context.temp_allocator)
 	r.fn.GetPhysicalDeviceQueueFamilyProperties(
 		dev,
 		&count,
@@ -1511,21 +1507,14 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 @(private = "file")
 create_shader_module :: proc(
 	r: ^Renderer,
-	bytes: []u8,
+	words: []u32,
 ) -> (
 	mod: vk.ShaderModule,
 	ok: bool,
 ) {
-	if len(bytes) == 0 || (len(bytes) & 3) != 0 {
-		return 0, false
-	}
-	words := make([]u32, len(bytes) / 4)
-	defer delete(words)
-	mem.copy(raw_data(words), raw_data(bytes), len(bytes))
-
 	info := vk.ShaderModuleCreateInfo {
 		sType    = .SHADER_MODULE_CREATE_INFO,
-		codeSize = len(bytes),
+		codeSize = len(words) * size_of(u32),
 		pCode    = raw_data(words),
 	}
 	if res := r.fn.CreateShaderModule(

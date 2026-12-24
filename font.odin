@@ -8,9 +8,10 @@ import "core:unicode/utf8"
 
 // --- Embedded face --------------------------------------------
 
-// DejaVu Sans Mono uses long loca offsets and a format 12
-// Unicode map. The face is embedded with the package.
-mono_bytes := #load("fonts/DejaVuSansMono.ttf")
+// DejaVu Sans Mono with Latin, Greek and Cyrillic letters and the signs that
+// the widgets draw, without hinting. A program that has a monospaced face of its
+// own can build with -define:SKJAR_FONT=/path/to/it.ttf, and ours stays out.
+mono_bytes := #load(#config(SKJAR_FONT, "fonts/DejaVuSansMono.ttf"))
 
 ATLAS_WIDTH :: 4096
 @(private)
@@ -46,23 +47,23 @@ Mono_Font :: struct {
 @(private)
 Face :: struct {
 	offsets: []u8, // loca
+	short:   bool, // Its offsets are 16 bits wide and count pairs of bytes.
 	shapes:  []u8, // glyf
 	scale:   f32,  // Pixels per design unit
 }
 
-// Borrow a trusted TrueType face with long loca offsets and a
-// format 12 Unicode map. Keep the bytes alive until close_typeface.
+// Borrow a trusted TrueType face. Keep the bytes alive until close_typeface.
 open_typeface :: proc(bytes: []u8, height: f32) -> Typeface {
 	head := font_table(bytes, "head")
 	metrics := font_table(bytes, "hhea")
 	limits := font_table(bytes, "maxp")
-	assert(signed(head[50:]) == 1)
 	assert(word(limits[6:]) <= MAX_POINTS)
 
 	units := height / f32(word(head[18:]))
 	return {
 		outline = {
 			font_table(bytes, "loca"),
+			signed(head[50:]) == 0,
 			font_table(bytes, "glyf"),
 			units,
 		},
@@ -151,30 +152,70 @@ font_table :: proc(face_bytes: []u8, name: string) -> []u8 {
 
 @(private)
 unicode_index :: proc(cmap: []u8) -> []u16 {
+	WINDOWS, SYMBOLS :: 3, 0
+	basic: []u8
 	for i in 0 ..< word(cmap[2:]) {
 		record := cmap[4 + 8 * i:]
-		if word(record) != 0 do continue
+		platform := word(record)
+		if platform != 0 && (platform != WINDOWS || word(record[2:]) == SYMBOLS) do continue
 		subtable := cmap[long_word(record[4:]):]
-		if word(subtable) != 12 do continue
-
-		groups := subtable[16:][:12 * long_word(subtable[12:])]
-		last := long_word(groups[len(groups) - 8:])
-		ids := make([]u16, last + 1)
-		for offset := 0; offset < len(groups); offset += 12 {
-			group := groups[offset:]
-			first := long_word(group)
-			glyph := long_word(group[8:])
-			for code in first ..= long_word(group[4:]) {
-				ids[code] = u16(glyph + code - first)
-			}
+		switch word(subtable) {
+		case 4:
+			basic = subtable
+		case 12:
+			return full_index(subtable)
 		}
-		return ids
 	}
-	panic("Missing Unicode map")
+	if basic == nil do panic("Missing Unicode map")
+
+	// Up to U+FFFF: the ends, starts, offsets and tables of its segments
+	size := word(basic[6:])
+	ends := basic[14:]
+	starts := ends[size + 2:]
+	deltas := starts[size:]
+	ranges := deltas[size:]
+	last := 0
+	for i := 0; i < size; i += 2 {
+		if word(starts[i:]) != 0xffff do last = max(last, word(ends[i:]))
+	}
+	ids := make([]u16, last + 1)
+	for i := 0; i < size; i += 2 {
+		first, delta, table := word(starts[i:]), word(deltas[i:]), word(ranges[i:])
+		if first == 0xffff do continue
+		for code in first ..= word(ends[i:]) {
+			id := code
+			if table != 0 {
+				id = word(ranges[i + table + 2 * (code - first):])
+				if id == 0 do continue
+			}
+			ids[code] = u16(id + delta)
+		}
+	}
+	return ids
+}
+
+@(private)
+full_index :: proc(subtable: []u8) -> []u16 {
+	groups := subtable[16:][:12 * long_word(subtable[12:])]
+	last := long_word(groups[len(groups) - 8:])
+	ids := make([]u16, last + 1)
+	for offset := 0; offset < len(groups); offset += 12 {
+		group := groups[offset:]
+		first := long_word(group)
+		glyph := long_word(group[8:])
+		for code in first ..= long_word(group[4:]) {
+			ids[code] = u16(glyph + code - first)
+		}
+	}
+	return ids
 }
 
 @(private)
 shape :: proc(face: Face, id: int) -> []u8 {
+	if face.short {
+		offsets := face.offsets[2 * id:]
+		return face.shapes[2 * word(offsets):2 * word(offsets[2:])]
+	}
 	offsets := face.offsets[4 * id:]
 	return(
 		face.shapes[long_word(offsets):long_word(offsets[4:])] \

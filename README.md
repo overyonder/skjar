@@ -22,7 +22,7 @@ Skjár lays out and draws only the rows in view. In the [native theme browser](e
 
 Run `git clone https://github.com/overyonder/skjar.git` in an empty directory, then `odin run skjar/example`. Choose **1,000,000 rows** and hit **End** to jump to the bottom.
 
-Skjár’s window backend runs on Windows and Linux (Wayland or X11). It uses a dedicated or integrated GPU with Vulkan 1.3, dynamic rendering and `synchronization2`. Without one it falls back to a software Vulkan driver. Linux distributions supply Mesa’s Lavapipe. On Windows, ship SwiftShader’s `vk_swiftshader.dll` beside your program. On Linux, install the development libraries for X11, Xrandr, Xext and Xrender.
+Skjár’s window backend runs on Windows and Linux (Wayland or X11). It uses a dedicated or integrated GPU with Vulkan 1.3, dynamic rendering and `synchronization2`. Without one it falls back to a software Vulkan driver. Ship SwiftShader’s `vk_swiftshader.dll` or `libvk_swiftshader.so` beside your program for that. On Linux, Skjár speaks Wayland, X11 and D-Bus itself and needs no libraries besides the graphics driver.
 
 We ship the compiled shaders and the font. To reproduce the table without opening a window, run `odin run skjar/example -- --measure`. The list produces 220 quads of 64 bytes each and two 16-byte clip rectangles, one for the window and one for the rows.
 

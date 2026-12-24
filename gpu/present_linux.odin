@@ -320,8 +320,7 @@ check_dmabuf_extensions :: proc(
 	   count == 0 {
 		return false, false
 	}
-	exts := make([]vk.ExtensionProperties, count)
-	defer delete(exts)
+	exts := make([]vk.ExtensionProperties, count, context.temp_allocator)
 	if r.fn.EnumerateDeviceExtensionProperties(
 		   dev,
 		   nil,
@@ -708,8 +707,8 @@ create_dmabuf_ring :: proc(
 	gpu_mods := make(
 		[]vk.DrmFormatModifierPropertiesEXT,
 		mod_list.drmFormatModifierCount,
+		context.temp_allocator,
 	)
-	defer delete(gpu_mods)
 	mod_list.pDrmFormatModifierProperties = raw_data(gpu_mods)
 	r.fn.GetPhysicalDeviceFormatProperties2(
 		r.physical_device,
@@ -721,8 +720,7 @@ create_dmabuf_ring :: proc(
 		.COLOR_ATTACHMENT,
 		.COLOR_ATTACHMENT_BLEND,
 	}
-	candidates := make([dynamic]u64, 0, len(gpu_mods))
-	defer delete(candidates)
+	candidates := make([dynamic]u64, 0, len(gpu_mods), context.temp_allocator)
 
 	for gm in gpu_mods {
 		if !(gm.drmFormatModifierTilingFeatures >= req_feats) {
