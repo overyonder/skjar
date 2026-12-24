@@ -47,7 +47,8 @@ destroy_present_ring :: proc(r: ^Renderer) {
 	r.reserved = false
 	when ODIN_OS == .Linux {
 		if r.surface == 0 {
-			destroy_dmabuf_ring(r)
+			if r.shared.on do destroy_shared_ring(r)
+			else do destroy_dmabuf_ring(r)
 			return
 		}
 	}
@@ -73,7 +74,11 @@ create_present_ring :: proc(
 	ok: bool,
 ) {
 	when ODIN_OS == .Linux {
-		if r.surface == 0 do return create_dmabuf_ring(r, width, height)
+		if r.surface == 0 {
+			if !r.shared.on && create_dmabuf_ring(r, width, height) do return true
+			r.shared.on, r.explicit_sync = true, false
+			return create_shared_ring(r, width, height)
+		}
 	}
 	caps: vk.SurfaceCapabilitiesKHR
 	if res := r.fn.GetPhysicalDeviceSurfaceCapabilitiesKHR(
@@ -212,7 +217,7 @@ acquire_present_slot :: proc(
 
 present_slot :: proc(r: ^Renderer, index: u32) -> Frame_Status {
 	when ODIN_OS == .Linux {
-		if r.surface == 0 do return present_dmabuf(r, index)
+		if r.surface == 0 do return r.shared.on ? present_shared(r, index) : present_dmabuf(r, index)
 	}
 	// Presentation can outlive a frame fence. Reuse the signal semaphore
 	// only when the same image comes back.

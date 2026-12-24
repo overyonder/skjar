@@ -43,6 +43,7 @@ Dispatch :: struct {
 	CmdBindDescriptorSets:                        vk.ProcCmdBindDescriptorSets,
 	CmdBindPipeline:                              vk.ProcCmdBindPipeline,
 	CmdCopyBufferToImage:                         vk.ProcCmdCopyBufferToImage,
+	CmdCopyImageToBuffer:                         vk.ProcCmdCopyImageToBuffer,
 	CmdDraw:                                      vk.ProcCmdDraw,
 	CmdEndRendering:                              vk.ProcCmdEndRendering,
 	CmdPipelineBarrier2:                          vk.ProcCmdPipelineBarrier2,
@@ -85,6 +86,7 @@ Dispatch :: struct {
 	GetImageMemoryRequirements:                   vk.ProcGetImageMemoryRequirements,
 	GetImageSubresourceLayout:                    vk.ProcGetImageSubresourceLayout,
 	GetMemoryFdKHR:                               vk.ProcGetMemoryFdKHR,
+	GetMemoryHostPointerPropertiesEXT:            vk.ProcGetMemoryHostPointerPropertiesEXT,
 	GetSemaphoreFdKHR:                            vk.ProcGetSemaphoreFdKHR,
 	GetSwapchainImagesKHR:                        vk.ProcGetSwapchainImagesKHR,
 	MapMemory:                                    vk.ProcMapMemory,
@@ -248,6 +250,10 @@ load_device :: proc(p: ^Dispatch, device: vk.Device) {
 		device,
 		"vkCmdCopyBufferToImage",
 	)
+	p.CmdCopyImageToBuffer = auto_cast get(
+		device,
+		"vkCmdCopyImageToBuffer",
+	)
 	p.CmdDraw = auto_cast get(device, "vkCmdDraw")
 	p.CmdEndRendering = auto_cast get(
 		device,
@@ -368,6 +374,10 @@ load_device :: proc(p: ^Dispatch, device: vk.Device) {
 		"vkGetImageSubresourceLayout",
 	)
 	p.GetMemoryFdKHR = auto_cast get(device, "vkGetMemoryFdKHR")
+	p.GetMemoryHostPointerPropertiesEXT = auto_cast get(
+		device,
+		"vkGetMemoryHostPointerPropertiesEXT",
+	)
 	p.GetSemaphoreFdKHR = auto_cast get(
 		device,
 		"vkGetSemaphoreFdKHR",

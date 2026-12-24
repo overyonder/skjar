@@ -1,7 +1,5 @@
 package platform
 
-import "core:os"
-
 // DRM fourcc codes matching `VK_FORMAT_B8G8R8A8_SRGB` bytes.
 DRM_FORMAT_XRGB8888 :: u32(0x34325258) // 'X','R','2','4'
 DRM_FORMAT_ARGB8888 :: u32(0x34325241) // 'A','R','2','4'
@@ -104,7 +102,7 @@ destroy_syncobj_timeline :: proc(
 Attaches `buf_id` to the window surface, sets explicit acquire
 and release syncobj points when `acquire_tl != 0` and
 `release_tl != 0`, damages the surface, commits, and flushes
-immediately.
+immediately. `changed` is the part to damage in pixels, or all of it.
 */
 present_dmabuf :: proc(
 	win: ^Window,
@@ -115,6 +113,7 @@ present_dmabuf :: proc(
 	acquire_pt: u64,
 	release_tl: u32,
 	release_pt: u64,
+	changed := [4]u32{},
 ) -> bool {
 	return _present_dmabuf(
 		win,
@@ -125,6 +124,7 @@ present_dmabuf :: proc(
 		acquire_pt,
 		release_tl,
 		release_pt,
+		changed,
 	)
 }
 
@@ -136,16 +136,15 @@ buffer_is_released :: proc(win: ^Window, buf_id: u32) -> bool {
 	return _buffer_is_released(win, buf_id)
 }
 
-// Move a window which has shown nothing yet to Xwayland, which presents for
-// every driver. Other threads may already hold the wake event, so keep it.
-use_xwayland :: proc(win: ^Window) -> bool {
-	buf: [256]u8
-	if win.native.x11.display != nil || os.get_env(buf[:], "DISPLAY") == "" do return false
-	wake := win.native.wake_fd
-	win.native.can_wake = false
-	_close_window(win)
-	win.native.wake_fd, win.native.can_wake = wake, true
-	if connect_x11(win) != .None do return false
-	watch_appearance(win)
-	return open_x11(win, win.caption, win.app_id) == .None
+/*
+Makes one buffer for each of `ids` in ordinary memory, for a driver that has
+no GPU buffers to give or a compositor that takes none. They lie one after
+another in `pixels`, and the compositor reads them from there.
+*/
+create_shared_buffers :: proc(win: ^Window, width, height: u32, ids: []u32) -> (pixels: []u8, ok: bool) {
+	return _create_shared_buffers(win, width, height, ids)
+}
+
+destroy_shared_buffers :: proc(win: ^Window, pixels: []u8, ids: []u32) {
+	_destroy_shared_buffers(win, pixels, ids)
 }
