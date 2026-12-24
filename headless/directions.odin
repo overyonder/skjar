@@ -229,9 +229,9 @@ neighbour :: proc(
 	cross := max(0, abs(dy) - height)
 	aside := abs(dy)
 	// A wide row is straight below everything above it, however far away its
-	// centre is. Count that part of the way less, but still go to the nearest
-	// of several controls in a line.
-	if move == .Up || move == .Down do aside = max(aside * 0.25, aside - max(from.w, to.w) / 2)
+	// centre is. The farther that is, the less more of it counts, so that no
+	// window is too wide. In a line of controls, the nearest still comes first.
+	if move == .Up || move == .Down do aside = max(aside * 160 / (aside + 400), aside - max(from.w, to.w) / 2)
 	return gap + dx * 0.3 + aside * 0.4 + 3 * cross, true
 }
 
