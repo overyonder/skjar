@@ -144,10 +144,12 @@ x11_frame_pointer :: proc(win: ^Window, e: ^x.XEvent) -> bool {
 	case .LeaveNotify:
 		f.edges = {}
 	case .MotionNotify:
+		from := f.press
 		if drags_bar(win, i.mouse_x, i.mouse_y) {
-			// The release goes to the window manager.
+			// The release goes to the window manager. Start where the press was.
 			button_event(win, .Left, false, false)
-			move_or_resize(win, {}, m.x_root, m.y_root)
+			scale := pixel_scale(win)
+			move_or_resize(win, {}, m.x_root - i32((i.mouse_x - from.x) * scale), m.y_root - i32((i.mouse_y - from.y) * scale))
 			return true
 		}
 		edges := i.mouse_down ? {} : frame_edges(win, i.mouse_x, i.mouse_y, EDGE_INSIDE)
