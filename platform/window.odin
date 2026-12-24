@@ -243,6 +243,12 @@ configured :: #force_inline proc(win: ^Window) -> bool {
 	else do return true
 }
 
+// X11 shows a window as soon as it's told to, even an empty one. So the renderer
+// says when it has the first picture. Wayland waits for that by itself.
+show_first_picture :: #force_inline proc(win: ^Window) {
+	when ODIN_OS == .Linux do show_x11_window(win)
+}
+
 set_title :: proc(win: ^Window, title: string) {
 	if title == string(win.caption) do return
 	previous := win.caption

@@ -133,6 +133,7 @@ _fix_size :: proc(win: ^Window) {
 _set_fullscreen :: proc(win: ^Window) {
 	n := &win.native
 	if n.x11.open {
+		if !n.mapped do return
 		d := &n.x11.wire
 		tell_window_manager(&n.x11, x11_atom(d, "_NET_WM_STATE"), {u32(win.fullscreen), x11_atom(d, "_NET_WM_STATE_FULLSCREEN"), 0, 1, 0})
 	} else if win.fullscreen {
@@ -156,6 +157,7 @@ _set_fullscreen :: proc(win: ^Window) {
 _set_visible :: proc(win: ^Window) {
 	n := &win.native
 	if n.x11.open {
+		if !n.mapped do return
 		UNMAP_WINDOW :: 10
 		if win.hidden do x11_send(&n.x11.wire, UNMAP_WINDOW, 0, n.x11.window)
 		else do map_x11_window(&n.x11.wire, n.x11.window)

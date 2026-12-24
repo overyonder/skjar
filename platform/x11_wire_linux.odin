@@ -252,9 +252,7 @@ greet_x11 :: proc(d: ^X11, sock: linux.Fd, cookie: []u8, screen: int) -> (ok: bo
 }
 
 close_x11_display :: proc(d: ^X11) {
-	if !d.open do return
-	flush_x11(d)
-	linux.close(d.sock)
+	if d.open && flush_x11(d) do linux.close(d.sock)
 	delete(d.out)
 	delete(d.input)
 	delete(d.events)

@@ -25,6 +25,7 @@ X11_Window :: struct {
 	cursors:              [headless.Cursor]u32,
 	cursor_font:          u32,
 	frame:                X11_Frame,
+	maximize:             bool, // Asked for before the window is shown
 	input_method:         X11_Input_Method,
 }
 
@@ -107,7 +108,6 @@ open_x11 :: proc(
 	open_x11_keyboard(win)
 	apply_x11_cursor(win)
 	open_x11_frame(win)
-	map_x11_window(d, n.window)
 	// The driver has a connection of its own, and can only see a window that the
 	// server has already made. This answer means that it has.
 	GET_GEOMETRY :: 14
@@ -128,6 +128,23 @@ select_x11_events :: proc(d: ^X11, window: u32, events: bit_set[X11_Mask;u32]) {
 map_x11_window :: proc(d: ^X11, window: u32) {
 	MAP_WINDOW :: 8
 	x11_send(d, MAP_WINDOW, 0, window)
+}
+
+show_x11_window :: proc(win: ^Window) {
+	n := &win.native
+	d := &n.x11.wire
+	if !n.x11.open || n.mapped || win.hidden do return
+	n.mapped = true
+	// The window manager only answers requests about a window that it knows.
+	names := [?]string{"_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ"}
+	if win.fullscreen || n.x11.maximize {
+		atoms: [len(names)]u32
+		x11_atoms(d, names[:], atoms[:])
+		first, last := win.fullscreen ? 1 : 2, n.x11.maximize ? 4 : 2
+		change_property_words(d, n.x11.window, atoms[0], XA_ATOM, ..atoms[first:last])
+	}
+	map_x11_window(d, n.x11.window)
+	flush_x11(d)
 }
 
 // With a picture, the window goes above the others and around the window
@@ -240,7 +257,6 @@ x11_outputs :: proc(win: ^Window) {
 		append(&s.outputs, out)
 	}
 }
-
 
 x11_output_size :: proc(win: ^Window) -> (int, int) {
 	n := &win.native.x11
