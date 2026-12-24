@@ -112,12 +112,40 @@ init_renderer :: proc(
 	atlas_w: u32,
 	atlas_pixels: []u8,
 ) -> bool {
-	if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
 	library := platform.VULKAN_SOFTWARE_LIB
+	when ODIN_OS == .Linux {
+		// Checking the calls takes the loader.
+		when ODIN_DEBUG do if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
+		found: [MOST_DRIVERS]string
+		for driver in find_drivers(&found) do if start_renderer(r, win, driver, atlas_w, atlas_pixels) do return true
+	}
+	if start_renderer(r, win, platform.VULKAN_LOADER_LIB, atlas_w, atlas_pixels) do return true
 	when ODIN_OS == .Linux {
 		library = beside_program(library)
 	}
 	return start_renderer(r, win, library, atlas_w, atlas_pixels)
+}
+
+// Vulkan's loader, or a driver by itself
+@(private)
+open_driver :: proc(library: string) -> (lib: dynlib.Library, get: vk.ProcGetInstanceProcAddr, ok: bool) {
+	lib, ok = dynlib.load_library(library)
+	if !ok {
+		fmt.eprintfln("vulkan: cannot load %s: %s", library, dynlib.last_error())
+		return
+	}
+	address: rawptr
+	if agree, driver := dynlib.symbol_address(lib, "vk_icdNegotiateLoaderICDInterfaceVersion"); driver {
+		// Since the fifth version a driver takes any newer Vulkan, and makes its
+		// surfaces itself.
+		version := u32(5)
+		(cast(proc "system" (version: ^u32) -> vk.Result)agree)(&version)
+		address, ok = dynlib.symbol_address(lib, "vk_icdGetInstanceProcAddr")
+	} else {
+		address, ok = dynlib.symbol_address(lib, "vkGetInstanceProcAddr")
+	}
+	if !ok do dynlib.unload_library(lib)
+	return lib, vk.ProcGetInstanceProcAddr(address), ok
 }
 
 @(private = "file")
@@ -144,22 +172,9 @@ start_renderer :: proc(
 		})
 	}
 
-	lib, lib_ok := dynlib.load_library(library)
-	if !lib_ok {
-		fmt.eprintf("vulkan: failed to load %s\n", library)
-		return false
-	}
+	lib, get, opened := open_driver(library)
+	if !opened do return false
 	r.lib = lib
-
-	get_proc, proc_ok := dynlib.symbol_address(
-		lib,
-		"vkGetInstanceProcAddr",
-	)
-	if !proc_ok || get_proc == nil {
-		fmt.eprintln("vulkan: vkGetInstanceProcAddr missing")
-		return false
-	}
-	get := vk.ProcGetInstanceProcAddr(get_proc)
 	if !load_global(&r.fn, get) do return false
 
 	if !create_instance(r) {
@@ -700,6 +715,8 @@ has_instance_layer :: proc(
 	name: cstring,
 ) -> bool {
 	count: u32
+	// A driver by itself has no layers.
+	if r.fn.EnumerateInstanceLayerProperties == nil do return false
 	if r.fn.EnumerateInstanceLayerProperties(&count, nil) !=
 		   .SUCCESS ||
 	   count == 0 {
@@ -807,6 +824,20 @@ debug_utils_callback :: proc "system" (
 	return false
 }
 
+@(private)
+card_score :: proc(type: vk.PhysicalDeviceType) -> int {
+	switch type {
+	case .DISCRETE_GPU:
+		return 100
+	case .INTEGRATED_GPU:
+		return 50
+	case .VIRTUAL_GPU, .OTHER:
+		return 10
+	case .CPU:
+	}
+	return 0 // Software rendering, only when there is no usable GPU
+}
+
 @(private = "file")
 pick_physical_device :: proc(r: ^Renderer) -> bool {
 	count: u32
@@ -879,18 +910,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 			continue
 		}
 
-		score := 10
-		switch props.deviceType {
-		case .DISCRETE_GPU:
-			score = 100
-		case .INTEGRATED_GPU:
-			score = 50
-		case .VIRTUAL_GPU, .OTHER:
-			score = 10
-		case .CPU:
-			// Software rendering, only when there is no usable GPU.
-			score = 0
-		}
+		score := card_score(props.deviceType)
 		if can_explicit {
 			score += 5
 		}
@@ -1199,7 +1219,7 @@ create_ui_buffers_and_descriptors :: proc(
 		}
 	}
 
-	bindings := [5]vk.DescriptorSetLayoutBinding {
+	bindings := [6]vk.DescriptorSetLayoutBinding {
 		{
 			binding = 0,
 			descriptorType = .STORAGE_BUFFER,
@@ -1230,6 +1250,12 @@ create_ui_buffers_and_descriptors :: proc(
 			descriptorCount = 1,
 			stageFlags = {.FRAGMENT},
 		},
+		{
+			binding = 5,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			stageFlags = {.FRAGMENT},
+		},
 	}
 	dsl_info := vk.DescriptorSetLayoutCreateInfo {
 		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -1256,7 +1282,7 @@ create_ui_buffers_and_descriptors :: proc(
 		},
 		{
 			type = .COMBINED_IMAGE_SAMPLER,
-			descriptorCount = 6 * MAX_FRAMES_IN_FLIGHT,
+			descriptorCount = 8 * MAX_FRAMES_IN_FLIGHT,
 		},
 	}
 	pool_info := vk.DescriptorPoolCreateInfo {
@@ -1312,6 +1338,11 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 		imageView   = r.stream.font.view,
 		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
 	}
+	blocks := img_info
+	if r.stream.blocks.view != 0 {
+		blocks.sampler, blocks.imageView =
+			r.stream.blocks.sampler, r.stream.blocks.view
+	}
 	art := img_info
 	if r.stream.pictures.view != 0 {
 		art.sampler, art.imageView =
@@ -1332,7 +1363,7 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 		offset = 0,
 		range  = r.clip_bufs[i].size,
 	}
-	writes := [5]vk.WriteDescriptorSet {
+	writes := [6]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstSet = r.desc_sets[i],
@@ -1373,6 +1404,14 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &cache_img,
 		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.desc_sets[i],
+			dstBinding = 5,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &blocks,
+		},
 	}
 	r.fn.UpdateDescriptorSets(
 		r.device,
@@ -1390,6 +1429,11 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 		imageView   = r.stream.font.view,
 		imageLayout = .SHADER_READ_ONLY_OPTIMAL,
 	}
+	blocks := img_info
+	if r.stream.blocks.view != 0 {
+		blocks.sampler, blocks.imageView =
+			r.stream.blocks.sampler, r.stream.blocks.view
+	}
 	art := img_info
 	if r.stream.pictures.view != 0 {
 		art.sampler, art.imageView =
@@ -1405,7 +1449,7 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 		offset = 0,
 		range  = r.clip_bufs[i].size,
 	}
-	writes := [5]vk.WriteDescriptorSet {
+	writes := [6]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstSet = r.stream.cache_desc_sets[i],
@@ -1445,6 +1489,14 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 			descriptorCount = 1,
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &img_info,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			dstBinding = 5,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &blocks,
 		},
 	}
 	r.fn.UpdateDescriptorSets(

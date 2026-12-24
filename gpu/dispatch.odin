@@ -118,8 +118,7 @@ load_global :: proc(
 	)
 	return(
 		p.CreateInstance != nil &&
-		p.EnumerateInstanceExtensionProperties != nil &&
-		p.EnumerateInstanceLayerProperties != nil \
+		p.EnumerateInstanceExtensionProperties != nil \
 	)
 }
 

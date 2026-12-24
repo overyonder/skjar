@@ -1,0 +1,162 @@
+#+private
+package gpu
+
+import "core:dynlib"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sys/linux"
+import vk "vendor:vulkan"
+
+/*
+Finds the graphics driver without Vulkan's loader. That one opens every driver
+on the system, and some systems keep it where a program can't find it. The
+kernel says which cards there are, and each driver leaves a small file that
+says where it is.
+*/
+MOST_DRIVERS :: 8
+
+@(private = "file", rodata)
+DRIVER_OF := [?]struct {kernel, library: string} {
+	{"amdgpu", "radeon"},
+	{"nvidia", "nvidia"},
+	{"nouveau", "nouveau"},
+	{"xe", "intel"},
+	{"i915", "intel"},
+	{"virtio-pci", "virtio"},
+	{"virtio_gpu", "virtio"},
+	{"asahi", "asahi"},
+	{"msm_dpu", "freedreno"},
+	{"v3d", "broadcom"},
+	{"panfrost", "panfrost"},
+	{"panthor", "panfrost"},
+	{"powervr", "powervr"},
+}
+
+// The drivers for the cards in this computer, the fastest card's first
+find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
+	count := 0
+	temp := context.temp_allocator
+	list := os.get_env("VK_DRIVER_FILES", temp)
+	if list == "" do list = os.get_env("VK_ICD_FILENAMES", temp)
+	if list != "" {
+		for path in strings.split_iterator(&list, ":") do add_driver(path, "", found, &count)
+		return order_drivers(found[:count])
+	}
+
+	wanted: [MOST_DRIVERS]string
+	cards := 0
+	for minor in 128 ..< 128 + MOST_DRIVERS {
+		path: [64]u8
+		fmt.bprintf(path[:len(path) - 1], "/sys/class/drm/renderD%d/device/driver", minor)
+		target: [256]u8
+		size, problem := linux.readlink(cstring(&path[0]), target[:])
+		if problem != .NONE do continue
+		kernel := string(target[:size])
+		kernel = kernel[strings.last_index_byte(kernel, '/') + 1:]
+		for d in DRIVER_OF do if d.kernel == kernel {
+			wanted[cards] = d.library
+			cards += 1
+			break
+		}
+	}
+	if cards == 0 do return nil
+
+	home := os.get_env("HOME", temp)
+	config, data := os.get_env("XDG_CONFIG_HOME", temp), os.get_env("XDG_DATA_HOME", temp)
+	if config == "" do config = fmt.tprintf("%s/.config", home)
+	if data == "" do data = fmt.tprintf("%s/.local/share", home)
+	places := [?]string {
+		config,
+		"/etc/xdg",
+		"/etc",
+		data,
+		"/run/opengl-driver/share",
+		"/usr/local/share",
+		"/usr/share",
+	}
+	for place in places {
+		folder := fmt.tprintf("%s/vulkan/icd.d", place)
+		files, problem := os.read_all_directory_by_path(folder, temp)
+		if problem != nil do continue
+		for file in files do if strings.has_suffix(file.name, ".json") {
+			for card in wanted[:cards] do add_driver(file.fullpath, card, found, &count)
+		}
+	}
+	return order_drivers(found[:count])
+}
+
+// Take the library from a driver's file, if its name says that it's for this
+// card.
+@(private = "file")
+add_driver :: proc(path, card: string, found: ^[MOST_DRIVERS]string, count: ^int) {
+	if count^ == len(found) || strings.contains(path, ".i686.") do return
+	file, problem := os.read_entire_file(path, context.temp_allocator)
+	if problem != nil do return
+	text := string(file)
+	if value_of(text, "library_arch") == "32" do return
+	library := value_of(text, "library_path")
+	if library == "" || !strings.contains(library, card) do return
+	if library[0] != '/' && strings.contains_rune(library, '/') {
+		library = fmt.tprintf("%s/%s", path[:max(0, strings.last_index_byte(path, '/'))], library)
+	}
+	for known in found[:count^] do if known == library do return
+	found[count^] = library
+	count^ += 1
+}
+
+// These files are JSON, but only two of their texts matter.
+@(private = "file")
+value_of :: proc(text, name: string) -> string {
+	at := strings.index(text, name)
+	if at < 0 do return ""
+	rest := text[at + len(name):]
+	parts := strings.split_n(rest, "\"", 4, context.temp_allocator)
+	return len(parts) == 4 && strings.contains_rune(parts[1], ':') ? parts[2] : ""
+}
+
+// Several cards, as in many laptops: ask each driver what it has.
+@(private = "file")
+order_drivers :: proc(list: []string) -> []string {
+	if len(list) < 2 do return list
+	scores: [MOST_DRIVERS]int
+	for library, i in list do scores[i] = best_card(library)
+	for i in 1 ..< len(list) {
+		for j := i; j > 0 && scores[j] > scores[j - 1]; j -= 1 {
+			scores[j], scores[j - 1] = scores[j - 1], scores[j]
+			list[j], list[j - 1] = list[j - 1], list[j]
+		}
+	}
+	return list
+}
+
+@(private = "file")
+best_card :: proc(library: string) -> (score: int) {
+	fn: Dispatch
+	lib, get, opened := open_driver(library)
+	if !opened do return
+	defer dynlib.unload_library(lib)
+	if !load_global(&fn, get) do return
+	app := vk.ApplicationInfo {
+		sType      = .APPLICATION_INFO,
+		apiVersion = vk.API_VERSION_1_3,
+	}
+	info := vk.InstanceCreateInfo {
+		sType            = .INSTANCE_CREATE_INFO,
+		pApplicationInfo = &app,
+	}
+	instance: vk.Instance
+	if fn.CreateInstance(&info, nil, &instance) != .SUCCESS do return
+	load_instance(&fn, get, instance)
+	defer fn.DestroyInstance(instance, nil)
+	devices: [8]vk.PhysicalDevice
+	count := u32(len(devices))
+	res := fn.EnumeratePhysicalDevices(instance, &count, &devices[0])
+	if res != .SUCCESS && res != .INCOMPLETE do return
+	for device in devices[:count] {
+		about: vk.PhysicalDeviceProperties
+		fn.GetPhysicalDeviceProperties(device, &about)
+		if about.apiVersion >= vk.API_VERSION_1_3 do score = max(score, card_score(about.deviceType))
+	}
+	return
+}

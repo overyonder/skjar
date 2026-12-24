@@ -18,6 +18,7 @@ PICTURE_BUDGET  :: 12 * 1024 * 1024
 QUAD_FLAG_RGBA  :: u32(4)
 CACHE_SIDE      :: 4096
 QUAD_FLAG_CACHE :: u32(512)
+QUAD_FLAG_BLOCKS :: QUAD_FLAG_RGBA | u32(1024)
 
 /*
 Single UI primitive (solid rect, rounded bordered box, or R8
@@ -101,23 +102,26 @@ queue_font :: proc(
 }
 
 picture_room :: proc(r: ^Renderer) -> int {
-	if r.stream.count == len(r.stream.regions) do return 0
+	if r.stream.count + r.stream.block_count == len(r.stream.regions) do return 0
 	return PICTURE_BUDGET - r.stream.bytes
 }
 
 // A pending frame can survive a redraw or surface resize. Don't let two
 // copies target the same pixels in a single buffer-to-image operation.
-picture_fits :: proc(r: ^Renderer, x, y, w, h: int) -> bool {
+picture_fits :: proc(r: ^Renderer, x, y, w, h: int, blocks := false) -> bool {
 	if x < 0 ||
 	   y < 0 ||
 	   w <= 0 ||
 	   h <= 0 ||
 	   w > PICTURE_SIDE - x ||
 	   h > PICTURE_SIDE - y ||
-	   w * h * 4 > picture_room(r) {
+	   (blocks ? w * h : w * h * 4) > picture_room(r) {
 		return false
 	}
-	for &region in r.stream.regions[:r.stream.count] {
+	s := &r.stream
+	if blocks && (x | y | w | h) & 3 != 0 do return false
+	pending := blocks ? s.regions[len(s.regions) - s.block_count:] : s.regions[:s.count]
+	for &region in pending {
 		left, top, width, height := picture_bounds(&region)
 		if x < left + width &&
 		   y < top + height &&
