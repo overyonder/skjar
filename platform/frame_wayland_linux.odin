@@ -277,56 +277,22 @@ release_frame :: proc(n: ^Native_Window) {
 	f.buffer, f.manager = 0, 0
 }
 
-// Whether an event about the pointer was for one of the patches.
-patch_pointer :: proc(win: ^Window, opcode: u32, payload: []u8) -> bool {
-	n := &win.native
-	f := &n.shell_frame
-	off := 0
-	switch opcode {
-	case WL_POINTER_EVT_ENTER:
-		serial, _ := wl_read_u32(payload, &off)
-		surface, ok := wl_read_u32(payload, &off)
-		if !ok || surface == 0 do return false
-		for p, i in f.patches {
-			if p.surface != surface do continue
-			f.under = i + 1
-			n.pointer_serial = serial
-			follow_patch(win, payload, &off)
-			return true
-		}
-		f.under = 0
-		return false
-	case WL_POINTER_EVT_LEAVE:
-		if f.under == 0 do return false
-		f.under, win.frame.edges = 0, {}
-		return true
-	case WL_POINTER_EVT_MOTION:
-		if f.under == 0 do return false
-		wl_read_u32(payload, &off)
-		follow_patch(win, payload, &off)
-		return true
-	case WL_POINTER_EVT_BUTTON:
-		if f.under == 0 do return false
-		serial, _ := wl_read_u32(payload, &off)
-		wl_read_u32(payload, &off)
-		button, _ := wl_read_u32(payload, &off)
-		state, ok := wl_read_u32(payload, &off)
-		if ok && button == EVDEV_BTN_LEFT && state == WL_POINTER_BUTTON_PRESSED do wayland_resize(win, win.frame.edges, serial)
-		return true
-	}
-	return f.under != 0
+// Note which surface has the pointer. Its events count from that surface's corner,
+// and KDE goes on naming the same one after a pull or a move, until the next click,
+// wherever the pointer is by then. So only the place in the window tells what's there.
+pointer_surface :: proc(n: ^Native_Window, surface: u32) {
+	n.shell_frame.under = 0
+	for p, i in n.shell_frame.patches do if p.surface != 0 && p.surface == surface do n.shell_frame.under = i + 1
 }
 
-@(private = "file")
-follow_patch :: proc(win: ^Window, payload: []u8, off: ^int) {
-	f := &win.native.shell_frame
-	fx, ok1 := wl_read_i32(payload, off)
-	fy, ok2 := wl_read_i32(payload, off)
-	if !ok1 || !ok2 do return
-	r := patch_rect(f.size, f.under - 1)
-	edges := frame_edges(win, r.x + f32(fx) / 256, r.y + f32(fy) / 256, 0)
-	win.frame.edges = edges
-	send_wayland_cursor(win, edge_cursor(edges))
+place_pointer :: proc(win: ^Window, x, y: i32) {
+	f, i := &win.native.shell_frame, win.input
+	r: headless.Rect
+	if f.under != 0 do r = patch_rect(f.size, f.under - 1)
+	i.mouse_x, i.mouse_y = r.x + f32(x) / 256, r.y + f32(y) / 256
+	// On an edge, nothing in the window lies under the pointer.
+	i.mouse_inside = !wayland_frame_motion(win)
+	motion_event(win)
 }
 
 wayland_resize :: proc(win: ^Window, edges: Edges, serial: u32) {
@@ -372,11 +338,9 @@ wayland_frame_button :: proc(win: ^Window, button: Button, down: bool, ms, seria
 		return false
 	}
 	x, y := i.mouse_x, i.mouse_y
-	if button == .Left {
-		if edges := frame_edges(win, x, y, wayland_reach(n)); edges != {} {
-			wayland_resize(win, edges, serial)
-			return true
-		}
+	if edges := frame_edges(win, x, y, wayland_reach(n)); edges != {} {
+		if button == .Left do wayland_resize(win, edges, serial)
+		return true
 	}
 	if frame_part(win, x, y) != .Bar do return false
 	#partial switch button {
