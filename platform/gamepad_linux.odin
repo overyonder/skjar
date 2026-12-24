@@ -1,15 +1,16 @@
 #+build linux
 package platform
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:mem"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:sys/linux"
 import "core:thread"
 
-// Only joystick event nodes classified by udev and reporting BTN_GAMEPAD
-// are opened. Never grab a controller or read a keyboard. The owner of the
+// Only event nodes that the kernel says are gamepads are opened. Never grab a controller or read a keyboard. The owner of the
 // active surface gets navigation, and only an edge can confirm a choice.
 Gamepads :: struct {
 	window:          ^Window,
@@ -19,30 +20,6 @@ Gamepads :: struct {
 	using stream:    Pad_Stream,
 	generation:      u64,
 	active, closing: bool,
-}
-
-foreign import udev "system:udev"
-foreign udev {
-	udev_new                                        :: proc() -> rawptr ---
-	udev_unref                                      :: proc(bus: rawptr) -> rawptr ---
-	udev_enumerate_new                              :: proc(bus: rawptr) -> rawptr ---
-	udev_enumerate_unref                            :: proc(list: rawptr) -> rawptr ---
-	udev_enumerate_add_match_subsystem              :: proc(list: rawptr, subsystem: cstring) -> i32 ---
-	udev_enumerate_add_match_property               :: proc(list: rawptr, key, value: cstring) -> i32 ---
-	udev_enumerate_scan_devices                     :: proc(list: rawptr) -> i32 ---
-	udev_enumerate_get_list_entry                   :: proc(list: rawptr) -> rawptr ---
-	udev_list_entry_get_name                        :: proc(entry: rawptr) -> cstring ---
-	udev_list_entry_get_next                        :: proc(entry: rawptr) -> rawptr ---
-	udev_device_new_from_syspath                    :: proc(bus: rawptr, path: cstring) -> rawptr ---
-	udev_device_get_devnode                         :: proc(device: rawptr) -> cstring ---
-	udev_device_get_property_value                  :: proc(device: rawptr, key: cstring) -> cstring ---
-	udev_device_unref                               :: proc(device: rawptr) -> rawptr ---
-	udev_monitor_unref                              :: proc(monitor: rawptr) -> rawptr ---
-	udev_monitor_new_from_netlink                   :: proc(bus: rawptr, source: cstring) -> rawptr ---
-	udev_monitor_filter_add_match_subsystem_devtype :: proc(monitor: rawptr, subsystem, kind: cstring) -> i32 ---
-	udev_monitor_enable_receiving                   :: proc(monitor: rawptr) -> i32 ---
-	udev_monitor_get_fd                             :: proc(monitor: rawptr) -> i32 ---
-	udev_monitor_receive_device                     :: proc(monitor: rawptr) -> rawptr ---
 }
 
 Pad_Axis   :: struct {
@@ -220,7 +197,8 @@ read_pad_events :: proc(
 	return buffer[:int(got) / size_of(Pad_Event)], true
 }
 
-PAD_LIMIT :: 8
+PAD_FOLDER :: "/dev/input"
+PAD_LIMIT  :: 8
 Pad_Set   :: struct {
 	wait:    [PAD_LIMIT + 2]linux.Poll_Fd,
 	devices: [PAD_LIMIT]Pad_Device,
@@ -235,62 +213,91 @@ clear_pads :: proc(set: ^Pad_Set) {
 	set.count = 0
 }
 
-discover_pads :: proc(set: ^Pad_Set, bus: rawptr) {
+// The kernel lists what each device can do in /sys, so finding the gamepads
+// takes no look at a keyboard. The words come highest first.
+is_pad :: proc(event: int) -> bool {
+	path: [64]u8
+	fmt.bprintf(
+		path[:len(path) - 1],
+		"/sys/class/input/event%d/device/capabilities/key",
+		event,
+	)
+	fd, problem := linux.open(cstring(&path[0]), {.CLOEXEC})
+	if problem != .NONE do return false
+	defer linux.close(fd)
+	text: [256]u8
+	size, issue := linux.read(fd, text[:])
+	if issue != .NONE do return false
+	keys: [12]u64
+	words := strings.trim_space(string(text[:size]))
+	for &word in keys {
+		at := strings.last_index_byte(words, ' ')
+		word, _ = strconv.parse_u64_of_base(words[at + 1:], 16)
+		if at < 0 do break
+		words = words[:at]
+	}
+	has :: proc(keys: []u64, code: int) -> bool {
+		return keys[code / 64] >> uint(code % 64) & 1 != 0
+	}
+	// BTN_GAMEPAD, and at least one more beside it
+	if !has(keys[:], 0x130) || intrinsics.count_ones(keys[4] >> 48) < 2 do return false
+	// Some mice, tablets and keyboards claim gamepad buttons as well. These are
+	// the signs that udev and libinput know them by.
+	for code in 0x110 ..= 0x11f do if has(keys[:], code) do return false
+	for code in 0x140 ..= 0x14f do if has(keys[:], code) do return false
+	typing := 0
+	for code in ([?]int{29, 58, 69, 110, 113, 140, 144, 155, 164, 224}) {
+		typing += int(has(keys[:], code))
+	}
+	return typing < 4
+}
+
+discover_pads :: proc(set: ^Pad_Set, arriving: bool) {
 	clear_pads(set)
-	list := udev_enumerate_new(bus)
-	if list == nil do return
-	defer udev_enumerate_unref(list)
-	if udev_enumerate_add_match_subsystem(list, "input") < 0 ||
-	   udev_enumerate_add_match_property(
-		   list,
-		   "ID_INPUT_JOYSTICK",
-		   "1",
-	   ) <
-		   0 ||
-	   udev_enumerate_scan_devices(list) < 0 {
-		fmt.eprintln("Cannot enumerate controllers.")
+	folder, problem := linux.open(
+		PAD_FOLDER,
+		{.CLOEXEC, .DIRECTORY},
+	)
+	if problem != .NONE {
+		if problem != .ENOENT do fmt.eprintln("Cannot list controllers", problem)
 		return
 	}
-	for it := udev_enumerate_get_list_entry(list);
-	    it != nil;
-	    it = udev_list_entry_get_next(it) {
-		if set.count == PAD_LIMIT do break
-		node := udev_device_new_from_syspath(
-			bus,
-			udev_list_entry_get_name(it),
-		)
-		if node == nil do continue
-		defer udev_device_unref(node)
-		path := udev_device_get_devnode(node)
-		if path == nil || !strings.has_prefix(string(path), "/dev/input/event") do continue
-		if string(
-			   udev_device_get_property_value(
-				   node,
-				   "ID_INPUT_JOYSTICK",
-			   ),
-		   ) !=
-			   "1" ||
-		   string(
-			   udev_device_get_property_value(
-				   node,
-				   "ID_INPUT_KEYBOARD",
-			   ),
-		   ) ==
-			   "1" {
-			continue
+	defer linux.close(folder)
+	EVENT_LIMIT :: 1024
+	present: [EVENT_LIMIT]bool
+	names: [4096]u8
+	for {
+		size, issue := linux.getdents(folder, names[:])
+		if issue != .NONE || size == 0 do break
+		at := 0
+		for entry in linux.dirent_iterate_buf(names[:size], &at) {
+			name := linux.dirent_name(entry)
+			if !strings.has_prefix(name, "event") do continue
+			number, ok := strconv.parse_int(name[5:], 10)
+			if ok && number >= 0 && number < EVENT_LIMIT do present[number] = true
 		}
+	}
+	for here, number in present {
+		if set.count == PAD_LIMIT do break
+		if !here || !is_pad(number) do continue
+		path: [32]u8
+		fmt.bprintf(
+			path[:len(path) - 1],
+			PAD_FOLDER + "/event%d",
+			number,
+		)
 		fd, err := linux.open(
-			path,
+			cstring(&path[0]),
 			{.CLOEXEC, .NONBLOCK, .NOFOLLOW},
 		)
 		if err != .NONE {
-			if err != .ENOENT && err != .ENODEV do fmt.eprintln("Cannot read controller", string(path), err)
+			// The system allows us to read a new controller a moment after it
+			// appears. That wakes us again.
+			if err == .EACCES && arriving do continue
+			if err != .ENOENT && err != .ENODEV do fmt.eprintln("Cannot read controller", cstring(&path[0]), err)
 			continue
 		}
-		keys: [96]u8
-		if !pad_query(fd, 0x21, &keys) ||
-		   keys[0x130 / 8] & 1 == 0 ||
-		   !pad_snapshot(fd, &set.devices[set.count]) {
+		if !pad_snapshot(fd, &set.devices[set.count]) {
 			close_pad(fd)
 			continue
 		}
@@ -347,42 +354,30 @@ pad_thread :: proc(p: ^Gamepads) {
 		sync.mutex_unlock(&p.lock)
 		wake_window(p.window)
 	}
-	bus := udev_new()
-	if bus == nil {
-		fmt.eprintln(
-			"Cannot connect to the controller device list.",
-		)
-		return
-	}
-	defer udev_unref(bus)
 	set: Pad_Set
 	defer clear_pads(&set)
 	set.wait[0] = {
 		fd     = p.notify,
 		events = {.IN},
 	}
-	monitor := udev_monitor_new_from_netlink(bus, "udev")
-	defer if monitor != nil do udev_monitor_unref(monitor)
-	if monitor == nil ||
-	   udev_monitor_filter_add_match_subsystem_devtype(
-		   monitor,
-		   "input",
-		   nil,
-	   ) <
-		   0 ||
-	   udev_monitor_enable_receiving(monitor) < 0 {
-		fmt.eprintln("Cannot follow controller connections.")
+	watch, problem := linux.inotify_init1({.CLOEXEC, .NONBLOCK})
+	if problem == .NONE {
+		_, problem = linux.inotify_add_watch(watch, "/dev", {.CREATE})
+	}
+	defer if watch > 0 do linux.close(watch)
+	if problem != .NONE {
+		fmt.eprintln(
+			"Cannot follow controller connections.",
+			problem,
+		)
 		return
 	}
 	set.wait[1] = {
-		fd     = linux.Fd(udev_monitor_get_fd(monitor)),
+		fd     = watch,
 		events = {.IN},
 	}
-	if set.wait[1].fd < 0 {
-		fmt.eprintln("No controller monitor descriptor.")
-		return
-	}
-	refresh := true
+	follow_pads(watch)
+	refresh, arriving := true, false
 	for {
 		sync.mutex_lock(&p.lock)
 		active, closing, generation :=
@@ -390,7 +385,7 @@ pad_thread :: proc(p: ^Gamepads) {
 		sync.mutex_unlock(&p.lock)
 		if closing do return
 		if refresh {
-			if active do discover_pads(&set, bus)
+			if active do discover_pads(&set, arriving)
 			else do clear_pads(&set)
 			publish_pad(
 				p,
@@ -401,7 +396,7 @@ pad_thread :: proc(p: ^Gamepads) {
 				true,
 				refresh = true,
 			)
-			refresh = false
+			refresh, arriving = false, false
 		}
 		n, err := linux.poll(set.wait[:2 + set.count], -1)
 		if err == .EINTR do continue
@@ -424,19 +419,13 @@ pad_thread :: proc(p: ^Gamepads) {
 			refresh = true
 		}
 		if set.wait[1].revents != {} {
-			if .IN not_in set.wait[1].revents {
+			if !pads_changed(watch, &arriving) {
 				fmt.eprintln(
 					"Lost connection to the controller device list.",
 				)
 				return
 			}
-			for {
-				node := udev_monitor_receive_device(monitor)
-				if node == nil do break
-				path := udev_device_get_devnode(node)
-				if path != nil && strings.has_prefix(string(path), "/dev/input/event") do refresh = true
-				udev_device_unref(node)
-			}
+			refresh |= arriving
 		}
 		if refresh || !active do continue
 		for slot, i in set.wait[2:2 + set.count] {
@@ -464,6 +453,42 @@ pad_thread :: proc(p: ^Gamepads) {
 				d.scroll != {} && d.scroll != before ||
 				pad_moved(prev, d.sticks)
 			publish_pad(p, &set, generation, i, edges, claim)
+		}
+	}
+}
+
+// The folder leaves with its last device and returns with the next, so the
+// one above it is watched as well. ATTRIB is when we become allowed to read a
+// device.
+follow_pads :: proc(watch: linux.Fd) {
+	_, problem := linux.inotify_add_watch(
+		watch,
+		PAD_FOLDER,
+		{.CREATE, .DELETE, .ATTRIB},
+	)
+	if problem != .NONE && problem != .ENOENT do fmt.eprintln("Cannot follow controller connections.", problem)
+}
+
+// Take all that inotify has to say. Only event nodes matter, or that it lost
+// count of them.
+pads_changed :: proc(watch: linux.Fd, changed: ^bool) -> bool {
+	for {
+		notes: [4096]u8
+		size, problem := linux.read(watch, notes[:])
+		if problem == .EINTR do continue
+		if problem == .EAGAIN do return true
+		if problem != .NONE || size <= 0 do return false
+		for at := 0; at < size; {
+			note: linux.Inotify_Event
+			head := int(offset_of(linux.Inotify_Event, name))
+			copy(mem.byte_slice(&note, head), notes[at:])
+			name := strings.truncate_to_byte(
+				string(notes[at + head:][:note.len]),
+				0,
+			)
+			at += head + int(note.len)
+			if name == "input" do follow_pads(watch)
+			if .Q_OVERFLOW in note.mask || name == "input" || strings.has_prefix(name, "event") do changed^ = true
 		}
 	}
 }
