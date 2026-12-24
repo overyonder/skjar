@@ -36,7 +36,7 @@ float sd_rounded_box(thread const float2& p, thread const float2& b, thread cons
     return (length(fast::max(q, float2(0.0))) + fast::min(fast::max(q.x, q.y), 0.0)) - rad;
 }
 
-fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _57 [[buffer(1)]], texture2d<float> font_atlas [[texture(2)]], texture2d<float> pictures [[texture(3)]], texture2d<float> caches [[texture(4)]], sampler font_atlasSmplr [[sampler(2)]], sampler picturesSmplr [[sampler(3)]], sampler cachesSmplr [[sampler(4)]])
+fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _57 [[buffer(1)]], texture2d<float> font_atlas [[texture(2)]], texture2d<float> pictures [[texture(3)]], texture2d<float> caches [[texture(4)]], texture2d<float> blocks [[texture(5)]], sampler font_atlasSmplr [[sampler(2)]], sampler picturesSmplr [[sampler(3)]], sampler cachesSmplr [[sampler(4)]], sampler blocksSmplr [[sampler(5)]])
 {
     ui_frag_out out = {};
     float4 clip = _57.clips[in.in_clip_index];
@@ -84,7 +84,16 @@ fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _
     }
     if ((in.in_flags & 4u) != 0u)
     {
-        float4 col_1 = pictures.sample(picturesSmplr, in.in_uv) * in.in_color;
+        float4 _170;
+        if ((in.in_flags & 1024u) != 0u)
+        {
+            _170 = blocks.sample(blocksSmplr, in.in_uv);
+        }
+        else
+        {
+            _170 = pictures.sample(picturesSmplr, in.in_uv);
+        }
+        float4 col_1 = _170 * in.in_color;
         if (in.in_shape.x > 0.0)
         {
             float2 param = in.in_local_pos;
@@ -133,25 +142,25 @@ fragment ui_frag_out ui_frag(ui_frag_in in [[stage_in]], const device ClipBuf& _
         float4 v = in.in_border_color;
         float a = (v.x * p.y) - (v.y * p.x);
         float b = (p.x * v.w) - (p.y * v.z);
-        float _366;
+        float _379;
         if (in.in_shape.y > 1.0)
         {
-            _366 = 1.0;
+            _379 = 1.0;
         }
         else
         {
-            float _373;
+            float _386;
             if (in.in_shape.y > 0.0)
             {
-                _373 = fast::max(a, b);
+                _386 = fast::max(a, b);
             }
             else
             {
-                _373 = fast::min(a, b);
+                _386 = fast::min(a, b);
             }
-            _366 = _373;
+            _379 = _386;
         }
-        float sweep = _366;
+        float sweep = _379;
         float t = 0.5 * in.in_shape.x;
         float ring = t - abs(length(p) - (in.in_half_size.x - t));
         float alpha_1 = smoothstep(-0.5, 0.5, fast::min(ring, sweep));

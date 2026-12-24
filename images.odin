@@ -46,6 +46,27 @@ push_image :: proc(
 	)
 }
 
+// A picture from the BC7 texture, as large as the box allows. scale is the number
+// of screen pixels in a unit. If the picture was made for this size, each of its
+// pixels lands on exactly one of the screen's.
+fit_blocks :: proc(ctx: ^Context, g: Glyph, x, y, w, h, scale: f32, opacity := u8(255), radius := f32(0)) {
+	if g.w <= 0 || g.h <= 0 || w <= 0 || h <= 0 || scale <= 0 do return
+	k := min(w/g.w, h/g.h) * scale
+	if abs(k-1) < 0.02 do k = 1
+	wide, high := math.round(g.w*k), math.round(g.h*k)
+	// When enlarging, the outer pixels would mix with whatever lies beside
+	// them in the texture.
+	edge := 0.5 * max(0, 1 - 1/k)
+	append(&ctx.quads, gpu.UI_Quad {
+		rect          = {math.round((x + w/2)*scale - wide/2), math.round((y + h/2)*scale - high/2), wide, high} / scale,
+		uv            = [4]f32{g.u0 + edge, g.v0 + edge, g.u1 - edge, g.v1 - edge} / gpu.BLOCK_SIDE,
+		corner_radius = radius,
+		clip_index    = headless.current_clip_idx(&ctx.frame),
+		flags         = gpu.QUAD_FLAG_RGBA | gpu.QUAD_FLAG_BLOCKS,
+		color         = gpu.pack_hex(0xffffff, opacity),
+	})
+}
+
 // Static illustrations share the glyph atlas. Store the
 // channels in three adjacent planes for the fragment shader.
 bake_rgb :: proc(

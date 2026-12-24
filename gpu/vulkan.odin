@@ -55,6 +55,7 @@ Renderer :: struct {
 	pipeline:         vk.Pipeline,
 	cmd_pool:         vk.CommandPool,
 	stream:           Image_Stream,
+	has_blocks:       bool, // Reads BC7
 	cache_atlas:      Cache_Atlas,
 	desc_sets:        [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet,
 	quad_bufs:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
@@ -971,6 +972,11 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 		synchronization2 = true,
 		dynamicRendering = true,
 	}
+	// Every desktop driver reads BC7, but the standard leaves it optional.
+	available: vk.PhysicalDeviceFeatures2 = {sType = .PHYSICAL_DEVICE_FEATURES_2}
+	r.fn.GetPhysicalDeviceFeatures2(r.physical_device, &available)
+	r.has_blocks = bool(available.features.textureCompressionBC)
+	wanted := vk.PhysicalDeviceFeatures{textureCompressionBC = available.features.textureCompressionBC}
 	info := vk.DeviceCreateInfo {
 		sType                   = .DEVICE_CREATE_INFO,
 		pNext                   = &feats13,
@@ -978,6 +984,7 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 		pQueueCreateInfos       = &queue_info,
 		enabledExtensionCount   = ext_count,
 		ppEnabledExtensionNames = raw_data(dev_exts[:]),
+		pEnabledFeatures        = &wanted,
 	}
 	if res := r.fn.CreateDevice(
 		r.physical_device,
@@ -1158,7 +1165,7 @@ create_ui_buffers_and_descriptors :: proc(
 		}
 	}
 
-	bindings := [5]vk.DescriptorSetLayoutBinding {
+	bindings := [6]vk.DescriptorSetLayoutBinding {
 		{
 			binding = 0,
 			descriptorType = .STORAGE_BUFFER,
@@ -1189,6 +1196,12 @@ create_ui_buffers_and_descriptors :: proc(
 			descriptorCount = 1,
 			stageFlags = {.FRAGMENT},
 		},
+		{
+			binding = 5,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			descriptorCount = 1,
+			stageFlags = {.FRAGMENT},
+		},
 	}
 	dsl_info := vk.DescriptorSetLayoutCreateInfo {
 		sType        = .DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -1215,7 +1228,7 @@ create_ui_buffers_and_descriptors :: proc(
 		},
 		{
 			type = .COMBINED_IMAGE_SAMPLER,
-			descriptorCount = 6 * MAX_FRAMES_IN_FLIGHT,
+			descriptorCount = 8 * MAX_FRAMES_IN_FLIGHT,
 		},
 	}
 	pool_info := vk.DescriptorPoolCreateInfo {
@@ -1276,6 +1289,10 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 		art.sampler, art.imageView =
 			r.stream.pictures.sampler, r.stream.pictures.view
 	}
+	covers := img_info
+	if r.stream.blocks.view != 0 {
+		covers.sampler, covers.imageView = r.stream.blocks.sampler, r.stream.blocks.view
+	}
 	cache_img := img_info
 	if r.stream.cache.view != 0 {
 		cache_img.sampler, cache_img.imageView =
@@ -1291,7 +1308,7 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 		offset = 0,
 		range  = r.clip_bufs[i].size,
 	}
-	writes := [5]vk.WriteDescriptorSet {
+	writes := [6]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstSet = r.desc_sets[i],
@@ -1332,6 +1349,14 @@ write_ui_descriptors :: proc(r: ^Renderer, i: u32) {
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &cache_img,
 		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.desc_sets[i],
+			dstBinding = 5,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &covers,
+		},
 	}
 	r.fn.UpdateDescriptorSets(
 		r.device,
@@ -1354,6 +1379,10 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 		art.sampler, art.imageView =
 			r.stream.pictures.sampler, r.stream.pictures.view
 	}
+	covers := img_info
+	if r.stream.blocks.view != 0 {
+		covers.sampler, covers.imageView = r.stream.blocks.sampler, r.stream.blocks.view
+	}
 	q_info := vk.DescriptorBufferInfo {
 		buffer = r.stream.cache_quad_bufs[i].buffer,
 		offset = 0,
@@ -1364,7 +1393,7 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 		offset = 0,
 		range  = r.clip_bufs[i].size,
 	}
-	writes := [5]vk.WriteDescriptorSet {
+	writes := [6]vk.WriteDescriptorSet {
 		{
 			sType = .WRITE_DESCRIPTOR_SET,
 			dstSet = r.stream.cache_desc_sets[i],
@@ -1404,6 +1433,14 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 			descriptorCount = 1,
 			descriptorType = .COMBINED_IMAGE_SAMPLER,
 			pImageInfo = &img_info,
+		},
+		{
+			sType = .WRITE_DESCRIPTOR_SET,
+			dstSet = r.stream.cache_desc_sets[i],
+			dstBinding = 5,
+			descriptorCount = 1,
+			descriptorType = .COMBINED_IMAGE_SAMPLER,
+			pImageInfo = &covers,
 		},
 	}
 	r.fn.UpdateDescriptorSets(
