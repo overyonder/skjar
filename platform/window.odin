@@ -115,6 +115,17 @@ wake_window :: proc(win: ^Window) {
 	_wake_window(win)
 }
 
+// Do a job on the thread that opened the window, and wait for its answer.
+// Windows takes back what a thread holds of a window when that thread ends.
+// The owner keeps answering messages until the thread that asked is done.
+run_on_window :: proc(win: ^Window, data: ^$T, job: proc(data: ^T) -> bool) -> bool {
+	when ODIN_OS == .Windows {
+		return _run_on_window(win, data, cast(proc(data: rawptr) -> bool)job)
+	} else {
+		return job(data)
+	}
+}
+
 // Represent scale in 120ths. Round the extent once,
 // halfway up, and keep layout and pointer coordinates logical.
 SCALE_UNIT :: 120

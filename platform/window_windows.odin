@@ -27,7 +27,16 @@ Native_Window :: struct {
 	outputs:        [dynamic]Display,
 	marquee:        Marquee_Output,
 	pads:           ^Gamepads,
+	call:           Window_Call,
 }
+
+// Kept beside the window, so that no other program's message can name one.
+Window_Call :: struct {
+	job:  proc(data: rawptr) -> bool,
+	data: rawptr,
+}
+
+RUN_CALL :: w.WM_APP + 1
 
 read_appearance :: proc(win: ^Window) {
 	value: u32
@@ -190,6 +199,10 @@ window_proc :: proc "system" (
 		if wp != 0 || win.redraw_on_wake do win.needs_redraw = true
 		sync.atomic_store(&win.native.wake, 0)
 		return 0
+	case RUN_CALL:
+		call := win.native.call
+		win.native.call = {}
+		return call.job != nil && call.job(call.data) ? 1 : 0
 	case w.WM_PAINT:
 		w.ValidateRect(hwnd, nil)
 		win.needs_redraw = true
@@ -459,6 +472,11 @@ _wake_window :: proc(win: ^Window) {
 	   !w.PostMessageW(win.native.hwnd, w.WM_APP, 0, 0) {
 		sync.atomic_store(&win.native.wake, 0)
 	}
+}
+
+_run_on_window :: proc(win: ^Window, data: rawptr, job: proc(data: rawptr) -> bool) -> bool {
+	win.native.call = {job, data}
+	return w.SendMessageW(win.native.hwnd, RUN_CALL, 0, 0) != 0
 }
 
 _poll_events :: proc(win: ^Window) -> bool {

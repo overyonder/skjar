@@ -138,8 +138,13 @@ start_renderer :: proc(
 		color_format = .B8G8R8A8_SRGB,
 	}
 	when ODIN_OS == .Linux do reset_present(r)
+	// A software driver draws through what it got from the window as it made the
+	// surface or the swapchain, so those belong to the window's own thread.
 	defer if !ok {
-		destroy_renderer(r)
+		platform.run_on_window(win, r, proc(r: ^Renderer) -> bool {
+			destroy_renderer(r)
+			return true
+		})
 	}
 
 	lib, lib_ok := dynlib.load_library(library)
@@ -169,7 +174,7 @@ start_renderer :: proc(
 		setup_debug_messenger(r)
 	}
 
-	if !init_surface(r) || !pick_physical_device(r) {
+	if !platform.run_on_window(win, r, init_surface) || !pick_physical_device(r) {
 		return false
 	}
 	if !create_logical_device(r) {
@@ -183,8 +188,10 @@ start_renderer :: proc(
 		&r.graphics_queue,
 	)
 
-	width, height := platform.buffer_size(win)
-	if !create_present_ring(r, width, height) {
+	if !platform.run_on_window(win, r, proc(r: ^Renderer) -> bool {
+		width, height := platform.buffer_size(r.win)
+		return create_present_ring(r, width, height)
+	}) {
 		return false
 	}
 	if !create_command_and_sync(r) {
