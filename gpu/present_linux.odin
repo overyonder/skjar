@@ -4,6 +4,7 @@ import "../platform"
 import "core:c"
 import "core:dynlib"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sys/linux"
 import "core:time"
@@ -1148,4 +1149,19 @@ acquire_dmabuf_slot :: proc(
 thread_time :: proc() -> time.Duration {
 	at, _ := linux.clock_gettime(.THREAD_CPUTIME_ID)
 	return time.Duration(at.time_sec) * time.Second + time.Duration(at.time_nsec)
+}
+
+// How long this thread was ready to run, but another one had the processor
+@(private)
+queued_time :: proc() -> time.Duration {
+	fd, problem := linux.open("/proc/thread-self/schedstat", {})
+	if problem != .NONE do return 0
+	defer linux.close(fd)
+	text: [96]u8
+	n, _ := linux.read(fd, text[:])
+	words := string(text[:max(n, 0)])
+	_, _ = strings.split_iterator(&words, " ") // How long it ran
+	waited, _ := strings.split_iterator(&words, " ")
+	ns, _ := strconv.parse_i64(waited, 10)
+	return time.Duration(ns)
 }
