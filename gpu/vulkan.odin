@@ -62,6 +62,7 @@ Renderer :: struct {
 	pipeline:         vk.Pipeline,
 	cmd_pool:         vk.CommandPool,
 	stream:           Image_Stream,
+	has_blocks:       bool, // Reads BC7. Without it, don't queue any.
 	cache_atlas:      Cache_Atlas,
 	desc_sets:        [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet,
 	quad_bufs:        [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
@@ -1033,6 +1034,11 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 		synchronization2 = true,
 		dynamicRendering = true,
 	}
+	// Every desktop driver reads BC7, but the standard leaves it optional.
+	available: vk.PhysicalDeviceFeatures2 = {sType = .PHYSICAL_DEVICE_FEATURES_2}
+	r.fn.GetPhysicalDeviceFeatures2(r.physical_device, &available)
+	r.has_blocks = bool(available.features.textureCompressionBC)
+	wanted := vk.PhysicalDeviceFeatures{textureCompressionBC = available.features.textureCompressionBC}
 	info := vk.DeviceCreateInfo {
 		sType                   = .DEVICE_CREATE_INFO,
 		pNext                   = &feats13,
@@ -1040,6 +1046,7 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 		pQueueCreateInfos       = &queue_info,
 		enabledExtensionCount   = ext_count,
 		ppEnabledExtensionNames = raw_data(dev_exts[:]),
+		pEnabledFeatures        = &wanted,
 	}
 	if res := r.fn.CreateDevice(
 		r.physical_device,
