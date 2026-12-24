@@ -216,7 +216,14 @@ reset_compose :: proc(win: ^Window) {
 wayland_key :: proc(win: ^Window, code: u32, down: bool) {
 	k := &win.native.keyboard
 	sym, several := keys.key_symbol(&k.layout, code + 8, k.mods, k.group)
-	if !desktop_key(win, x.KeySym(sym), down) do return
+	// Shortcuts are Latin letters. Where the key has another alphabet now, take the
+	// letter that it has in one of the user's other languages.
+	pressed := x.KeySym(sym)
+	for group := 0; layout_key(pressed) == .None && group < k.layout.count; group += 1 {
+		other, _ := keys.key_symbol(&k.layout, code + 8, {}, group)
+		pressed = x.KeySym(other)
+	}
+	if !desktop_key(win, pressed, down) do return
 	if several == nil do several = {sym}
 	if len(several) == 1 && compose_key(win, sym) do return
 
