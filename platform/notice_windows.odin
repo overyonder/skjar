@@ -14,14 +14,25 @@ foreign user32 {
 	) -> w.BOOL ---
 }
 
+foreign import shell32 "system:Shell32.lib"
+
+@(default_calling_convention = "system")
+foreign shell32 {
+	SHQueryUserNotificationState :: proc(state: ^i32) -> w.HRESULT ---
+}
+
 Notice :: struct {
 	hwnd: w.HWND,
 }
 
 // A layered window holds its own picture, with see-through corners. It stays
 // above other programs and leaves them the focus, the keys and the pointer.
-show_notice :: proc(win: ^Window, pixels: []u32, width, height: int, _: f32) -> bool {
+show_notice :: proc(win: ^Window, pixels: []u32, width, height: int, scale: f32) -> bool {
 	hide_notice(win)
+	// Nothing shows above a program that has the whole screen to itself.
+	RUNNING_D3D_FULL_SCREEN :: 3
+	state: i32
+	if SHQueryUserNotificationState(&state) == 0 && state == RUNNING_D3D_FULL_SCREEN do return false
 	c := &win.native.notice
 	monitor := w.MonitorFromWindow(w.GetForegroundWindow(), .MONITOR_DEFAULTTONEAREST)
 	info := w.MONITORINFO{cbSize = size_of(w.MONITORINFO)}
@@ -34,7 +45,7 @@ show_notice :: proc(win: ^Window, pixels: []u32, width, height: int, _: f32) -> 
 	}
 	if w.RegisterClassExW(&class) == 0 && !w.GetClassInfoExW(class.hInstance, class.lpszClassName, &class) do return false
 	area := info.rcMonitor
-	place := w.POINT{(area.left + area.right - i32(width)) / 2, area.bottom - i32(height) - 56}
+	place := w.POINT{(area.left + area.right - i32(width)) / 2, area.bottom - i32(height) - i32(NOTICE_MARGIN*scale)}
 	c.hwnd = w.CreateWindowExW(
 		w.WS_EX_LAYERED | w.WS_EX_TRANSPARENT | w.WS_EX_TOOLWINDOW | w.WS_EX_NOACTIVATE | w.WS_EX_TOPMOST,
 		class.lpszClassName, w.L("Notice"), w.WS_POPUP, place.x, place.y, i32(width), i32(height), nil, nil, class.hInstance, nil,

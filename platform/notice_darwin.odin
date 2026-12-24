@@ -36,7 +36,7 @@ show_notice :: proc(win: ^Window, pixels: []u32, w, h: int, scale: f32) -> bool 
 	width, height := f64(f32(w)/scale), f64(f32(h)/scale)
 	place := frame
 	place.origin.x += type_of(place.origin.x)((f64(frame.size.width) - width) / 2)
-	place.origin.y += 56
+	place.origin.y += NOTICE_MARGIN
 	place.size.width, place.size.height = type_of(place.size.width)(width), type_of(place.size.height)(height)
 	c := &win.native.notice
 	c.window = NS.Window.alloc()->initWithContentRect(place, {}, .Buffered, false)

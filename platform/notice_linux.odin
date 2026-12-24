@@ -16,15 +16,12 @@ Notice :: struct {
 	picture:                         x.Pixmap,
 }
 
-@(private)
-notice_margin :: 56
-
 show_notice :: proc(win: ^Window, pixels: []u32, w, h: int, scale: f32) -> bool {
 	hide_notice(win)
 	n := &win.native
 	c := &n.notice
 	c.size = {u32(w), u32(h)}
-	if n.x11.display != nil do return show_x11_notice(n, pixels)
+	if n.x11.display != nil do return show_x11_notice(n, pixels, scale)
 	m, wire := &n.marquee, &n.wire
 	if m.shell_name == 0 || m.shm_name == 0 || n.scaling.viewporter == 0 || !bind_layer_shell(n) do return false
 	bytes := uint(w*h*4)
@@ -65,7 +62,7 @@ show_notice :: proc(win: ^Window, pixels: []u32, w, h: int, scale: f32) -> bool 
 	       wl_send_words(wire, c.role, 0, {c.extent.x, c.extent.y}) &&
 	       wl_send_words(wire, c.role, 1, {BOTTOM}) &&
 	       wl_send_words(wire, c.role, 2, {0xffff_ffff}) &&
-	       wl_send_words(wire, c.role, 3, {0, 0, notice_margin, 0}) &&
+	       wl_send_words(wire, c.role, 3, {0, 0, NOTICE_MARGIN, 0}) &&
 	       wl_send_words(wire, c.role, 4, {0}) &&
 	       wl_send_words(wire, c.surface, WL_SURFACE_REQ_COMMIT, nil)
 }
@@ -115,7 +112,7 @@ notice_event :: proc(win: ^Window, obj, op: u32, payload: []u8) -> bool {
 // An override-redirect window goes above the others without taking the focus.
 // Its input shape is empty, so clicks reach the program underneath.
 @(private = "file")
-show_x11_notice :: proc(n: ^Native_Window, pixels: []u32) -> bool {
+show_x11_notice :: proc(n: ^Native_Window, pixels: []u32, scale: f32) -> bool {
 	d, c := n.x11.display, &n.notice
 	if !n.x11.can_show_marquee do return false
 	screen := x.DefaultScreen(d)
@@ -139,7 +136,7 @@ show_x11_notice :: proc(n: ^Native_Window, pixels: []u32) -> bool {
 		break
 	}
 	attr := x.XSetWindowAttributes{override_redirect = true, background_pixmap = c.picture}
-	c.window = x.CreateWindow(d, n.x11.root, left+(width-i32(c.size.x))/2, top+height-i32(c.size.y)-notice_margin, c.size.x, c.size.y, 0, 24,
+	c.window = x.CreateWindow(d, n.x11.root, left+(width-i32(c.size.x))/2, top+height-i32(c.size.y)-i32(NOTICE_MARGIN*scale), c.size.x, c.size.y, 0, 24,
 		.InputOutput, visual, {.CWOverrideRedirect, .CWBackPixmap}, &attr)
 	if c.window == 0 do return false
 	SHAPE_INPUT :: 2
