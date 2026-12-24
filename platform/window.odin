@@ -17,6 +17,12 @@ when ODIN_OS != .Darwin {
 	VULKAN_SOFTWARE_LIB :: _VULKAN_SOFTWARE_LIB
 }
 
+when ODIN_OS == .Linux {
+	// Where the program ships SwiftShader, seen from its own folder. Change it
+	// before the renderer starts to keep the file somewhere else in there.
+	software_driver := string(VULKAN_SOFTWARE_LIB)
+}
+
 // Native pickers return a path. The caller opens or creates the file.
 Chooser_Mode :: enum {
 	Open_File,
