@@ -192,9 +192,6 @@ window_proc :: proc "system" (
 			return own_frame_size(win, wp, lp)
 		case w.WM_NCHITTEST:
 			return own_frame_hit(win, wp, lp)
-		case WM_GETTITLEBARINFOEX:
-			title_bar_info(win, (^Title_Bar_Info)(uintptr(lp)))
-			return 0
 		case w.WM_NCMOUSEMOVE, w.WM_NCLBUTTONDOWN, w.WM_NCLBUTTONDBLCLK, w.WM_NCLBUTTONUP, w.WM_NCRBUTTONUP:
 			if own_frame_pointer(win, msg, wp, lp) do return 0
 		}

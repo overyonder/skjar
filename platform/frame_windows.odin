@@ -1,7 +1,6 @@
 #+private
 package platform
 
-import "../headless"
 import w "core:sys/windows"
 
 foreign import shell32 "system:Shell32.lib"
@@ -16,13 +15,6 @@ App_Bar_Data :: struct {
 	edge:     w.UINT,
 	rect:     w.RECT,
 	param:    w.LPARAM,
-}
-
-Title_Bar_Info :: struct {
-	size:   w.DWORD,
-	bar:    w.RECT,
-	states: [6]w.DWORD,
-	rects:  [6]w.RECT,
 }
 
 // Which of the two kinds of leave message Windows owes us
@@ -171,28 +163,6 @@ window_menu :: proc(win: ^Window, x, y: i32) {
 foreign import frame_user32 "system:User32.lib"
 foreign frame_user32 {
 	SetMenuDefaultItem :: proc "system" (menu: w.HMENU, item, by_position: u32) -> w.BOOL ---
-}
-
-// Screen readers ask where the title bar and its buttons are.
-WM_GETTITLEBARINFOEX :: 0x033F
-title_bar_info :: proc(win: ^Window, info: ^Title_Bar_Info) {
-	screen :: proc(win: ^Window, r: headless.Rect) -> w.RECT {
-		scale := pixel_scale(win)
-		a := w.POINT{i32(r.x * scale), i32(r.y * scale)}
-		b := w.POINT{i32((r.x + r.w) * scale), i32((r.y + r.h) * scale)}
-		w.ClientToScreen(win.native.hwnd, &a)
-		w.ClientToScreen(win.native.hwnd, &b)
-		return {a.x, a.y, b.x, b.y}
-	}
-	FOCUSABLE, INVISIBLE :: 0x0010_0000, 0x8000
-	f := &win.frame
-	info.states, info.rects = INVISIBLE, {}
-	info.bar = screen(win, {0, 0, f32(win.width), f.bar})
-	info.states[0], info.rects[0] = FOCUSABLE, info.bar
-	for slot, button in ([Window_Button]int{.Minimize = 2, .Maximize = 3, .Close = 5}) {
-		if button not_in f.offered do continue
-		info.states[slot], info.rects[slot] = 0, screen(win, f.buttons[button])
-	}
 }
 
 _minimize :: proc(win: ^Window) {
