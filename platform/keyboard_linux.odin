@@ -3,46 +3,32 @@ package platform
 
 import "../headless"
 import "core:c/libc"
+import "core:fmt"
+import "core:os"
+import "core:strings"
 import "core:sync"
 import "core:sys/linux"
 import "core:unicode/utf8"
+import "keys"
 import x "vendor:x11/xlib"
 
-// Wayland supplies an XKB map for the seat. Keep the layout, groups,
-// modifier state and compose sequence with the owning connection.
+// Wayland supplies the layout for the seat. Keep it, the modifiers and an
+// unfinished accent with the owning connection.
 Keyboard :: struct {
-	state, compose: rawptr,
-	preview:        [dynamic]u8,
-}
-
-foreign import xkb "system:xkbcommon"
-@(default_calling_convention = "c", link_prefix = "xkb_")
-foreign xkb {
-	context_new                   :: proc(flags: u32) -> rawptr ---
-	context_unref                 :: proc(ctx: rawptr) ---
-	keymap_new_from_string        :: proc(ctx: rawptr, map_text: cstring, format, flags: u32) -> rawptr ---
-	keymap_unref                  :: proc(keymap: rawptr) ---
-	state_new                     :: proc(keymap: rawptr) -> rawptr ---
-	state_unref                   :: proc(state: rawptr) ---
-	state_update_mask             :: proc(state: rawptr, depressed, latched, locked, down_group, latch_group, group: u32) -> u32 ---
-	state_mod_name_is_active      :: proc(state: rawptr, name: cstring, mask: u32) -> i32 ---
-	keysym_to_utf32               :: proc(sym: u32) -> u32 ---
-	state_key_get_one_sym         :: proc(state: rawptr, key: u32) -> u32 ---
-	state_key_get_utf8            :: proc(state: rawptr, key: u32, buf: [^]u8, size: uint) -> i32 ---
-	compose_table_new_from_locale :: proc(ctx: rawptr, name: cstring, flags: u32) -> rawptr ---
-	compose_table_unref           :: proc(table: rawptr) ---
-	compose_state_new             :: proc(table: rawptr, flags: u32) -> rawptr ---
-	compose_state_unref           :: proc(state: rawptr) ---
-	compose_state_feed            :: proc(state: rawptr, symbol: u32) -> i32 ---
-	compose_state_get_status      :: proc(state: rawptr) -> i32 ---
-	compose_state_get_utf8        :: proc(state: rawptr, buf: [^]u8, size: uint) -> i32 ---
-	compose_state_reset           :: proc(state: rawptr) ---
+	layout:    keys.Keymap,
+	mods:      keys.Modifiers,
+	group:     int,
+	typed:     [keys.LONGEST]keys.Sequence_Key, // An accent, waiting for its letter
+	count:     int,
+	preview:   [dynamic]u8,
+	sequences: [dynamic]u8, // The user's own, from their Compose file
+	asked:     bool, // Whether that has been read
 }
 
 close_keyboard :: proc(k: ^Keyboard) {
-	if k.compose != nil do compose_state_unref(k.compose)
-	if k.state != nil do state_unref(k.state)
+	keys.delete_keymap(&k.layout)
 	delete(k.preview)
+	delete(k.sequences)
 	k^ = {}
 }
 
@@ -70,27 +56,50 @@ load_keymap :: proc(
 	defer linux.munmap(ptr, uint(size))
 	if ([^]u8)(ptr)[size - 1] != 0 do return false
 
-	ctx := context_new(0)
-	if ctx == nil do return false
-	defer context_unref(ctx)
-	keys := keymap_new_from_string(ctx, cstring(ptr), format, 0)
-	if keys == nil do return false
-	defer keymap_unref(keys)
-	state := state_new(keys)
-	if state == nil do return false
+	layout: keys.Keymap
+	if !keys.read_keymap(&layout, string(cstring(ptr))) do return false
 	close_keyboard(k)
-	k.state = state
-	locale := libc.getenv("LC_ALL")
-	if len(locale) == 0 do locale = libc.getenv("LC_CTYPE")
-	if len(locale) == 0 do locale = libc.getenv("LANG")
-	if len(locale) == 0 do locale = "C"
-	table := compose_table_new_from_locale(ctx, locale, 0)
-	if table != nil {
-		k.compose = compose_state_new(table, 0)
-		compose_table_unref(table)
-	}
+	k.layout = layout
 	return true
 }
+
+typing_locale :: proc() -> string {
+	for name in ([?]string{"LC_ALL", "LC_CTYPE", "LANG"}) {
+		if value := os.get_env(name, context.temp_allocator); value != "" do return value
+	}
+	return ""
+}
+
+// Nobody waits for this file until the first accent.
+read_own_sequences :: proc(k: ^Keyboard) {
+	k.asked = true
+	temp := context.temp_allocator
+	home, config := os.get_env("HOME", temp), os.get_env("XDG_CONFIG_HOME", temp)
+	if config == "" do config = fmt.tprintf("%s/.config", home)
+	list := make([dynamic]keys.Sequence, temp)
+	for path in ([?]string{os.get_env("XCOMPOSEFILE", temp), fmt.tprintf("%s/XCompose", config), fmt.tprintf("%s/.XCompose", home)}) {
+		if path != "" && add_sequences(path, home, &list) do break
+	}
+	// The last line that gives a sequence counts, and the first one is found.
+	#reverse for s in list do keys.write_sequences({s}, &k.sequences)
+}
+
+add_sequences :: proc(path, home: string, list: ^[dynamic]keys.Sequence, depth := 0) -> bool {
+	file, problem := os.read_entire_file(path, context.temp_allocator)
+	if problem != nil do return false
+	more := make([dynamic]string, context.temp_allocator)
+	own := make([dynamic]keys.Sequence, context.temp_allocator)
+	keys.read_sequences(string(file), &own, &more)
+	for name in more {
+		// %L is the table for the language, and that's built in.
+		if depth > 4 || strings.contains(name, "%L") do continue
+		full, _ := strings.replace_all(name, "%H", home, context.temp_allocator)
+		add_sequences(full, home, list, depth + 1)
+	}
+	append(list, ..own[:])
+	return true
+}
+
 
 layout_key :: proc(sym: x.KeySym) -> headless.Key {
 	if sym >= .XK_F1 && sym <= .XK_F24 do return headless.Key(int(headless.Key.F1) + int(sym) - int(x.KeySym.XK_F1))
@@ -167,9 +176,9 @@ desktop_key :: proc(
 	return !i.command_down
 }
 
-// When no input method takes a key, XKB can still compose it locally.
+// When no input method takes a key, we can still compose it ourselves.
 // Dead symbols have no Unicode value until the next key is pressed.
-preview_key :: proc(win: ^Window, sym: u32) {
+preview_key :: proc(win: ^Window, sym: keys.Symbol) {
 	if win.listener == nil do return
 	accents := [?]rune {
 		'\u0060',
@@ -186,9 +195,8 @@ preview_key :: proc(win: ^Window, sym: u32) {
 		'¸',
 		'˛',
 	}
-	ch := rune(keysym_to_utf32(sym))
-	first := u32(x.KeySym.XK_dead_grave)
-	if sym >= first && sym - first < len(accents) do ch = accents[sym - first]
+	ch := keys.character(sym)
+	if sym >= keys.DEAD_KEYS && sym - keys.DEAD_KEYS < len(accents) do ch = accents[sym - keys.DEAD_KEYS]
 	if ch < 32 || ch == 127 do return
 	buf := &win.native.keyboard.preview
 	bytes, count := utf8.encode_rune(ch)
@@ -198,7 +206,7 @@ preview_key :: proc(win: ^Window, sym: u32) {
 
 reset_compose :: proc(win: ^Window) {
 	k := &win.native.keyboard
-	if k.compose != nil do compose_state_reset(k.compose)
+	k.count = 0
 	if len(k.preview) > 0 {
 		clear(&k.preview)
 		composition(win, "")
@@ -207,37 +215,42 @@ reset_compose :: proc(win: ^Window) {
 
 wayland_key :: proc(win: ^Window, code: u32, down: bool) {
 	k := &win.native.keyboard
-	if k.state == nil do return
-	key := code + 8
-	sym := state_key_get_one_sym(k.state, key)
+	sym, several := keys.key_symbol(&k.layout, code + 8, k.mods, k.group)
 	if !desktop_key(win, x.KeySym(sym), down) do return
+	if several == nil do several = {sym}
+	if len(several) == 1 && compose_key(win, sym) do return
 
 	bytes: [128]u8
-	if k.compose != nil &&
-	   compose_state_feed(k.compose, sym) == 1 {
-		switch compose_state_get_status(k.compose) {
-		case 1:
-			preview_key(win, sym)
-			return
-		case 2:
-			n := compose_state_get_utf8(
-				k.compose,
-				raw_data(bytes[:]),
-				len(bytes),
-			)
-			reset_compose(win)
-			if n > 0 && n < len(bytes) do commit_text(win, string(bytes[:n]))
-			return
-		case 3:
-			reset_compose(win)
-			return
-		}
+	size := 0
+	for s in several {
+		ch := keys.character(s)
+		if ch < 32 || ch == 127 do continue
+		letter, count := utf8.encode_rune(ch)
+		size += copy(bytes[size:], letter[:count])
 	}
-	n := state_key_get_utf8(
-		k.state,
-		key,
-		raw_data(bytes[:]),
-		len(bytes),
-	)
-	if n > 0 && n < len(bytes) && bytes[0] >= 32 && bytes[0] != 127 do commit_text(win, string(bytes[:n]))
+	if size > 0 do commit_text(win, string(bytes[:size]))
+}
+
+// Whether the key went into an accent or a longer sequence
+compose_key :: proc(win: ^Window, sym: keys.Symbol) -> bool {
+	k := &win.native.keyboard
+	if sym == keys.NOTHING || keys.is_modifier(sym) do return false
+	if !k.asked do read_own_sequences(k)
+	k.typed[k.count] = keys.sequence_key(sym)
+	k.count += 1
+	found, text := keys.find_sequence(k.typed[:k.count], typing_locale(), k.sequences[:])
+	switch found {
+	case .More:
+		if k.count == len(k.typed) do reset_compose(win)
+		else do preview_key(win, sym)
+		return true
+	case .Text:
+		reset_compose(win)
+		commit_text(win, text)
+		return true
+	case .Nothing:
+	}
+	waiting := k.count > 1
+	reset_compose(win)
+	return waiting
 }
