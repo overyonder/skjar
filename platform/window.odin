@@ -126,6 +126,11 @@ run_on_window :: proc(win: ^Window, data: ^$T, job: proc(data: ^T) -> bool) -> b
 	}
 }
 
+// Show and hide a notice on the thread that opened the window. It sits this far
+// above the bottom of the screen, in logical units.
+@(private)
+NOTICE_MARGIN :: 56
+
 // Represent scale in 120ths. Round the extent once,
 // halfway up, and keep layout and pointer coordinates logical.
 SCALE_UNIT :: 120
