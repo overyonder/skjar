@@ -5,15 +5,15 @@ import "headless"
 import "platform"
 
 // A program that draws its own bar opens its window with own_frame. In each frame
-// it calls window_bar before drawing the bar, and window_buttons after everything
-// else, so that a dialog or a menu can't cover them.
+// it calls window_bar before drawing the bar, and window_button or window_buttons
+// after everything else, so that a dialog or a menu can't cover them.
 
 WINDOW_BUTTON :: [2]f32{44, 34}
 
 // The top of the window, down to this height, moves the window wherever nothing in
 // it answers the pointer.
 window_bar :: proc(ctx: ^Context, height: f32) {
-	ctx.bar = height
+	ctx.bar, ctx.window_buttons = height, {}
 }
 
 // Room to leave in the bar: at the left for the system's own buttons, and at the
@@ -23,49 +23,58 @@ window_room :: proc(ctx: ^Context, win: ^platform.Window) -> (left, right: f32) 
 	return win.frame.inset / ctx.zoom.scale, f32(intrinsics.count_ones(transmute(u8)win.frame.offered)) * WINDOW_BUTTON.x
 }
 
-// Draw what this desktop can do of minimise, maximise and close in the top right
-// corner. A button acts once the pointer lets go of it. The one under the pointer
-// comes back, for a hint in the program's own words.
-window_buttons :: proc(ctx: ^Context, win: ^platform.Window) -> (over: platform.Window_Button, hovered: bool) {
-	ctx.window_buttons = {}
+// What the pointer and the keyboard are doing to one of the window's own buttons
+Window_Button_State :: struct {
+	hovered, held, focused: bool,
+}
+
+// One of the window's own buttons, wherever the program puts it. The program draws
+// it from what comes back. It acts once the pointer lets go of it. Leave out the
+// ones that aren't in win.frame.offered, because this desktop can't do them.
+window_button :: proc(ctx: ^Context, win: ^platform.Window, button: platform.Window_Button, r: headless.Rect) -> (state: Window_Button_State) {
+	if !platform.frame_visible(win) || button not_in win.frame.offered do return
+	input := ctx.input
+	ctx.window_buttons[button] = r
+	id := u64(0x57_494e_444f_5700) + u64(button) + 1
+	control := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
+	acts := ctx.activated == id
+	if control.pressed && !acts {
+		// The keyboard's focus stays off a button that the pointer has pressed.
+		ctx.window_press, ctx.focus, control.focused = id, 0, false
+	}
+	state = {control.hovered, ctx.window_press == id, control.focused}
+	if state.held && input.mouse_released {
+		acts = input.release_x >= r.x && input.release_x < r.x + r.w && input.release_y >= r.y && input.release_y < r.y + r.h
+	}
+	if state.held && !input.mouse_down do ctx.window_press = 0
+	if !acts do return
+	switch button {
+	case .Minimize: platform.minimize(win)
+	case .Maximize: platform.set_maximized(win, !win.frame.maximized)
+	case .Close:    platform.request_close(win)
+	}
+	return
+}
+
+// Plain ones, in the top right corner
+window_buttons :: proc(ctx: ^Context, win: ^platform.Window) {
 	_, room := window_room(ctx, win)
-	if room == 0 do return
-	p, input := &ctx.theme.palette, ctx.input
+	p := &ctx.theme.palette
 	x := ctx.width - room
 	for button in platform.Window_Button {
 		if button not_in win.frame.offered do continue
 		r := headless.Rect{x, 0, WINDOW_BUTTON.x, WINDOW_BUTTON.y}
 		x += r.w
-		ctx.window_buttons[button] = r
-		id := u64(0x57_494e_444f_5700) + u64(button) + 1
-		state := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
-		acts := ctx.activated == id
-		if state.pressed && !acts {
-			// The keyboard's focus stays off a button that the pointer has pressed.
-			ctx.window_press, ctx.focus, state.focused = id, 0, false
-		}
-		held := ctx.window_press == id
-		if held && input.mouse_released {
-			ctx.window_press = 0
-			acts = input.release_x >= r.x && input.release_x < r.x + r.w && input.release_y >= r.y && input.release_y < r.y + r.h
-		}
+		state := window_button(ctx, win, button, r)
+		if room == 0 do continue
 		hot := state.hovered || state.focused
-		if state.hovered do over, hovered = button, true
 		ink := hot ? p[.Text] : win.focused ? p[.Secondary] : p[.Muted]
 		fill := p[.Hover]
 		if button == .Close && hot do ink, fill = p[.On_Accent], p[.Accent]
-		if hot do push_rect(ctx, r.x, r.y, r.w, r.h, held && state.hovered && button != .Close ? p[.Selection] : fill)
+		if hot do push_rect(ctx, r.x, r.y, r.w, r.h, state.held && state.hovered && button != .Close ? p[.Selection] : fill)
 		if state.focused && !state.hovered do push_rect(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, fill, 4, 1.5, ink)
 		window_mark(ctx, button, win.frame.maximized, r.x + r.w / 2, r.y + r.h / 2, ink, hot ? fill : p[.Canvas])
-		if !acts do continue
-		switch button {
-		case .Minimize: platform.minimize(win)
-		case .Maximize: platform.set_maximized(win, !win.frame.maximized)
-		case .Close:    platform.request_close(win)
-		}
 	}
-	if !input.mouse_down do ctx.window_press = 0
-	return
 }
 
 // Lines as thin as the text's own, on whole pixels so that they stay sharp.
