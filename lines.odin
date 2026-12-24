@@ -36,6 +36,10 @@ bake_font :: proc(
 	font.ascent, font.descent = face.ascent, face.descent
 	font.fallback = fallback
 	font.fallback_scale = fallback_scale
+	// Growing a map copies it, and the face says how many there are.
+	extended := 0
+	for id, code in face.index do if id != 0 && code >= 256 && (used == nil || code < len(used) && used[code]) do extended += 1
+	reserve(&font.extended, extended+1)
 	for id, code in face.index {
 		if code < 32 || id == 0 do continue
 		if code >= 256 &&
