@@ -638,6 +638,7 @@ Frame_Step :: enum {
 Frame_Steps :: struct {
 	start, last: time.Tick,
 	ran:         time.Duration, // On the processor, not waiting for it
+	queued:      time.Duration, // Ready to run, but waiting for it
 	took:        [Frame_Step]time.Duration,
 }
 
@@ -655,9 +656,10 @@ begin_steps :: #force_inline proc(r: ^Renderer) {
 	when SLOW_FRAME > 0 {
 		now := time.tick_now()
 		r.steps = {
-			start = now,
-			last  = now,
-			ran   = thread_time(),
+			start  = now,
+			last   = now,
+			ran    = thread_time(),
+			queued = queued_time(),
 		}
 	}
 }
@@ -670,7 +672,7 @@ end_steps :: #force_inline proc(r: ^Renderer) {
 		if us(time.tick_since(s.start)) < SLOW_FRAME do return
 		t := &s.took
 		platform.say(
-			"Slow frame:", us(time.tick_since(s.start)), "us, of which running", us(thread_time() - s.ran),
+			"Slow frame:", us(time.tick_since(s.start)), "us, of which running", us(thread_time() - s.ran), "and waiting for the processor", us(queued_time() - s.queued),
 			"| fence", us(t[.Fence]), "buffer", us(t[.Buffer]), "copy", us(t[.Copy]), "record", us(t[.Record]),
 			"submit", us(t[.Submit]), "export", us(t[.Export]), "import", us(t[.Import]), "present", us(t[.Present]),
 		)

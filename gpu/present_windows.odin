@@ -36,3 +36,8 @@ init_surface :: proc(r: ^Renderer) -> bool {
 thread_time :: proc() -> time.Duration {
 	return 0 // Windows only counts whole ticks of 16 ms.
 }
+
+@(private)
+queued_time :: proc() -> time.Duration {
+	return 0
+}
