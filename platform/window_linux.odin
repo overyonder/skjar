@@ -190,6 +190,8 @@ _open_window :: proc(
 	}
 	// What a desktop can do that is too old to say
 	win.native.shell_frame.can = {.Menu, .Maximize, .Fullscreen, .Minimize}
+	signature: [256]u8
+	win.native.shell_frame.hyprland = os.get_env(signature[:], "HYPRLAND_INSTANCE_SIGNATURE") != ""
 	offer_buttons(win)
 	defer if err != .None {
 		_close_window(win)
