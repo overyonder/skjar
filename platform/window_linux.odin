@@ -44,6 +44,7 @@ Native_Window :: struct {
 	scaling:         Surface_Scale,
 	marquee:         Marquee_Output,
 	notice:          Notice,
+	shell_frame:     Shell_Frame,
 	xrgb_mods:       [MAX_DMABUF_MODIFIERS]u64,
 	argb_mods:       [MAX_DMABUF_MODIFIERS]u64,
 	fb_table:        []Dmabuf_Format_Entry,
@@ -177,6 +178,7 @@ _open_window :: proc(
 	app_id: cstring,
 	width: u32,
 	height: u32,
+	own_frame: bool,
 ) -> (
 	err: Window_Error,
 ) {
@@ -184,7 +186,11 @@ _open_window :: proc(
 		width  = max(width, 1),
 		height = max(height, 1),
 		scale  = SCALE_UNIT,
+		frame  = {on = own_frame},
 	}
+	// What a desktop can do that is too old to say
+	win.native.shell_frame.can = {.Menu, .Maximize, .Fullscreen, .Minimize}
+	offer_buttons(win)
 	defer if err != .None {
 		_close_window(win)
 	}
@@ -294,7 +300,7 @@ _open_window :: proc(
 			ZXDG_DECO_MGR_REQ_GET_DECORATION,
 			deco_args[:],
 		)
-		mode_args := [1]u32{ZXDG_DECO_MODE_SERVER}
+		mode_args := [1]u32{own_frame ? ZXDG_DECO_MODE_CLIENT : ZXDG_DECO_MODE_SERVER}
 		wl_send_words(
 			w,
 			n.decoration_id,
@@ -355,6 +361,7 @@ _close_window :: proc(win: ^Window) {
 	release_marquee(n)
 	if n.x11.display != nil do close_x11(n)
 	if w.sock >= 0 && !w.errored {
+		release_frame(n)
 		if n.cursor_shape_dev_id != 0 {
 			wl_send_words(
 				w,
@@ -707,7 +714,7 @@ _present_dmabuf :: proc(
 		return false
 	}
 
-	if !set_buffer_scale(win) do return false
+	if !set_buffer_scale(win) || !surround_window(win) do return false
 	attach_args := [3]u32{buf_id, 0, 0}
 	if !wl_send_words(
 		w,
@@ -1094,6 +1101,13 @@ dispatch_event :: proc(
 		handle_xdg_toplevel_event(win, opcode, payload)
 		return
 	}
+	if obj_id == n.decoration_id && n.decoration_id != 0 {
+		off := 0
+		if mode, ok := wl_read_u32(payload, &off); ok && opcode == ZXDG_DECO_EVT_CONFIGURE {
+			n.shell_frame.served = mode == ZXDG_DECO_MODE_SERVER
+		}
+		return
+	}
 	if obj_id == n.dmabuf_id {
 		handle_dmabuf_v3_event(win, opcode, payload)
 		return
@@ -1230,6 +1244,9 @@ handle_registry_event :: proc(
 		ensure_cursor_shape_device(win)
 	case "wl_shm":
 		n.marquee.shm_name = name
+	case "wl_subcompositor":
+		n.shell_frame.manager = wl_alloc_id(w)
+		wl_send_bind(w, n.registry_id, name, iface, 1, n.shell_frame.manager)
 	case "zwlr_layer_shell_v1":
 		n.marquee.shell_name = name
 	case "wl_output":
@@ -1346,6 +1363,7 @@ handle_xdg_surface_event :: proc(
 	}
 
 	n := &win.native
+	apply_states(win)
 	if n.pending_w > 0 && n.pending_h > 0 {
 		if n.pending_w != win.width ||
 		   n.pending_h != win.height {
@@ -1383,8 +1401,11 @@ handle_xdg_toplevel_event :: proc(
 			win.native.pending_w = u32(w)
 			win.native.pending_h = u32(h)
 		}
+		read_states(win, payload, &off)
 	case XDG_TOPLEVEL_EVT_CLOSE:
 		close_request(win)
+	case XDG_TOPLEVEL_EVT_CAPABILITIES:
+		read_capabilities(win, payload)
 	}
 }
 
@@ -1590,6 +1611,10 @@ wayland_cursor_shape :: proc(cursor: headless.Cursor) -> u32 {
 		return WP_CURSOR_SHAPE_EW_RESIZE
 	case .Resize_NS:
 		return WP_CURSOR_SHAPE_NS_RESIZE
+	case .Resize_NWSE:
+		return WP_CURSOR_SHAPE_NWSE_RESIZE
+	case .Resize_NESW:
+		return WP_CURSOR_SHAPE_NESW_RESIZE
 	case .Move:
 		return WP_CURSOR_SHAPE_MOVE
 	case .Grab:
@@ -1621,12 +1646,17 @@ ensure_cursor_shape_device :: proc(win: ^Window) {
 
 @(private)
 apply_wayland_cursor :: proc(win: ^Window) {
+	if win.native.pointer_entered do send_wayland_cursor(win, shown_cursor(win))
+}
+
+@(private)
+send_wayland_cursor :: proc(win: ^Window, cursor: headless.Cursor) {
 	n := &win.native
 	w := &n.wire
-	if w.sock < 0 || w.errored || !n.pointer_entered do return
+	if w.sock < 0 || w.errored do return
 	ensure_cursor_shape_device(win)
 	if n.cursor_shape_dev_id == 0 do return
-	args := [2]u32{n.pointer_serial, wayland_cursor_shape(win.cursor)}
+	args := [2]u32{n.pointer_serial, wayland_cursor_shape(cursor)}
 	wl_send_words(
 		w,
 		n.cursor_shape_dev_id,
@@ -1644,6 +1674,7 @@ handle_pointer_event :: proc(
 ) {
 	n := &win.native
 	inp := win.input
+	if patch_pointer(win, opcode, payload) do return
 	off := 0
 	switch opcode {
 	case WL_POINTER_EVT_ENTER:
@@ -1667,6 +1698,7 @@ handle_pointer_event :: proc(
 		_, _ = wl_read_u32(payload, &off) // serial
 		surface, ok_s := wl_read_u32(payload, &off)
 		if !ok_s || surface == n.surface_id do n.pointer_entered = false
+		win.frame.edges, win.frame.held = {}, false
 		if inp != nil {
 			inp.mouse_inside = false
 			inp.mouse_down = false
@@ -1685,6 +1717,8 @@ handle_pointer_event :: proc(
 		if ok1 && ok2 {
 			inp.mouse_x = f32(fx) / 256.0
 			inp.mouse_y = f32(fy) / 256.0
+			// On an edge, nothing in the window lies under the pointer.
+			inp.mouse_inside = !wayland_frame_motion(win)
 			motion_event(win)
 		}
 	case WL_POINTER_EVT_BUTTON:
@@ -1692,13 +1726,14 @@ handle_pointer_event :: proc(
 			payload,
 			&off,
 		)                                 // serial
-		_, _ = wl_read_u32(payload, &off) // time
+		ms, _ := wl_read_u32(payload, &off)
 		btn, ok1 := wl_read_u32(payload, &off)
 		state, ok2 := wl_read_u32(payload, &off)
 		if ok1 &&
 		   ok2 &&
 		   btn >= EVDEV_BTN_LEFT &&
 		   btn <= EVDEV_BTN_LEFT + 2 {
+			if wayland_frame_button(win, Button(btn - EVDEV_BTN_LEFT), state == WL_POINTER_BUTTON_PRESSED, ms, n.transfer.serial) do return
 			button_event(
 				win,
 				Button(btn - EVDEV_BTN_LEFT),

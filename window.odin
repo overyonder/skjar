@@ -32,6 +32,7 @@ open_native :: proc(
 	win: ^platform.Window,
 	title, app_id: cstring,
 	width, height: u32,
+	own_frame := false,
 ) -> bool {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	err := platform.open_window(
@@ -40,6 +41,7 @@ open_native :: proc(
 		app_id,
 		width,
 		height,
+		own_frame,
 	)
 	if err != .None do fmt.eprintln(platform.window_error_string(err))
 	return err == .None
@@ -82,6 +84,7 @@ Options :: struct {
 	title, id:  cstring,
 	size:       [2]u32,
 	fixed_size: bool,
+	own_frame:  bool, // The program draws the bar, as bar.odin explains
 	controller: Controller_Mode,
 }
 

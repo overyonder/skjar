@@ -99,6 +99,7 @@ Window :: struct {
 	caption:            cstring,
 	fixed_size:         [2]u32,
 	hidden, fullscreen: bool,
+	frame:              Own_Frame, // The bar and the edges, when the program draws its own
 	redraw_on_wake:     bool,
 	cursor:             headless.Cursor,
 	width:              u32, // logical surface dimensions
@@ -166,7 +167,8 @@ buffer_size :: proc(win: ^Window) -> (width, height: u32) {
 
 /*
 Opens a native toplevel window and determines its initial size.
-Keep app_id alive until close_window.
+Keep app_id alive until close_window. With own_frame the program draws the
+bar and its buttons, as frame.odin explains.
 */
 open_window :: proc(
 	win: ^Window,
@@ -174,8 +176,9 @@ open_window :: proc(
 	app_id: cstring,
 	width: u32,
 	height: u32,
+	own_frame := false,
 ) -> Window_Error {
-	err := _open_window(win, title, app_id, width, height)
+	err := _open_window(win, title, app_id, width, height, own_frame)
 	if err == .None {
 		win.app_id = app_id
 		win.paste.allocator = runtime.heap_allocator()
@@ -195,6 +198,8 @@ Releases the native window resources. Must run after `gpu.destroy_renderer`.
 close_window :: proc(win: ^Window) {
 	headless.destroy_input_buffer(&win.input_storage)
 	delete(win.paste)
+	delete(win.frame.controls)
+	win.frame = {}
 	win.listener, win.input = nil, nil
 	_close_window(win)
 	delete(win.caption)

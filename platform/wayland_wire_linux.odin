@@ -121,6 +121,8 @@ WP_CURSOR_SHAPE_GRAB        :: u32(16)
 WP_CURSOR_SHAPE_GRABBING    :: u32(17)
 WP_CURSOR_SHAPE_EW_RESIZE   :: u32(26)
 WP_CURSOR_SHAPE_NS_RESIZE   :: u32(27)
+WP_CURSOR_SHAPE_NESW_RESIZE :: u32(28)
+WP_CURSOR_SHAPE_NWSE_RESIZE :: u32(29)
 
 // --- xdg-shell and xdg-decoration-unstable-v1 -----------------
 

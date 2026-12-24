@@ -125,6 +125,9 @@ apply_mac_cursor :: proc(win: ^Window) {
 		cur = NS.Cursor.resizeLeftRightCursor()
 	case .Resize_NS:
 		cur = NS.Cursor.resizeUpDownCursor()
+	case .Resize_NWSE, .Resize_NESW:
+		// AppKit shows its own pointer on the corners that it resizes.
+		cur = NS.Cursor.arrowCursor()
 	case .Move, .Grab:
 		cur = NS.Cursor.openHandCursor()
 	case .Grabbing:
@@ -171,6 +174,7 @@ mac_pointer :: proc "c" (
 	i.ctrl_down, i.alt_down =
 		.Control in flags, .Option in flags
 	kind := event->type()
+	if kind == .LeftMouseDown && mac_bar_press(w, event) do return
 	#partial switch kind {
 	case .LeftMouseDown, .LeftMouseUp:
 		button_event(

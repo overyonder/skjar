@@ -67,6 +67,8 @@ Context :: struct {
 	lines:              [dynamic]string,
 	density:            [2]f32, // device pixels per unit
 	pixel:              [2]f32, // logical size of one pixel
+	window_buttons:     [platform.Window_Button]headless.Rect,
+	window_press:       u64, // The window's own button that is held down
 }
 
 // Upload each sheet once. Ordinary resizes reuse the GPU copy.
@@ -291,6 +293,7 @@ end_frame :: proc(
 ) {
 	if renderer.win != nil {
 		platform.set_cursor(renderer.win, ctx.cursor)
+		publish_bar(ctx, renderer.win)
 		when ODIN_OS == .Linux do platform.text_input(renderer.win, ctx.text_target, ctx.text_password)
 	}
 	renderer.clear_color = ctx.theme.clear
