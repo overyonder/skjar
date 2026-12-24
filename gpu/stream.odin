@@ -1,7 +1,7 @@
 #+build !darwin
 package gpu
 
-import "core:fmt"
+import "../platform"
 import "core:mem"
 import vk "vendor:vulkan"
 
@@ -85,7 +85,7 @@ create_image :: proc(
 		nil,
 		&t.image,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateImage (atlas): %v\n", res)
+		failed("CreateImage (atlas)", res)
 		return false
 	}
 
@@ -97,7 +97,7 @@ create_image :: proc(
 		{.DEVICE_LOCAL},
 	)
 	if !mok {
-		fmt.eprintln("vulkan: no device-local memory for atlas")
+		platform.say("vulkan: no device-local memory for atlas")
 		return false
 	}
 
@@ -112,7 +112,7 @@ create_image :: proc(
 		nil,
 		&t.memory,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: AllocateMemory (atlas): %v\n", res)
+		failed("AllocateMemory (atlas)", res)
 		return false
 	}
 	if res := r.fn.BindImageMemory(
@@ -121,10 +121,7 @@ create_image :: proc(
 		t.memory,
 		0,
 	); res != .SUCCESS {
-		fmt.eprintf(
-			"vulkan: BindImageMemory (atlas): %v\n",
-			res,
-		)
+		failed("BindImageMemory (atlas)", res)
 		return false
 	}
 
@@ -145,10 +142,7 @@ create_image :: proc(
 		nil,
 		&t.view,
 	); res != .SUCCESS {
-		fmt.eprintf(
-			"vulkan: CreateImageView (atlas): %v\n",
-			res,
-		)
+		failed("CreateImageView (atlas)", res)
 		return false
 	}
 
@@ -170,7 +164,7 @@ create_image :: proc(
 		nil,
 		&t.sampler,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateSampler (atlas): %v\n", res)
+		failed("CreateSampler (atlas)", res)
 		return false
 	}
 

@@ -1,6 +1,5 @@
 package platform
 
-import "core:fmt"
 import "core:mem"
 import "core:sync"
 import w "core:sys/windows"
@@ -31,7 +30,7 @@ register_hid_pads :: proc(p: ^Gamepads, enable: bool) {
 		win.native.pads = nil
 	}
 	if !w.RegisterRawInputDevices(&d, 1, size_of(d)) {
-		fmt.eprintln("Registering gamepads", w.GetLastError())
+		say("Registering gamepads:", int(w.GetLastError()))
 		return
 	}
 	if enable do win.native.pads = p

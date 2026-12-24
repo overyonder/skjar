@@ -1,7 +1,6 @@
 #+private
 package gpu
 
-import "core:fmt"
 import vk "vendor:vulkan"
 
 Present_Slot :: struct {
@@ -25,7 +24,7 @@ init_surface :: proc(r: ^Renderer) -> bool {
 		nil,
 		&r.surface,
 	); res != .SUCCESS {
-		fmt.eprintln("vulkan: CreateWin32SurfaceKHR", res)
+		failed("CreateWin32SurfaceKHR", res)
 		return false
 	}
 	return true

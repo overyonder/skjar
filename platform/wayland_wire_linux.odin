@@ -9,7 +9,6 @@ zero `libwayland-client` or `libffi` dependencies.
 */
 package platform
 
-import "core:fmt"
 import "core:mem"
 import "core:sys/linux"
 
@@ -392,7 +391,7 @@ wl_wire_recv :: proc(
 	}
 	space := WL_IN_BUF_CAP - w.in_len
 	if space <= 0 {
-		fmt.eprintln("wayland: incoming wire buffer full")
+		say("wayland: incoming wire buffer full")
 		w.errored = true
 		return false, false
 	}

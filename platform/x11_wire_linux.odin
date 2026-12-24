@@ -1,7 +1,6 @@
 #+private
 package platform
 
-import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:strconv"
@@ -137,12 +136,16 @@ open_x11_display :: proc(d: ^X11) -> bool {
 @(private = "file")
 connect_x11_socket :: proc(host: string, display: int) -> (sock: linux.Fd, ok: bool) {
 	if host != "" {
-		tcp, problem := net.dial_tcp_from_hostname_and_port_string(fmt.tprintf("%s:%d", host, 6000 + display))
+		// Over SSH it's this computer. Looking up another's name isn't for us.
+		address := net.parse_address(host == "localhost" ? "127.0.0.1" : host)
+		tcp, problem := net.dial_tcp(net.Endpoint{address, 6000 + display})
+		if problem != nil && host == "localhost" do tcp, problem = net.dial_tcp(net.Endpoint{net.IP6_Loopback, 6000 + display})
 		return linux.Fd(tcp), problem == nil
 	}
 	fd, issue := linux.socket(.UNIX, .STREAM, {.CLOEXEC}, {})
 	if issue != .NONE do return
-	path := fmt.tprintf("/tmp/.X11-unix/X%d", display)
+	buf: [64]u8
+	path := write_text(buf[:], "/tmp/.X11-unix/X", display)
 	if connect_local(fd, path, false) || connect_local(fd, path, true) do return fd, true
 	linux.close(fd)
 	return
@@ -153,7 +156,7 @@ connect_x11_socket :: proc(host: string, display: int) -> (sock: linux.Fd, ok: b
 x11_cookies :: proc(host, display: string) -> [][]u8 {
 	context.allocator = context.temp_allocator
 	path := os.get_env("XAUTHORITY", context.temp_allocator)
-	if path == "" do path = fmt.tprintf("%s/.Xauthority", os.get_env("HOME", context.temp_allocator))
+	if path == "" do path = strings.concatenate({os.get_env("HOME", context.temp_allocator), "/.Xauthority"})
 	ours, others: [dynamic][]u8
 	file, problem := os.read_entire_file(path, context.temp_allocator)
 	name := host
@@ -319,7 +322,7 @@ flush_x11 :: proc(d: ^X11) -> bool {
 
 @(private = "file")
 lose_x11 :: proc(d: ^X11) {
-	fmt.eprintln("Lost the connection to the X server.")
+	say("Lost the connection to the X server.")
 	linux.close(d.sock)
 	d.open = false
 }
@@ -371,7 +374,7 @@ sort_x11 :: proc(d: ^X11, question: u32) -> (reply: []u8, answered: bool) {
 		#partial switch e.kind {
 		case .Error:
 			if question != 0 && e.sequence == u16(question) do return nil, true
-			fmt.eprintfln("The X server refused request %d.%d with error %d.", message[10], x11_minor(message), e.detail)
+			say("The X server refused request", int(message[10]), x11_minor(message), "with error", int(e.detail))
 		case .Reply:
 			if question == 0 || e.sequence != u16(question) do continue
 			reply = make([]u8, size, context.temp_allocator)

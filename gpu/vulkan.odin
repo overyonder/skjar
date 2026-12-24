@@ -10,7 +10,6 @@ import "../headless"
 import "../platform"
 import "base:runtime"
 import "core:dynlib"
-import "core:fmt"
 import "core:mem"
 import "core:slice"
 import "core:strings"
@@ -131,7 +130,7 @@ init_renderer :: proc(
 open_driver :: proc(library: string) -> (lib: dynlib.Library, get: vk.ProcGetInstanceProcAddr, ok: bool) {
 	lib, ok = dynlib.load_library(library)
 	if !ok {
-		fmt.eprintfln("vulkan: cannot load %s: %s", library, dynlib.last_error())
+		platform.say("vulkan: cannot load", library, dynlib.last_error())
 		return
 	}
 	address: rawptr
@@ -471,7 +470,7 @@ draw_frame :: proc(
 			true,
 			max(u64),
 		); res != .SUCCESS {
-			fmt.eprintf("vulkan: WaitForFences: %v\n", res)
+			failed("WaitForFences", res)
 			abort_cache_bakes(r)
 			return .Error
 		}
@@ -518,7 +517,7 @@ draw_frame :: proc(
 	slot := &r.slots[slot_idx]
 	if res := r.fn.ResetFences(r.device, 1, &fence);
 	   res != .SUCCESS {
-		fmt.eprintf("vulkan: ResetFences: %v\n", res)
+		failed("ResetFences", res)
 		abort_cache_bakes(r)
 		return .Error
 	}
@@ -562,7 +561,7 @@ draw_frame :: proc(
 	cmd := r.cmd_buffers[fi]
 	if res := r.fn.ResetCommandBuffer(cmd, {});
 	   res != .SUCCESS {
-		fmt.eprintf("vulkan: ResetCommandBuffer: %v\n", res)
+		failed("ResetCommandBuffer", res)
 		return .Error
 	}
 
@@ -612,7 +611,7 @@ draw_frame :: proc(
 		&submit_info,
 		fence,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: QueueSubmit2: %v\n", res)
+		failed("QueueSubmit2", res)
 		abort_cache_bakes(r)
 		return .Error
 	}
@@ -634,11 +633,7 @@ create_instance :: proc(r: ^Renderer) -> bool {
 		r.fn.EnumerateInstanceVersion(&api_ver)
 	}
 	if api_ver < vk.API_VERSION_1_3 {
-		fmt.eprintf(
-			"vulkan: loader supports %d.%d, need 1.3+\n",
-			vk.API_VERSION_MAJOR(api_ver),
-			vk.API_VERSION_MINOR(api_ver),
-		)
+		platform.say("vulkan: need version 1.3, and the minor version here is", int(vk.API_VERSION_MINOR(api_ver)))
 		return false
 	}
 
@@ -703,7 +698,7 @@ create_instance :: proc(r: ^Renderer) -> bool {
 		nil,
 		&r.instance,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateInstance: %v\n", res)
+		failed("CreateInstance", res)
 		return false
 	}
 	return true
@@ -817,9 +812,25 @@ debug_utils_callback :: proc "system" (
 		tag = "ERROR"
 	}
 	if data != nil && data.pMessage != nil {
-		fmt.eprintf("vulkan[%s]: %s\n", tag, data.pMessage)
+		platform.say("vulkan", tag, string(data.pMessage))
 	}
 	return false
+}
+
+@(private)
+failed :: proc(call: string, res: vk.Result) {
+	why := ""
+	#partial switch res {
+	case .ERROR_OUT_OF_HOST_MEMORY:    why = "out of memory"
+	case .ERROR_OUT_OF_DEVICE_MEMORY:  why = "out of graphics memory"
+	case .ERROR_INITIALIZATION_FAILED: why = "initialization failed"
+	case .ERROR_DEVICE_LOST:           why = "device lost"
+	case .ERROR_EXTENSION_NOT_PRESENT: why = "extension not present"
+	case .ERROR_FEATURE_NOT_PRESENT:   why = "feature not present"
+	case .ERROR_INCOMPATIBLE_DRIVER:   why = "incompatible driver"
+	case .ERROR_SURFACE_LOST_KHR:      why = "surface lost"
+	}
+	platform.say("vulkan:", call, int(res), why)
 }
 
 @(private)
@@ -842,7 +853,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 	if r.fn.EnumeratePhysicalDevices(r.instance, &count, nil) !=
 		   .SUCCESS ||
 	   count == 0 {
-		fmt.eprintln("vulkan: no physical devices found")
+		platform.say("vulkan: no physical devices found")
 		return false
 	}
 
@@ -853,7 +864,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 		   raw_data(devs),
 	   ) !=
 	   .SUCCESS {
-		fmt.eprintln("vulkan: EnumeratePhysicalDevices failed")
+		platform.say("vulkan: EnumeratePhysicalDevices failed")
 		return false
 	}
 
@@ -924,9 +935,7 @@ pick_physical_device :: proc(r: ^Renderer) -> bool {
 	}
 
 	if best_score < 0 {
-		fmt.eprintln(
-			"vulkan: no Vulkan 1.3 device with display support found",
-		)
+		platform.say("vulkan: no Vulkan 1.3 device with display support found")
 		return false
 	}
 
@@ -1038,7 +1047,7 @@ create_logical_device :: proc(r: ^Renderer) -> bool {
 		nil,
 		&r.device,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateDevice: %v\n", res)
+		failed("CreateDevice", res)
 		return false
 	}
 	return true
@@ -1102,7 +1111,7 @@ create_host_buffer :: proc(
 		nil,
 		&out.buffer,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateBuffer: %v\n", res)
+		failed("CreateBuffer", res)
 		return false
 	}
 
@@ -1120,7 +1129,7 @@ create_host_buffer :: proc(
 		{.DEVICE_LOCAL},
 	)
 	if !mok {
-		fmt.eprintln("vulkan: no host-visible coherent memory")
+		platform.say("vulkan: no host-visible coherent memory")
 		return false
 	}
 
@@ -1135,7 +1144,7 @@ create_host_buffer :: proc(
 		nil,
 		&out.memory,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: AllocateMemory: %v\n", res)
+		failed("AllocateMemory", res)
 		return false
 	}
 
@@ -1145,7 +1154,7 @@ create_host_buffer :: proc(
 		out.memory,
 		0,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: BindBufferMemory: %v\n", res)
+		failed("BindBufferMemory", res)
 		return false
 	}
 
@@ -1157,7 +1166,7 @@ create_host_buffer :: proc(
 		{},
 		&out.mapped,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: MapMemory: %v\n", res)
+		failed("MapMemory", res)
 		return false
 	}
 
@@ -1264,10 +1273,7 @@ create_ui_buffers_and_descriptors :: proc(
 		nil,
 		&r.desc_layout,
 	); res != .SUCCESS {
-		fmt.eprintf(
-			"vulkan: CreateDescriptorSetLayout: %v\n",
-			res,
-		)
+		failed("CreateDescriptorSetLayout", res)
 		return false
 	}
 
@@ -1293,7 +1299,7 @@ create_ui_buffers_and_descriptors :: proc(
 		nil,
 		&r.desc_pool,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateDescriptorPool: %v\n", res)
+		failed("CreateDescriptorPool", res)
 		return false
 	}
 
@@ -1312,7 +1318,7 @@ create_ui_buffers_and_descriptors :: proc(
 		&alloc_info,
 		raw_data(r.desc_sets[:]),
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: AllocateDescriptorSets: %v\n", res)
+		failed("AllocateDescriptorSets", res)
 		return false
 	}
 	if res := r.fn.AllocateDescriptorSets(
@@ -1320,7 +1326,7 @@ create_ui_buffers_and_descriptors :: proc(
 		&alloc_info,
 		raw_data(r.stream.cache_desc_sets[:]),
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: AllocateDescriptorSets (cache): %v\n", res)
+		failed("AllocateDescriptorSets (cache)", res)
 		return false
 	}
 
@@ -1523,7 +1529,7 @@ create_shader_module :: proc(
 		nil,
 		&mod,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateShaderModule: %v\n", res)
+		failed("CreateShaderModule", res)
 		return 0, false
 	}
 	return mod, true
@@ -1562,7 +1568,7 @@ create_ui_pipeline :: proc(r: ^Renderer) -> bool {
 		nil,
 		&r.pipeline_layout,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreatePipelineLayout: %v\n", res)
+		failed("CreatePipelineLayout", res)
 		return false
 	}
 
@@ -1655,10 +1661,7 @@ create_ui_pipeline :: proc(r: ^Renderer) -> bool {
 		nil,
 		&r.pipeline,
 	); res != .SUCCESS {
-		fmt.eprintf(
-			"vulkan: CreateGraphicsPipelines: %v\n",
-			res,
-		)
+		failed("CreateGraphicsPipelines", res)
 		return false
 	}
 	return true
@@ -1677,7 +1680,7 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 		nil,
 		&r.cmd_pool,
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: CreateCommandPool: %v\n", res)
+		failed("CreateCommandPool", res)
 		return false
 	}
 
@@ -1692,7 +1695,7 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 		&alloc_info,
 		raw_data(r.cmd_buffers[:]),
 	); res != .SUCCESS {
-		fmt.eprintf("vulkan: AllocateCommandBuffers: %v\n", res)
+		failed("AllocateCommandBuffers", res)
 		return false
 	}
 
@@ -1707,7 +1710,7 @@ create_command_and_sync :: proc(r: ^Renderer) -> bool {
 			nil,
 			&r.in_flight_fences[i],
 		); res != .SUCCESS {
-			fmt.eprintf("vulkan: CreateFence: %v\n", res)
+			failed("CreateFence", res)
 			return false
 		}
 	}
@@ -1839,7 +1842,7 @@ record_ui_commands :: proc(
 	}
 	if res := r.fn.BeginCommandBuffer(cmd, &begin_info);
 	   res != .SUCCESS {
-		fmt.eprintf("vulkan: BeginCommandBuffer: %v\n", res)
+		failed("BeginCommandBuffer", res)
 		return false
 	}
 
@@ -1984,7 +1987,7 @@ record_ui_commands :: proc(
 @(private = "file")
 end_commands :: proc(r: ^Renderer, cmd: vk.CommandBuffer) -> bool {
 	if res := r.fn.EndCommandBuffer(cmd); res != .SUCCESS {
-		fmt.eprintf("vulkan: EndCommandBuffer: %v\n", res)
+		failed("EndCommandBuffer", res)
 		return false
 	}
 	return true

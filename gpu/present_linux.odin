@@ -3,8 +3,8 @@ package gpu
 import "../platform"
 import "core:c"
 import "core:dynlib"
-import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:sys/linux"
 import vk "vendor:vulkan"
 
@@ -154,7 +154,7 @@ reset_present :: proc(r: ^Renderer) {
 @(private)
 beside_program :: proc(library: string) -> string {
 	folder, _ := os.get_executable_directory(context.temp_allocator)
-	return fmt.tprintf("%s/%s", folder, library)
+	return strings.concatenate({folder, "/", library}, context.temp_allocator)
 }
 
 @(private)
@@ -181,7 +181,7 @@ Xcb_State :: struct {
 init_xcb_surface :: proc(r: ^Renderer) -> bool {
 	lib, loaded := dynlib.load_library("libxcb.so.1")
 	if !loaded {
-		fmt.eprintln("X11 needs libxcb, which comes with every graphics driver for it. Install your system's graphics driver again.")
+		platform.say("X11 needs libxcb, which comes with every graphics driver for it. Install your system's graphics driver again.")
 		return false
 	}
 	r.xcb.lib = lib
@@ -190,7 +190,7 @@ init_xcb_surface :: proc(r: ^Renderer) -> bool {
 	r.xcb.disconnect = cast(proc "c" (connection: rawptr))dynlib.symbol_address(lib, "xcb_disconnect") or_return
 	r.xcb.connection = connect(nil, nil)
 	if broken(r.xcb.connection) != 0 {
-		fmt.eprintln("The graphics driver cannot connect to the X server.")
+		platform.say("The graphics driver cannot connect to the X server.")
 		return false
 	}
 	if r.fn.CreateXcbSurfaceKHR == nil do return false
@@ -200,7 +200,7 @@ init_xcb_surface :: proc(r: ^Renderer) -> bool {
 		window     = vk.xcb_window_t(r.win.native.x11.window),
 	}
 	res := r.fn.CreateXcbSurfaceKHR(r.instance, &info, nil, &r.surface)
-	if res != .SUCCESS do fmt.eprintln("vulkan: CreateXcbSurfaceKHR", res)
+	if res != .SUCCESS do failed("CreateXcbSurfaceKHR", res)
 	return res == .SUCCESS
 }
 
@@ -238,10 +238,7 @@ present_dmabuf :: proc(
 		&fd_info,
 		&sync_fd,
 	); res != .SUCCESS {
-		fmt.eprintf(
-			"vulkan: GetSemaphoreFdKHR (SYNC_FD): %v\n",
-			res,
-		)
+		failed("GetSemaphoreFdKHR (SYNC_FD)", res)
 		return .Error
 	}
 	defer if sync_fd >= 0 {
@@ -430,12 +427,9 @@ drm_syncobj_destroy :: proc(drm_fd: linux.Fd, handle: u32) {
 init_drm_syncobj_node :: proc(r: ^Renderer) {
 	path_buf: [32]u8
 	for minor in 128 ..= 135 {
-		s := fmt.bprintf(
-			path_buf[:],
-			"/dev/dri/renderD%d\x00",
-			minor,
-		)
-		cpath := cstring(raw_data(s))
+		path_buf = {}
+		platform.write_text(path_buf[:len(path_buf) - 1], "/dev/dri/renderD", minor)
+		cpath := cstring(&path_buf[0])
 		fd, err := linux.open(cpath, {.RDWR, .CLOEXEC})
 		if err != .NONE {
 			continue
@@ -461,7 +455,7 @@ create_drm_timeline_pair :: proc(
 ) {
 	h, hok := drm_syncobj_create(r.drm_fd)
 	if !hok {
-		fmt.eprintln("drm: DRM_IOCTL_SYNCOBJ_CREATE failed")
+		platform.say("drm: DRM_IOCTL_SYNCOBJ_CREATE failed")
 		return 0, 0, false
 	}
 
@@ -474,7 +468,7 @@ create_drm_timeline_pair :: proc(
 		DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD,
 		&exp,
 	); err != .NONE || exp.fd < 0 {
-		fmt.eprintf("drm: SYNCOBJ_HANDLE_TO_FD: %v\n", err)
+		platform.say("drm: SYNCOBJ_HANDLE_TO_FD: error", int(err))
 		drm_syncobj_destroy(r.drm_fd, h)
 		return 0, 0, false
 	}
@@ -485,7 +479,7 @@ create_drm_timeline_pair :: proc(
 		exp.fd,
 	)
 	if !tl_ok {
-		fmt.eprintln("wayland: import_syncobj_timeline failed")
+		platform.say("wayland: import_syncobj_timeline failed")
 		drm_syncobj_destroy(r.drm_fd, h)
 		return 0, 0, false
 	}
@@ -512,10 +506,7 @@ signal_drm_acquire_point :: proc(
 			DRM_IOCTL_SYNCOBJ_TIMELINE_SIGNAL,
 			&sig,
 		); err != .NONE {
-			fmt.eprintf(
-				"drm: SYNCOBJ_TIMELINE_SIGNAL: %v\n",
-				err,
-			)
+			platform.say("drm: SYNCOBJ_TIMELINE_SIGNAL: error", int(err))
 			return false
 		}
 		return true
@@ -531,7 +522,7 @@ signal_drm_acquire_point :: proc(
 		DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE,
 		&imp,
 	); err != .NONE {
-		fmt.eprintf("drm: SYNCOBJ_FD_TO_HANDLE: %v\n", err)
+		platform.say("drm: SYNCOBJ_FD_TO_HANDLE: error", int(err))
 		return false
 	}
 
@@ -546,7 +537,7 @@ signal_drm_acquire_point :: proc(
 		DRM_IOCTL_SYNCOBJ_TRANSFER,
 		&xfer,
 	); err != .NONE {
-		fmt.eprintf("drm: SYNCOBJ_TRANSFER: %v\n", err)
+		platform.say("drm: SYNCOBJ_TRANSFER: error", int(err))
 		return false
 	}
 	return true
@@ -700,7 +691,7 @@ create_dmabuf_ring :: proc(
 		&fmt_props,
 	)
 	if mod_list.drmFormatModifierCount == 0 {
-		fmt.eprintln("vulkan: GPU reports zero DRM modifiers")
+		platform.say("vulkan: GPU reports zero DRM modifiers")
 		return false
 	}
 
@@ -753,10 +744,7 @@ create_dmabuf_ring :: proc(
 	}
 
 	if len(candidates) == 0 {
-		fmt.eprintln(
-			"vulkan: no shared exportable DRM modifier with " +
-			"Wayland compositor",
-		)
+		platform.say("vulkan: no shared exportable DRM modifier with Wayland compositor")
 		return false
 	}
 
@@ -798,10 +786,7 @@ create_dmabuf_ring :: proc(
 			nil,
 			&s.image,
 		); res != .SUCCESS {
-			fmt.eprintf(
-				"vulkan: CreateImage (dmabuf): %v\n",
-				res,
-			)
+			failed("CreateImage (dmabuf)", res)
 			return false
 		}
 
@@ -817,9 +802,7 @@ create_dmabuf_ring :: proc(
 			{.DEVICE_LOCAL},
 		)
 		if !mok {
-			fmt.eprintln(
-				"vulkan: no device-local memory for dmabuf",
-			)
+			platform.say("vulkan: no device-local memory for dmabuf")
 			return false
 		}
 
@@ -844,10 +827,7 @@ create_dmabuf_ring :: proc(
 			nil,
 			&s.memory,
 		); res != .SUCCESS {
-			fmt.eprintf(
-				"vulkan: AllocateMemory (dmabuf): %v\n",
-				res,
-			)
+			failed("AllocateMemory (dmabuf)", res)
 			return false
 		}
 		if res := r.fn.BindImageMemory(
@@ -856,10 +836,7 @@ create_dmabuf_ring :: proc(
 			s.memory,
 			0,
 		); res != .SUCCESS {
-			fmt.eprintf(
-				"vulkan: BindImageMemory (dmabuf): %v\n",
-				res,
-			)
+			failed("BindImageMemory (dmabuf)", res)
 			return false
 		}
 
@@ -871,10 +848,7 @@ create_dmabuf_ring :: proc(
 			s.image,
 			&mod_props,
 		); res != .SUCCESS {
-			fmt.eprintf(
-				"vulkan: GetImageDrmFormatModifierPropertiesEXT: %v\n",
-				res,
-			)
+			failed("GetImageDrmFormatModifierPropertiesEXT", res)
 			return false
 		}
 		chosen_mod = mod_props.drmFormatModifier
@@ -915,7 +889,7 @@ create_dmabuf_ring :: proc(
 			&fd_info,
 			&dmabuf_fd,
 		); res != .SUCCESS || dmabuf_fd < 0 {
-			fmt.eprintf("vulkan: GetMemoryFdKHR: %v\n", res)
+			failed("GetMemoryFdKHR", res)
 			return false
 		}
 
@@ -930,7 +904,7 @@ create_dmabuf_ring :: proc(
 		)
 		if !bok {
 			linux.close(linux.Fd(dmabuf_fd))
-			fmt.eprintln("wayland: create_dmabuf_buffer failed")
+			platform.say("wayland: create_dmabuf_buffer failed")
 			return false
 		}
 		s.wl_buffer_id = buf_id
@@ -950,10 +924,7 @@ create_dmabuf_ring :: proc(
 			&s.sync_sem,
 		); res != .SUCCESS {
 			linux.close(linux.Fd(dmabuf_fd))
-			fmt.eprintf(
-				"vulkan: CreateSemaphore (SYNC_FD): %v\n",
-				res,
-			)
+			failed("CreateSemaphore (SYNC_FD)", res)
 			return false
 		}
 
@@ -995,7 +966,7 @@ create_dmabuf_ring :: proc(
 			nil,
 			&s.view,
 		); res != .SUCCESS {
-			fmt.eprintf("vulkan: CreateImageView: %v\n", res)
+			failed("CreateImageView", res)
 			return false
 		}
 	}
@@ -1096,7 +1067,7 @@ wait_slot_ready :: proc(
 			continue
 		}
 		if err != .NONE {
-			fmt.eprintf("drm: SYNCOBJ_TIMELINE_WAIT: %v\n", err)
+			platform.say("drm: SYNCOBJ_TIMELINE_WAIT: error", int(err))
 			return false
 		}
 		return true

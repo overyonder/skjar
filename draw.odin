@@ -7,11 +7,11 @@ with no retained widget tree.
 package skjar
 
 import "base:runtime"
-import "core:fmt"
 import "core:math"
 import "core:simd"
 import "core:slice"
 import "core:strconv"
+import "core:strings"
 import "core:time"
 import "gpu"
 import "headless"
@@ -20,7 +20,7 @@ import "platform"
 comma :: proc(value: int) -> string {
 	storage: [24]u8
 	digits := strconv.write_int(storage[:], i64(value), 10)
-	if len(digits) <= 3 do return fmt.tprint(value)
+	if len(digits) <= 3 do return strings.clone(digits, context.temp_allocator)
 	separators := (len(digits) - int(value < 0) - 1) / 3
 	out := make(
 		[]u8,

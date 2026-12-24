@@ -1,9 +1,9 @@
 package skjar
 
-import "core:fmt"
 import "core:strconv"
 import dt "core:time/datetime"
 import "headless"
+import "platform"
 
 // Place the days in seven columns from one weekday calculation.
 // Page Up and Down change months, Ctrl changes years.
@@ -39,12 +39,7 @@ calendar :: proc(
 	}
 	days := [?]string{"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"}
 	title: [48]u8 = ---
-	text := fmt.bprintf(
-		title[:],
-		"%s %d",
-		months[cursor.month - 1],
-		cursor.year,
-	)
+	text := platform.write_text(title[:], months[cursor.month - 1], " ", int(cursor.year))
 	h := min(36, r.h / 8)
 	at := pagination(ctx, {r.x, r.y, r.w, h}, 0, 1, text, font)
 	if at >= 0 do headless.shift_month(cursor, (2 * at - 1) * (ctx.input.ctrl_down ? 12 : 1))
@@ -137,7 +132,7 @@ date_picker :: proc(
 ) -> bool {
 	buf: [32]u8 = ---
 	value :=
-		dt.validate_date(date^) == .None ? fmt.bprintf(buf[:], "%04d-%02d-%02d", date.year, date.month, date.day) : "Choose date"
+		dt.validate_date(date^) == .None ? write_date(buf[:], date^) : "Choose date"
 	trigger := select_button(
 		ctx,
 		r,
@@ -195,4 +190,21 @@ time_picker :: proc(
 		if i + 1 < count do label(ctx, {area.x + area.w, area.y, 16, area.h}, ":", ctx.theme.palette[.Muted], font, .Center)
 	}
 	return changed
+}
+
+// As 2026-12-24
+@(private)
+write_date :: proc(buf: []u8, date: dt.Date) -> string {
+	put :: proc(buf: []u8, value: int) {
+		rest := value
+		#reverse for &c in buf {
+			c = u8(rest % 10) + '0'
+			rest /= 10
+		}
+	}
+	put(buf[:4], int(date.year))
+	put(buf[5:7], int(date.month))
+	put(buf[8:10], int(date.day))
+	buf[4], buf[7] = '-', '-'
+	return string(buf[:10])
 }

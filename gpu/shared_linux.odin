@@ -3,7 +3,6 @@ package gpu
 
 import "../headless"
 import "../platform"
-import "core:fmt"
 import "core:math"
 import vk "vendor:vulkan"
 
@@ -127,7 +126,7 @@ create_shared_ring :: proc(r: ^Renderer, width, height: u32) -> (ok: bool) {
 		res = r.fn.CreateImageView(r.device, &view, nil, &s.view)
 	}
 	if res != .SUCCESS {
-		fmt.eprintln("vulkan: the picture in ordinary memory", res)
+		failed("the picture in ordinary memory", res)
 		return
 	}
 	for &slot in r.buffers do slot.image, slot.view = s.image, s.view
@@ -309,7 +308,7 @@ shared_offset :: proc(r: ^Renderer, index: u32, x, y: i32) -> int {
 present_shared :: proc(r: ^Renderer, index: u32) -> Frame_Status {
 	s := &r.shared
 	if res := r.fn.WaitForFences(r.device, 1, &r.in_flight_fences[r.frame_index], true, max(u64)); res != .SUCCESS {
-		fmt.eprintln("vulkan: WaitForFences", res)
+		failed("WaitForFences", res)
 		return .Error
 	}
 	if own := ([^]u8)(s.target.mapped); own != nil {

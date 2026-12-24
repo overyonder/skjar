@@ -2,7 +2,6 @@
 package platform
 
 import "../headless"
-import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
@@ -66,9 +65,9 @@ read_own_sequences :: proc(k: ^Keyboard) {
 	k.asked = true
 	temp := context.temp_allocator
 	home, config := os.get_env("HOME", temp), os.get_env("XDG_CONFIG_HOME", temp)
-	if config == "" do config = fmt.tprintf("%s/.config", home)
+	if config == "" do config = strings.concatenate({home, "/.config"}, temp)
 	list := make([dynamic]keys.Sequence, temp)
-	for path in ([?]string{os.get_env("XCOMPOSEFILE", temp), fmt.tprintf("%s/XCompose", config), fmt.tprintf("%s/.XCompose", home)}) {
+	for path in ([?]string{os.get_env("XCOMPOSEFILE", temp), strings.concatenate({config, "/XCompose"}, temp), strings.concatenate({home, "/.XCompose"}, temp)}) {
 		if path != "" && add_sequences(path, home, &list) do break
 	}
 	// The last line that gives a sequence counts, and the first one is found.

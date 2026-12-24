@@ -2,7 +2,6 @@ package gpu
 
 import "../headless"
 import "../platform"
-import "core:fmt"
 import "core:slice"
 import NS "core:sys/darwin/Foundation"
 import "core:time"
@@ -47,13 +46,9 @@ release :: #force_inline proc(p: rawptr) {
 @(private)
 metal_error :: proc(label: string, error: ^NS.Error) -> bool {
 	if error != nil {
-		fmt.eprintf(
-			"Metal %s: %s\n",
-			label,
-			error->localizedDescription()->odinString(),
-		)
+		platform.say("Metal", label, error->localizedDescription()->odinString())
 	} else {
-		fmt.eprintf("Metal %s failed\n", label)
+		platform.say("Metal", label, "failed")
 	}
 	return false
 }

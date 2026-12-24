@@ -2,7 +2,6 @@
 package platform
 
 import "base:intrinsics"
-import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
@@ -62,7 +61,7 @@ open_bus :: proc(b: ^Bus) -> bool {
 	}
 	if named do return false
 	folder := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
-	return folder != "" && connect_bus(b, fmt.tprintf("%s/bus", folder), false)
+	return folder != "" && connect_bus(b, strings.concatenate({folder, "/bus"}, context.temp_allocator), false)
 }
 
 @(private = "file")

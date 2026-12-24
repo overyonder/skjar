@@ -1,8 +1,8 @@
 #+private
 package gpu
 
+import "../platform"
 import "core:dynlib"
-import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
@@ -39,7 +39,7 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 	cards := 0
 	for minor in 128 ..< 128 + MOST_DRIVERS {
 		path: [64]u8
-		fmt.bprintf(path[:len(path) - 1], "/sys/class/drm/renderD%d/device/driver", minor)
+		platform.write_text(path[:len(path) - 1], "/sys/class/drm/renderD", minor, "/device/driver")
 		target: [256]u8
 		size, problem := linux.readlink(cstring(&path[0]), target[:])
 		if problem != .NONE do continue
@@ -68,8 +68,8 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 
 	home := os.get_env("HOME", temp)
 	config, data := os.get_env("XDG_CONFIG_HOME", temp), os.get_env("XDG_DATA_HOME", temp)
-	if config == "" do config = fmt.tprintf("%s/.config", home)
-	if data == "" do data = fmt.tprintf("%s/.local/share", home)
+	if config == "" do config = strings.concatenate({home, "/.config"}, temp)
+	if data == "" do data = strings.concatenate({home, "/.local/share"}, temp)
 	places := [?]string {
 		config,
 		"/etc/xdg",
@@ -79,7 +79,7 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 		"/usr/local/share",
 		"/usr/share",
 	}
-	for place in places do add_folder(fmt.tprintf("%s/vulkan/icd.d", place), wanted[:cards], found, &count)
+	for place in places do add_folder(strings.concatenate({place, "/vulkan/icd.d"}, temp), wanted[:cards], found, &count)
 	return order_drivers(found[:count])
 }
 
@@ -104,7 +104,7 @@ add_driver :: proc(path, card: string, found: ^[MOST_DRIVERS]string, count: ^int
 	library := value_of(text, "library_path")
 	if library == "" || !strings.contains(library, card) do return
 	if library[0] != '/' && strings.contains_rune(library, '/') {
-		library = fmt.tprintf("%s/%s", path[:max(0, strings.last_index_byte(path, '/'))], library)
+		library = strings.concatenate({path[:max(0, strings.last_index_byte(path, '/'))], "/", library}, context.temp_allocator)
 	}
 	for known in found[:count^] do if known == library do return
 	found[count^] = library
