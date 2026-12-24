@@ -6,7 +6,7 @@ x11_linux.odin shares eventfd wakeups and desktop integration.
 
 Speaks Wayland (`wl_compositor`, `xdg-shell`, `xdg-decoration`,
 `wl_seat`, `zwp_linux_dmabuf_v1`, `wp_linux_drm_syncobj_v1`)
-directly over a Unix domain socket. XKB reads the desktop keymap.
+directly over a Unix domain socket.
 */
 package platform
 
@@ -15,6 +15,7 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:sys/linux"
+import "keys"
 
 // ==============================================================
 // Linux Vulkan loader and window state
@@ -1796,47 +1797,15 @@ handle_keyboard_event :: proc(
 		latched, b := wl_read_u32(payload, &off)
 		locked, c := wl_read_u32(payload, &off)
 		group, d := wl_read_u32(payload, &off)
-		state := n.keyboard.state
-		if !a || !b || !c || !d || state == nil do return
-		state_update_mask(
-			state,
-			depressed,
-			latched,
-			locked,
-			0,
-			0,
-			group,
-		)
+		if !a || !b || !c || !d do return
+		k := &n.keyboard
+		k.mods = transmute(keys.Modifiers)(depressed | latched | locked)
+		k.group = int(i32(group))
 		if i := win.input; i != nil {
-			EFFECTIVE :: 1 << 3
-			i.shift_down =
-				state_mod_name_is_active(
-					state,
-					"Shift",
-					EFFECTIVE,
-				) >
-				0
-			i.ctrl_down =
-				state_mod_name_is_active(
-					state,
-					"Control",
-					EFFECTIVE,
-				) >
-				0
-			i.alt_down =
-				state_mod_name_is_active(
-					state,
-					"Mod1",
-					EFFECTIVE,
-				) >
-				0
-			i.command_down =
-				state_mod_name_is_active(
-					state,
-					"Mod4",
-					EFFECTIVE,
-				) >
-				0
+			i.shift_down = keys.SHIFT <= k.mods
+			i.ctrl_down = keys.CONTROL <= k.mods
+			i.alt_down = keys.ALT <= k.mods
+			i.command_down = keys.COMMAND <= k.mods
 		}
 	case WL_KEYBOARD_EVT_KEY:
 		n.transfer.serial, _ = wl_read_u32(payload, &off)
