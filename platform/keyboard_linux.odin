@@ -195,6 +195,10 @@ show_modifiers :: proc(win: ^Window) {
 	i.command_down = keys.COMMAND <= mods
 }
 
+// The three rows of letters, from the first key of the upper one
+@(rodata)
+english := "qwertyuiop    asdfghjkl     zxcvbnm"
+
 // By the layout's own number for the key, which X11 uses as well
 press_key :: proc(win: ^Window, code: u32, down: bool) {
 	k := &win.native.keyboard
@@ -204,6 +208,10 @@ press_key :: proc(win: ^Window, code: u32, down: bool) {
 	pressed := sym
 	for group := 0; layout_key(pressed) == .None && group < k.layout.count; group += 1 {
 		pressed, _ = keys.key_symbol(&k.layout, code, {}, group)
+	}
+	// With no Latin letters in any of them, go by where the key lies on an English keyboard.
+	if layout_key(pressed) == .None && code >= 24 && code < 24 + u32(len(english)) && english[code - 24] != ' ' {
+		pressed = keys.Symbol(english[code - 24])
 	}
 	if !desktop_key(win, pressed, down) do return
 	if several == nil do several = {sym}
