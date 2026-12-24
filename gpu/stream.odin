@@ -3,6 +3,7 @@ package gpu
 
 import "../platform"
 import "core:mem"
+import "core:thread"
 import vk "vendor:vulkan"
 
 // Each descriptor set and transfer buffer is updated only after its
@@ -28,7 +29,6 @@ Image_Stream :: struct {
 	blocks:          Sampled_Image,
 	cache:           Sampled_Image,
 	cache_ready:     bool,
-	cache_quad_bufs: [MAX_FRAMES_IN_FLIGHT]Host_Buffer,
 	cache_desc_sets: [MAX_FRAMES_IN_FLIGHT]vk.DescriptorSet,
 	cache_refresh:   [MAX_FRAMES_IN_FLIGHT]bool,
 	next:            Font_Upload,
@@ -41,6 +41,8 @@ Image_Stream :: struct {
 	block_count:     int, // and blocks at its end.
 	initialized:     bool,
 	blocks_ready:    bool,
+	freeing:         Font_Upload,
+	freer:           ^thread.Thread,
 }
 
 @(private = "file")
@@ -180,6 +182,7 @@ destroy_upload :: proc(r: ^Renderer, f: ^Font_Upload) {
 @(private)
 destroy_images :: proc(r: ^Renderer) {
 	s := &r.stream
+	if s.freer != nil do thread.destroy(s.freer)
 	destroy_image(r, &s.font)
 	destroy_image(r, &s.pictures)
 	destroy_image(r, &s.blocks)
@@ -188,7 +191,6 @@ destroy_images :: proc(r: ^Renderer) {
 	for &retired, i in s.retired {
 		destroy_upload(r, &retired)
 		destroy_host_buffer(r, &s.buffers[i])
-		destroy_host_buffer(r, &s.cache_quad_bufs[i])
 	}
 	destroy_host_buffer(r, &s.stage)
 	s^ = {}
@@ -285,6 +287,20 @@ queue_blocks :: proc(
 	return true
 }
 
+// The first compressed picture needs a texture for all of them. A program that
+// will show some can have it made while it starts, on whatever thread.
+prepare_blocks :: proc(r: ^Renderer) -> bool {
+	return open_sheet(r, &r.stream.blocks, .BC7_SRGB_BLOCK)
+}
+
+@(private = "file")
+open_sheet :: proc(r: ^Renderer, sheet: ^Sampled_Image, format: vk.Format) -> bool {
+	if sheet.image != 0 do return true
+	if !create_image(r, sheet, PICTURE_SIDE, PICTURE_SIDE, format) do return false
+	r.stream.refresh = true
+	return true
+}
+
 @(private = "file")
 stage_picture :: proc(
 	r: ^Renderer,
@@ -295,18 +311,15 @@ stage_picture :: proc(
 	x, y, w, h: int,
 ) -> bool {
 	s := &r.stream
-	if sheet.image == 0 {
-		if !create_image(r, sheet, PICTURE_SIDE, PICTURE_SIDE, format) do return false
-		s.refresh = true
-	}
+	if !open_sheet(r, sheet, format) do return false
 	if s.stage.buffer == 0 {
-		if !create_host_buffer(
-			r,
-			PICTURE_BUDGET,
-			{.TRANSFER_SRC},
-			&s.stage,
-		) {
+		// They take turns. Make all of them now, as each can take the driver longer
+		// than a frame has.
+		made := create_host_buffer(r, PICTURE_BUDGET, {.TRANSFER_SRC}, &s.stage)
+		for &b in s.buffers do made = made && create_host_buffer(r, PICTURE_BUDGET, {.TRANSFER_SRC}, &b)
+		if !made {
 			destroy_host_buffer(r, &s.stage)
+			for &b in s.buffers do destroy_host_buffer(r, &b)
 			return false
 		}
 	}
@@ -382,6 +395,16 @@ copy_pixels :: proc(
 	r.fn.CmdPipelineBarrier2(cmd, &dep)
 }
 
+// Giving back a sheet of letters can take the driver longer than a frame has.
+@(private = "file")
+free_elsewhere :: proc(r: ^Renderer, f: ^Font_Upload) {
+	s := &r.stream
+	if s.freer != nil do thread.destroy(s.freer)
+	s.freeing, f^ = f^, {}
+	s.freer = thread.create_and_start_with_poly_data(r, proc(r: ^Renderer) {destroy_upload(r, &r.stream.freeing)})
+	if s.freer == nil do destroy_upload(r, &s.freeing)
+}
+
 @(private)
 record_images :: proc(
 	r: ^Renderer,
@@ -390,7 +413,7 @@ record_images :: proc(
 ) {
 	s := &r.stream
 	retired := &s.retired[i]
-	destroy_upload(r, retired)
+	if retired.texture.image != 0 do free_elsewhere(r, retired)
 	if s.next.texture.image != 0 {
 		retired.texture, retired.pixels = s.font, s.next.pixels
 		s.font, s.next = s.next.texture, {}

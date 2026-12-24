@@ -109,8 +109,7 @@ finish_cache_bakes :: proc(r: ^Renderer) {
 	a := &r.cache_atlas
 	if a.bake_count == 0 && len(a.quads) == 0 do return
 	a.bake_count = 0
-	delete(a.quads)
-	a.quads = nil
+	clear(&a.quads)
 }
 
 @(private)
@@ -118,8 +117,7 @@ abort_cache_bakes :: proc(r: ^Renderer) {
 	a := &r.cache_atlas
 	if a.bake_count == 0 do return
 	a.bake_count = 0
-	delete(a.quads)
-	a.quads = nil
+	clear(&a.quads)
 	a.shelf_x, a.shelf_y, a.shelf_h = 0, 0, 0
 	a.gen += 1
 	a.needs_reset = false
