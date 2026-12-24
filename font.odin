@@ -1,11 +1,8 @@
 package skjar
 
 import "core:encoding/endian"
-import "core:encoding/hex"
 import "core:math"
 import "core:mem"
-import "core:strconv"
-import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 
@@ -506,48 +503,79 @@ write_coverage :: proc(
 	}
 }
 
-// Add missing glyphs from a Unifont .hex file, one bit per pixel.
-// The caller selects the code points needed in this atlas.
+// A Unifont packed for the program: the block of each 256 code points,
+// the blocks, then their glyphs in code point order. A glyph is 16 rows
+// of one or two bytes, and one bit is a pixel.
+@(private)
+Fallback_Pages :: [0x1100]u16le // One more than the block, or 0
+
+@(private)
+Fallback_Block :: struct #packed {
+	first:   u32le, // Its first glyph, in units of 16 bytes
+	present: [32]u8,
+	wide:    [32]u8, // These glyphs take two units
+}
+
+// Add missing glyphs from a packed Unifont. The caller selects the
+// code points needed in this atlas, and only their pixels are read.
 bake_fallback :: proc(
 	font: ^Font,
 	atlas: ^Atlas,
-	data: string,
+	data: []u8,
 	used: []bool,
 	scale: f32,
 ) {
-	src := data
-	for line in strings.split_iterator(&src, "\n") {
-		if line == "" do continue
-		number, _, bits := strings.partition(line, ":")
-		code, ok := strconv.parse_uint(number, 16)
-		if !ok || code < 256 || code >= uint(len(used)) || !used[code] || rune(code) in font.extended do continue
-		buffer: [32]u8
-		pixels, valid := hex.decode_into_buffer(
-			transmute([]u8)bits,
-			buffer[:],
-		)
-		if !valid || (len(pixels) != 16 && len(pixels) != 32) do continue
-		w := len(pixels) / 2
-		offset :=
-			unicode.is_nonspacing_mark(rune(code)) ? f32(w) : 0
-		glyph, at := place_glyph(atlas, w, 16, -offset, -13)
-		for value, i in pixels {
-			y := 8 * i / w
-			x := 8 * i % w
-			for j in 0 ..< 8 {
-				if value & (u8(128) >> uint(j)) != 0 {
-					atlas.pixels[at + y * ATLAS_WIDTH + x + j] = 255
-				}
-			}
-		}
-		// Unifont is a fixed bitmap. Preserve its logical size.
-		glyph.w = math.round(glyph.w * scale)
-		glyph.h = math.round(glyph.h * scale)
-		glyph.off_x *= scale
-		glyph.off_y *= scale
-		font.extended[rune(code)] = Letter {
-			glyph,
-			f32(w) - offset,
+	pages := (^Fallback_Pages)(raw_data(data))
+	count: u16le
+	for page in pages do count = max(count, page)
+	rest := data[size_of(Fallback_Pages):]
+	blocks := ([^]Fallback_Block)(raw_data(rest))[:count]
+	glyphs := rest[int(count) * size_of(Fallback_Block):]
+	for page, high in pages {
+		if page == 0 do continue
+		block := &blocks[page - 1]
+		next := 16 * int(block.first)
+		for low in 0 ..< 256 {
+			bit := u8(1) << uint(low & 7)
+			if block.present[low >> 3] & bit == 0 do continue
+			w := block.wide[low >> 3] & bit != 0 ? 16 : 8
+			pixels := glyphs[next:][:2 * w]
+			next += len(pixels)
+			code := high << 8 | low
+			if code < 256 || code >= len(used) || !used[code] || rune(code) in font.extended do continue
+			font.extended[rune(code)] = bake_bitmap(
+				atlas,
+				pixels,
+				unicode.is_nonspacing_mark(rune(code)),
+				scale,
+			)
 		}
 	}
+}
+
+@(private)
+bake_bitmap :: proc(
+	atlas: ^Atlas,
+	pixels: []u8,
+	mark: bool,
+	scale: f32,
+) -> Letter {
+	w := len(pixels) / 2
+	offset := mark ? f32(w) : 0
+	glyph, at := place_glyph(atlas, w, 16, -offset, -13)
+	for value, i in pixels {
+		y := 8 * i / w
+		x := 8 * i % w
+		for j in 0 ..< 8 {
+			if value & (u8(128) >> uint(j)) != 0 {
+				atlas.pixels[at + y * ATLAS_WIDTH + x + j] = 255
+			}
+		}
+	}
+	// Unifont is a fixed bitmap. Preserve its logical size.
+	glyph.w = math.round(glyph.w * scale)
+	glyph.h = math.round(glyph.h * scale)
+	glyph.off_x *= scale
+	glyph.off_y *= scale
+	return {glyph, f32(w) - offset}
 }
