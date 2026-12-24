@@ -17,6 +17,7 @@ Shell_Frame :: struct {
 	size:         [2]u32, // Size of the window that the patches surround
 	under:        int,    // The patch under the pointer, counted from one
 	served:       bool,   // The desktop insists on its own frame
+	hyprland:     bool,   // Calls every window maximised, to keep GTK from drawing a frame
 	can:          bit_set[Capability;u32],
 	next:         Toplevel_States,
 	floating:     [2]u32, // Size to go back to
@@ -123,7 +124,7 @@ apply_states :: proc(win: ^Window) {
 	f, own := &n.shell_frame, &win.frame
 	HELD :: Toplevel_States{.Maximized, .Fullscreen, .Tiled_Left, .Tiled_Right, .Tiled_Top, .Tiled_Bottom}
 	was := own.maximized || own.covered || own.fixed != {} && !f.served
-	own.maximized, own.covered = .Maximized in f.next, .Fullscreen in f.next
+	own.maximized, own.covered = .Maximized in f.next && !f.hyprland, .Fullscreen in f.next
 	own.fixed = {}
 	if .Tiled_Top in f.next do own.fixed += {.Top}
 	if .Tiled_Bottom in f.next do own.fixed += {.Bottom}
