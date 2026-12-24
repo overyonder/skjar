@@ -227,7 +227,12 @@ neighbour :: proc(
 	if dx <= 1 || abs(dy) >= height && (abs(dy) > dx || dx < width) do return
 	gap := max(0, dx - width)
 	cross := max(0, abs(dy) - height)
-	return gap + dx * 0.3 + abs(dy) * 0.4 + 3 * cross, true
+	aside := abs(dy)
+	// A wide row is straight below everything above it, however far away its
+	// centre is. Count that part of the way less, but still go to the nearest
+	// of several controls in a line.
+	if move == .Up || move == .Down do aside = max(aside * 0.25, aside - max(from.w, to.w) / 2)
+	return gap + dx * 0.3 + aside * 0.4 + 3 * cross, true
 }
 
 // Return a clipped focus ring to paint above the finished view.
