@@ -62,7 +62,7 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 			if os.is_directory(path) do add_folder(path, wanted[:cards], found, &count)
 			else do add_driver(path, "", found, &count)
 		}
-		return order_drivers(found[:count])
+		return order_drivers(found[:count], cards)
 	}
 	if cards == 0 do return nil
 
@@ -80,7 +80,7 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 		"/usr/share",
 	}
 	for place in places do add_folder(strings.concatenate({place, "/vulkan/icd.d"}, temp), wanted[:cards], found, &count)
-	return order_drivers(found[:count])
+	return order_drivers(found[:count], cards)
 }
 
 @(private = "file")
@@ -121,12 +121,14 @@ value_of :: proc(text, name: string) -> string {
 	return len(parts) == 4 && strings.contains_rune(parts[1], ':') ? parts[2] : ""
 }
 
-// Several cards, as in many laptops: ask each driver what it has.
+// With several cards, as in many laptops, ask each driver what it has. That takes
+// time, and one card needs no question. Its usual driver has the shortest name,
+// and those for older cards add something to it.
 @(private = "file")
-order_drivers :: proc(list: []string) -> []string {
+order_drivers :: proc(list: []string, cards: int) -> []string {
 	if len(list) < 2 do return list
 	scores: [MOST_DRIVERS]int
-	for library, i in list do scores[i] = best_card(library)
+	for library, i in list do scores[i] = cards > 1 ? best_card(library) : -len(library)
 	for i in 1 ..< len(list) {
 		for j := i; j > 0 && scores[j] > scores[j - 1]; j -= 1 {
 			scores[j], scores[j - 1] = scores[j - 1], scores[j]
