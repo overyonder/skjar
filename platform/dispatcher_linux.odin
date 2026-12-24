@@ -2,7 +2,6 @@
 package platform
 
 import "core:sys/linux"
-import x "vendor:x11/xlib"
 
 Native_Dispatcher :: struct {
 	fd:      linux.Fd,
@@ -46,10 +45,11 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 		offsets[i] = count
 		n := &win.native
 		fd := n.wire.sock
-		if n.x11.display != nil {
-			// Xlib can consume a socket notification on a driver thread.
-			if x.Pending(n.x11.display) > 0 do timeout = 0
-			fd = linux.Fd(x.ConnectionNumber(n.x11.display))
+		if n.x11.open {
+			// A question can already have read events that came before its answer.
+			if x11_pending(&n.x11.wire) do timeout = 0
+			if !flush_x11(&n.x11.wire) do return false
+			fd = n.x11.sock
 		} else {
 			if n.wire.in_len > 0 {
 				before := n.wire.in_len
@@ -71,7 +71,7 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 			pfd[offsets[i]:offsets[i + 1]],
 		)
 		if !ok do return false
-		if win.native.x11.display != nil {
+		if win.native.x11.open {
 			dispatch_x11(win)
 		} else if readable && !receive_wayland(win) {
 			return false
@@ -81,7 +81,7 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 }
 
 _set_cursor :: proc(win: ^Window) {
-	if win.native.x11.display != nil {
+	if win.native.x11.open {
 		apply_x11_cursor(win)
 	} else {
 		apply_wayland_cursor(win)
@@ -90,19 +90,12 @@ _set_cursor :: proc(win: ^Window) {
 
 _set_title :: proc(win: ^Window) {
 	n := &win.native
-	if d := n.x11.display; d != nil {
-		x.StoreName(d, n.x11.window, win.caption)
-		x.ChangeProperty(
-			d,
-			n.x11.window,
-			x.InternAtom(d, "_NET_WM_NAME", false),
-			x.InternAtom(d, "UTF8_STRING", false),
-			8,
-			x.PropModeReplace,
-			rawptr(win.caption),
-			i32(len(win.caption)),
-		)
-		x.Flush(d)
+	if n.x11.open {
+		d := &n.x11.wire
+		title := transmute([]u8)string(win.caption)
+		change_property(d, n.x11.window, XA_WM_NAME, XA_STRING, title)
+		change_property(d, n.x11.window, x11_atom(d, "_NET_WM_NAME"), x11_atom(d, "UTF8_STRING"), title)
+		flush_x11(d)
 	} else {
 		wl_send_string(
 			&n.wire,
@@ -116,17 +109,11 @@ _set_title :: proc(win: ^Window) {
 _fix_size :: proc(win: ^Window) {
 	n := &win.native
 	win.frame.offered -= {.Maximize}
-	if d := n.x11.display; d != nil {
+	if n.x11.open {
 		w, h := buffer_size(win)
-		hints := x.XSizeHints {
-			flags      = {.PMinSize, .PMaxSize},
-			min_width  = i32(w),
-			min_height = i32(h),
-			max_width  = i32(w),
-			max_height = i32(h),
-		}
-		x.SetWMNormalHints(d, n.x11.window, &hints)
-		x.Flush(d)
+		LEAST, MOST :: 1 << 4, 1 << 5
+		change_property_words(&n.x11.wire, n.x11.window, XA_WM_NORMAL_HINTS, XA_WM_SIZE_HINTS, LEAST | MOST, 0, 0, 0, 0, w, h, w, h, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		flush_x11(&n.x11.wire)
 	} else {
 		wl_send_words(
 			&n.wire,
@@ -145,40 +132,9 @@ _fix_size :: proc(win: ^Window) {
 
 _set_fullscreen :: proc(win: ^Window) {
 	n := &win.native
-	if d := n.x11.display; d != nil {
-		event: x.XEvent
-		event.xclient = {
-			type         = .ClientMessage,
-			display      = d,
-			window       = n.x11.window,
-			message_type = x.InternAtom(
-				d,
-				"_NET_WM_STATE",
-				false,
-			),
-			format       = 32,
-		}
-		event.xclient.data.l = {
-			int(win.fullscreen),
-			int(
-				x.InternAtom(
-					d,
-					"_NET_WM_STATE_FULLSCREEN",
-					false,
-				),
-			),
-			0,
-			1,
-			0,
-		}
-		x.SendEvent(
-			d,
-			n.x11.root,
-			false,
-			{.SubstructureNotify, .SubstructureRedirect},
-			&event,
-		)
-		x.Flush(d)
+	if n.x11.open {
+		d := &n.x11.wire
+		tell_window_manager(&n.x11, x11_atom(d, "_NET_WM_STATE"), {u32(win.fullscreen), x11_atom(d, "_NET_WM_STATE_FULLSCREEN"), 0, 1, 0})
 	} else if win.fullscreen {
 		any_output := [1]u32{0}
 		wl_send_words(
@@ -199,10 +155,11 @@ _set_fullscreen :: proc(win: ^Window) {
 
 _set_visible :: proc(win: ^Window) {
 	n := &win.native
-	if d := n.x11.display; d != nil {
-		if win.hidden do x.UnmapWindow(d, n.x11.window)
-		else do x.MapWindow(d, n.x11.window)
-		x.Flush(d)
+	if n.x11.open {
+		UNMAP_WINDOW :: 10
+		if win.hidden do x11_send(&n.x11.wire, UNMAP_WINDOW, 0, n.x11.window)
+		else do map_x11_window(&n.x11.wire, n.x11.window)
+		flush_x11(&n.x11.wire)
 		return
 	}
 	// xdg-shell discards the surface's role state on unmap. Repeat

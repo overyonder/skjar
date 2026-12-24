@@ -17,7 +17,10 @@ Swapchain_State :: struct {
 
 destroy_surface :: proc(r: ^Renderer) {
 	if r.surface != 0 do r.fn.DestroySurfaceKHR(r.instance, r.surface, nil)
-	when ODIN_OS == .Linux do close_drm(r)
+	when ODIN_OS == .Linux {
+		close_xcb(r)
+		close_drm(r)
+	}
 }
 
 supports_swapchain :: proc(

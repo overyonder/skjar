@@ -3,51 +3,104 @@
 package platform
 
 import "core:sync"
-import x "vendor:x11/xlib"
-import xr "vendor:x11/xrender"
 
-// An override-redirect window occupies only the selected monitor.
-// Its input shape is empty so clicks and focus stay with the active window.
-foreign import shape "system:Xext"
-foreign shape {
-	XShapeQueryVersion      :: proc(d: ^x.Display, major, minor: ^i32) -> b32 ---
-	XShapeCombineRectangles :: proc(d: ^x.Display, window: x.Window, kind, dx, dy: i32, rects: [^]x.XRectangle, count, op, order: i32) ---
-}
-
+// A window without a frame occupies only the selected monitor. It takes no
+// input, so clicks and focus stay with the active window.
 X11_Marquee :: struct {
-	window:     x.Window,
+	window:     u32,
 	target:     Marquee_Target,
 	key:        u64,
-	background: x.Pixmap,
-	pixels:     x.Pixmap,
-	src, dst:   xr.Picture,
-	image:      ^x.XImage,
+	w, h:       int, // The picture's own size
+	background: u32,
+	pixels:     u32,
+	src, dst:   u32,
+	format:     u32, // How RENDER calls the screen's pixels
 }
 
-x11_marquee_supported :: proc(d: ^x.Display) -> bool {
-	screen := x.DefaultScreen(d)
-	visual := x.DefaultVisual(d, screen)
-	if x.DefaultDepth(d, screen) != 24 ||
-	   visual.red_mask != 0xff0000 ||
-	   visual.green_mask != 0xff00 ||
-	   visual.blue_mask != 0xff {
-		return false
+find_x11_drawing :: proc(n: ^X11_Window) {
+	QUERY_VERSION, QUERY_FORMATS :: 0, 1
+	d := &n.wire
+	if !d.true_color do return
+	op, _, ok := x11_extension(d, "SHAPE")
+	if !ok do return
+	x11_send(d, op, QUERY_VERSION)
+	r: Bus_Reader
+	r, ok = x11_answer(d)
+	if !ok do return
+	major, minor := x11_u16(&r), x11_u16(&r)
+	if major == 1 && minor < 1 do return
+	n.shape = op
+	op, _, ok = x11_extension(d, "RENDER")
+	if !ok do return
+	x11_send(d, op, QUERY_VERSION, 0, 11)
+	r, ok = x11_answer(d)
+	if !ok || bus_u32(&r) == 0 && bus_u32(&r) < 6 do return
+	x11_send(d, op, QUERY_FORMATS)
+	r, ok = x11_answer(d)
+	if !ok do return
+	formats, screens := int(bus_u32(&r)), int(bus_u32(&r))
+	r.at = 32 + formats * 28
+	for _ in 0 ..< screens {
+		depths := int(bus_u32(&r))
+		r.at += 4
+		for _ in 0 ..< depths {
+			r.at += 2
+			visuals := int(x11_u16(&r))
+			r.at += 4
+			for _ in 0 ..< visuals {
+				visual, format := bus_u32(&r), bus_u32(&r)
+				if visual == d.visual do n.marquee.format = format
+			}
+			if r.bad do return
+		}
 	}
-	major, minor: i32
-	if !XShapeQueryVersion(d, &major, &minor) || (major == 1 && minor < 1) do return false
-	if !xr.RenderQueryVersion(d, &major, &minor) || (major == 0 && minor < 6) do return false
-	return xr.RenderFindVisualFormat(d, visual) != nil
+	if n.marquee.format == 0 do return
+	n.render = op
+	n.can_show_marquee = n.randr != 0
+}
+
+create_x11_pixmap :: proc(d: ^X11, w, h: u32) -> u32 {
+	CREATE_PIXMAP :: 53
+	id := new_x11_id(d)
+	x11_send(d, CREATE_PIXMAP, 24, id, d.root, two(w, h))
+	return id
+}
+
+free_x11_pixmap :: proc(d: ^X11, id: u32) {
+	FREE_PIXMAP :: 54
+	x11_send(d, FREE_PIXMAP, 0, id)
+}
+
+destroy_x11_window :: proc(d: ^X11, id: u32) {
+	DESTROY_WINDOW :: 4
+	x11_send(d, DESTROY_WINDOW, 0, id)
+}
+
+raise_x11_window :: proc(d: ^X11, id: u32) {
+	CONFIGURE_WINDOW, STACK_MODE, ABOVE :: 12, 1 << 6, 0
+	x11_send(d, CONFIGURE_WINDOW, 0, id, STACK_MODE, ABOVE)
+	map_x11_window(d, id)
+}
+
+// An empty input shape
+pass_clicks :: proc(n: ^X11_Window, window: u32) {
+	RECTANGLES, SET, INPUT :: 1, 0, 2
+	x11_send(&n.wire, n.shape, RECTANGLES, SET | INPUT << 8, window, 0)
 }
 
 close_x11_marquee :: proc(n: ^Native_Window) {
-	d, m := n.x11.display, &n.x11.marquee
-	if m.window != 0 do x.DestroyWindow(d, m.window)
-	if m.src != 0 do xr.RenderFreePicture(d, m.src)
-	if m.dst != 0 do xr.RenderFreePicture(d, m.dst)
-	if m.pixels != 0 do x.FreePixmap(d, m.pixels)
-	if m.background != 0 do x.FreePixmap(d, m.background)
-	if m.image != nil do x.DestroyImage(m.image)
-	m^ = {}
+	FREE_PICTURE :: 7
+	d, m := &n.x11.wire, &n.x11.marquee
+	if m.window != 0 {
+		destroy_x11_window(d, m.window)
+		x11_send(d, n.x11.render, FREE_PICTURE, m.src)
+		x11_send(d, n.x11.render, FREE_PICTURE, m.dst)
+		free_x11_pixmap(d, m.pixels)
+		free_x11_pixmap(d, m.background)
+	}
+	m^ = {
+		format = m.format,
+	}
 }
 
 x11_target_output :: proc(
@@ -72,7 +125,8 @@ position_x11_marquee :: proc(win: ^Window) {
 	m := &n.marquee
 	if m.window == 0 do return
 	if o := x11_target_output(win, m.target); o != nil {
-		x.MoveWindow(n.display, m.window, o.x, o.y)
+		CONFIGURE_WINDOW, X, Y :: 12, 1 << 0, 1 << 1
+		x11_send(&n.wire, CONFIGURE_WINDOW, 0, m.window, X | Y, u32(o.x), u32(o.y))
 	} else {
 		hide_marquee(win)
 	}
@@ -85,88 +139,28 @@ open_x11_marquee :: proc(
 	t: Marquee_Target,
 	key: u64,
 	f: ^Marquee_Frame,
-) -> (
-	ok: bool,
-) {
+) -> bool {
 	n := &win.native.x11
-	d, m := n.display, &n.marquee
+	d, m := &n.wire, &n.marquee
 	o := x11_target_output(win, t)
 	if o == nil || !n.can_show_marquee do return false
-	defer if !ok do close_x11_marquee(&win.native)
 	w, h := u32(t.w), u32(t.h)
-	visual := x.DefaultVisual(d, x.DefaultScreen(d))
-	format := xr.RenderFindVisualFormat(d, visual)
-	m.target, m.key = t, key
-	m.image = x.CreateImage(
-		d,
-		visual,
-		24,
-		.ZPixmap,
-		0,
-		nil,
-		u32(f.w),
-		u32(f.h),
-		32,
-		i32(f.w * 4),
-	)
-	if m.image == nil || m.image.bits_per_pixel != 32 do return false
-	m.pixels = x.CreatePixmap(d, n.root, u32(f.w), u32(f.h), 24)
-	m.background = x.CreatePixmap(d, n.root, w, h, 24)
-	m.src = xr.RenderCreatePicture(d, m.pixels, format, {}, nil)
-	m.dst = xr.RenderCreatePicture(
-		d,
-		m.background,
-		format,
-		{},
-		nil,
-	)
-	transform: xr.XTransform
-	transform.raw_matrix[0][0] = xr.XDoubleToFixed(
-		f64(f.w) / f64(w),
-	)
-	transform.raw_matrix[1][1] = xr.XDoubleToFixed(
-		f64(f.h) / f64(h),
-	)
-	transform.raw_matrix[2][2] = 1 << 16
-	xr.RenderSetPictureTransform(d, m.src, &transform)
-	xr.RenderSetPictureFilter(d, m.src, "bilinear", nil, 0)
-	attr := x.XSetWindowAttributes {
-		override_redirect = true,
-		background_pixmap = m.background,
-	}
-	m.window = x.CreateWindow(
-		d,
-		n.root,
-		o.x,
-		o.y,
-		w,
-		h,
-		0,
-		24,
-		.InputOutput,
-		visual,
-		{.CWOverrideRedirect, .CWBackPixmap},
-		&attr,
-	)
-	if m.window == 0 do return false
-	x.StoreName(d, m.window, "Marquee")
-	hints := x.XWMHints {
-		flags = {.InputHint},
-		input = false,
-	}
-	x.SetWMHints(d, m.window, &hints)
-	SHAPE_INPUT :: 2
-	XShapeCombineRectangles(
-		d,
-		m.window,
-		SHAPE_INPUT,
-		0,
-		0,
-		nil,
-		0,
-		0,
-		0,
-	)
+	m.target, m.key, m.w, m.h = t, key, f.w, f.h
+	m.pixels = create_x11_pixmap(d, u32(f.w), u32(f.h))
+	m.background = create_x11_pixmap(d, w, h)
+	CREATE_PICTURE, SET_TRANSFORM, SET_FILTER :: 4, 28, 30
+	m.src, m.dst = new_x11_id(d), new_x11_id(d)
+	x11_send(d, n.render, CREATE_PICTURE, m.src, m.pixels, m.format, 0)
+	x11_send(d, n.render, CREATE_PICTURE, m.dst, m.background, m.format, 0)
+	ONE :: 1 << 16
+	x11_send(d, n.render, SET_TRANSFORM, m.src, u32(f64(f.w) / f64(w) * ONE), 0, 0, 0, u32(f64(f.h) / f64(h) * ONE), 0, 0, 0, ONE)
+	filter := "bilinear"
+	x11_send_bytes(d, n.render, SET_FILTER, {m.src, u32(len(filter))}, transmute([]u8)filter)
+	m.window = create_x11_window(d, o.x, o.y, w, h, m.background)
+	change_property(d, m.window, XA_WM_NAME, XA_STRING, transmute([]u8)string("Marquee"))
+	TAKES_KEYS :: 1 << 0
+	change_property_words(d, m.window, XA_WM_HINTS, XA_WM_HINTS, TAKES_KEYS, 0, 0, 0, 0, 0, 0, 0, 0)
+	pass_clicks(n, m.window)
 	return true
 }
 
@@ -176,55 +170,19 @@ present_x11_marquee :: proc(
 	key: u64,
 ) -> bool {
 	n := &win.native
-	d, m := n.x11.display, &n.x11.marquee
+	d, m := &n.x11.wire, &n.x11.marquee
 	if m.target != t || m.key != key do close_x11_marquee(n)
 	f := sync.atomic_exchange(&n.marquee.pending, nil)
 	if f == nil do return true
 	defer return_marquee(f)
 	if t.id == 0 || key == 0 || f.key != key do return true
-	if m.image != nil &&
-	   (int(m.image.width) != f.w ||
-			   int(m.image.height) != f.h) {
-		close_x11_marquee(n)
-	}
+	if m.window != 0 && (m.w != f.w || m.h != f.h) do close_x11_marquee(n)
 	first := m.window == 0
 	if first && !open_x11_marquee(win, t, key, f) do return false
-	// XPutImage consumes the worker's bytes synchronously. The XImage
-	// never owns the frame's mapping.
-	m.image.data = raw_data(f.pixels)
-	x.PutImage(
-		d,
-		m.pixels,
-		x.DefaultGC(d, x.DefaultScreen(d)),
-		m.image,
-		0,
-		0,
-		0,
-		0,
-		u32(f.w),
-		u32(f.h),
-	)
-	m.image.data = nil
-	xr.RenderComposite(
-		d,
-		.Src,
-		m.src,
-		0,
-		m.dst,
-		0,
-		0,
-		0,
-		0,
-		0,
-		0,
-		u32(t.w),
-		u32(t.h),
-	)
-	if first {
-		x.MapRaised(d, m.window)
-	} else {
-		x.ClearWindow(d, m.window)
-	}
-	x.Flush(d)
-	return true
+	put_image(d, m.pixels, f.pixels, f.w, f.h)
+	COMPOSITE, SOURCE, CLEAR_AREA :: 8, 1, 61
+	x11_send(d, n.x11.render, COMPOSITE, SOURCE, m.src, 0, m.dst, 0, 0, 0, two(t.w, t.h))
+	if first do raise_x11_window(d, m.window)
+	else do x11_send(d, CLEAR_AREA, 0, m.window, 0, 0)
+	return flush_x11(d)
 }

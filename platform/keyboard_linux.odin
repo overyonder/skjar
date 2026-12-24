@@ -2,15 +2,12 @@
 package platform
 
 import "../headless"
-import "core:c/libc"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sync"
 import "core:sys/linux"
 import "core:unicode/utf8"
 import "keys"
-import x "vendor:x11/xlib"
 
 // Wayland supplies the layout for the seat. Keep it, the modifiers and an
 // unfinished accent with the owning connection.
@@ -30,12 +27,6 @@ close_keyboard :: proc(k: ^Keyboard) {
 	delete(k.preview)
 	delete(k.sequences)
 	k^ = {}
-}
-
-locale_once: sync.Once
-init_x_locale :: proc() {
-	libc.setlocale(.CTYPE, "")
-	x.SetLocaleModifiers("")
 }
 
 load_keymap :: proc(
@@ -101,60 +92,42 @@ add_sequences :: proc(path, home: string, list: ^[dynamic]keys.Sequence, depth :
 }
 
 
-layout_key :: proc(sym: x.KeySym) -> headless.Key {
-	if sym >= .XK_F1 && sym <= .XK_F24 do return headless.Key(int(headless.Key.F1) + int(sym) - int(x.KeySym.XK_F1))
-	#partial switch sym {
-	case .XK_Control_L, .XK_Control_R:
-		return .Ctrl
-	case .XK_Shift_L, .XK_Shift_R:
-		return .Shift
-	case .XK_Alt_L, .XK_Alt_R:
-		return .Alt
-	case .XK_Super_L, .XK_Super_R, .XK_Meta_L, .XK_Meta_R:
-		return .Command
-	case .XK_Escape:
-		return .Escape
-	case .XK_Return, .XK_KP_Enter:
-		return .Enter
-	case .XK_space, .XK_KP_Space:
-		return .Space
-	case .XK_BackSpace:
-		return .Backspace
-	case .XK_Delete, .XK_KP_Delete:
-		return .Delete
-	case .XK_Insert, .XK_KP_Insert:
-		return .Insert
-	case .XK_Tab, .XK_KP_Tab, .XK_ISO_Left_Tab:
-		return .Tab
-	case .XK_Up, .XK_KP_Up:
-		return .Up
-	case .XK_Down, .XK_KP_Down:
-		return .Down
-	case .XK_Left, .XK_KP_Left:
-		return .Left
-	case .XK_Right, .XK_KP_Right:
-		return .Right
-	case .XK_Home, .XK_KP_Home:
-		return .Home
-	case .XK_End, .XK_KP_End:
-		return .End
-	case .XK_Page_Up, .XK_KP_Page_Up:
-		return .Page_Up
-	case .XK_Page_Down, .XK_KP_Page_Down:
-		return .Page_Down
-	case .XK_KP_Add:
-		return .Plus
-	case .XK_KP_Subtract:
-		return .Minus
-	case .XK_KP_0:
-		return .Num0
+// X11's numbers for the keys without a character of their own
+layout_key :: proc(sym: keys.Symbol) -> headless.Key {
+	F1, F24 :: 0xffbe, 0xffd5
+	switch sym {
+	case F1 ..= F24:             return headless.Key(int(headless.Key.F1) + int(sym) - F1)
+	case 0xffe3, 0xffe4:         return .Ctrl
+	case 0xffe1, 0xffe2:         return .Shift
+	case 0xffe9, 0xffea:         return .Alt
+	case 0xffeb, 0xffec:         return .Command // Super
+	case 0xffe7, 0xffe8:         return .Command // Meta
+	case 0xff1b:                 return .Escape
+	case 0xff0d, 0xff8d:         return .Enter
+	case 0x20, 0xff80:           return .Space
+	case 0xff08:                 return .Backspace
+	case 0xffff, 0xff9f:         return .Delete
+	case 0xff63, 0xff9e:         return .Insert
+	case 0xff09, 0xff89, 0xfe20: return .Tab
+	case 0xff52, 0xff97:         return .Up
+	case 0xff54, 0xff99:         return .Down
+	case 0xff51, 0xff96:         return .Left
+	case 0xff53, 0xff98:         return .Right
+	case 0xff50, 0xff95:         return .Home
+	case 0xff57, 0xff9c:         return .End
+	case 0xff55, 0xff9a:         return .Page_Up
+	case 0xff56, 0xff9b:         return .Page_Down
+	case 0xffab:                 return .Plus
+	case 0xffad:                 return .Minus
+	case 0xffb0:                 return .Num0
 	}
 	return character_key(rune(sym))
+
 }
 
 desktop_key :: proc(
 	win: ^Window,
-	sym: x.KeySym,
+	sym: keys.Symbol,
 	down: bool,
 ) -> bool {
 	key := layout_key(sym)
@@ -213,15 +186,25 @@ reset_compose :: proc(win: ^Window) {
 	}
 }
 
-wayland_key :: proc(win: ^Window, code: u32, down: bool) {
+// The modifiers as they are now
+show_modifiers :: proc(win: ^Window) {
+	i, mods := win.input, win.native.keyboard.mods
+	if i == nil do return
+	i.shift_down = keys.SHIFT <= mods
+	i.ctrl_down = keys.CONTROL <= mods
+	i.alt_down = keys.ALT <= mods
+	i.command_down = keys.COMMAND <= mods
+}
+
+// By the layout's own number for the key, which X11 uses as well
+press_key :: proc(win: ^Window, code: u32, down: bool) {
 	k := &win.native.keyboard
-	sym, several := keys.key_symbol(&k.layout, code + 8, k.mods, k.group)
+	sym, several := keys.key_symbol(&k.layout, code, k.mods, k.group)
 	// Shortcuts are Latin letters. Where the key has another alphabet now, take the
 	// letter that it has in one of the user's other languages.
-	pressed := x.KeySym(sym)
+	pressed := sym
 	for group := 0; layout_key(pressed) == .None && group < k.layout.count; group += 1 {
-		other, _ := keys.key_symbol(&k.layout, code + 8, {}, group)
-		pressed = x.KeySym(other)
+		pressed, _ = keys.key_symbol(&k.layout, code, {}, group)
 	}
 	if !desktop_key(win, pressed, down) do return
 	if several == nil do several = {sym}

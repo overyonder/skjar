@@ -84,17 +84,21 @@ bus_digit :: proc(c: u8) -> u8 {
 	return c <= '9' ? c - '0' : (c | 32) - 'a' + 10
 }
 
-@(private = "file")
-connect_bus :: proc(b: ^Bus, name: string, abstract: bool) -> bool {
+// An abstract name starts with a zero, and all of it counts.
+connect_local :: proc(fd: linux.Fd, name: string, abstract: bool) -> bool {
 	addr := linux.Sock_Addr_Un{sun_family = .UNIX}
-	// An abstract name starts with a zero, and all of it counts.
 	at := int(abstract)
 	if name == "" || at + len(name) >= len(addr.sun_path) do return false
 	copy(addr.sun_path[at:], name)
+	size := size_of(addr.sun_family) + at + len(name) + int(!abstract)
+	return intrinsics.syscall(linux.SYS_connect, uintptr(fd), uintptr(&addr), uintptr(size)) == 0
+}
+
+@(private = "file")
+connect_bus :: proc(b: ^Bus, name: string, abstract: bool) -> bool {
 	fd, problem := linux.socket(.UNIX, .STREAM, {.CLOEXEC, .NONBLOCK}, {})
 	if problem != .NONE do return false
-	size := size_of(addr.sun_family) + at + len(name) + int(!abstract)
-	if intrinsics.syscall(linux.SYS_connect, uintptr(fd), uintptr(&addr), uintptr(size)) != 0 {
+	if !connect_local(fd, name, abstract) {
 		linux.close(fd)
 		return false
 	}

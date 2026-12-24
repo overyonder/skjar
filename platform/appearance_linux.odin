@@ -82,7 +82,9 @@ appearance_message :: proc(win: ^Window, m: ^Bus_Message) {
 	a := &win.appearance
 	#partial switch m.kind {
 	case .Signal:
-		if m.member == "Response" && m.iface == REQUEST {
+		if m.iface == IBUS_CONTEXT {
+			input_method_signal(win, m)
+		} else if m.member == "Response" && m.iface == REQUEST {
 			for p := a.chooser; p != nil; p = p.next {
 				if m.path == string(p.request[:p.named]) do chooser_result(p, m)
 			}
@@ -93,11 +95,11 @@ appearance_message :: proc(win: ^Window, m: ^Bus_Message) {
 	case .Return:
 		if m.reply == a.read || m.reply == a.legacy {
 			if m.contents == "v" do read_scheme(win, &m.body)
-		} else do chooser_opened(a.chooser, m)
+		} else if !input_method_answer(win, m) do chooser_opened(a.chooser, m)
 	case .Error:
 		// A portal from before version 2 only has the other name.
 		if m.reply == a.read do a.legacy = ask_scheme(&a.bus, "Read")
-		else do chooser_opened(a.chooser, m)
+		else if !input_method_answer(win, m) do chooser_opened(a.chooser, m)
 	}
 }
 

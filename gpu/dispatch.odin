@@ -15,7 +15,7 @@ Dispatch :: struct {
 	CreateDebugUtilsMessengerEXT:                 vk.ProcCreateDebugUtilsMessengerEXT,
 	CreateDevice:                                 vk.ProcCreateDevice,
 	CreateWin32SurfaceKHR:                        vk.ProcCreateWin32SurfaceKHR,
-	CreateXlibSurfaceKHR:                         vk.ProcCreateXlibSurfaceKHR,
+	CreateXcbSurfaceKHR:                          vk.ProcCreateXcbSurfaceKHR,
 	DestroyDebugUtilsMessengerEXT:                vk.ProcDestroyDebugUtilsMessengerEXT,
 	DestroyInstance:                              vk.ProcDestroyInstance,
 	DestroySurfaceKHR:                            vk.ProcDestroySurfaceKHR,
@@ -137,9 +137,9 @@ load_instance :: proc(
 		instance,
 		"vkCreateWin32SurfaceKHR",
 	)
-	p.CreateXlibSurfaceKHR = auto_cast get(
+	p.CreateXcbSurfaceKHR = auto_cast get(
 		instance,
-		"vkCreateXlibSurfaceKHR",
+		"vkCreateXcbSurfaceKHR",
 	)
 	p.DestroyDebugUtilsMessengerEXT = auto_cast get(
 		instance,
