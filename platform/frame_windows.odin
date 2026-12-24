@@ -69,10 +69,15 @@ outer_rect :: proc(win: ^Window, rect: ^w.RECT, style: u32) {
 	if win.frame.on do rect.top = top
 }
 
-// A point on the screen in the window's logical units
-frame_point :: proc(win: ^Window, lp: w.LPARAM) -> (x, y: f32) {
+// A point on the screen in the window's pixels, and in its logical units
+frame_pixel :: proc(win: ^Window, lp: w.LPARAM) -> w.POINT {
 	at := w.POINT{i32(i16(u16(lp))), i32(i16(u16(lp >> 16)))}
 	w.ScreenToClient(win.native.hwnd, &at)
+	return at
+}
+
+frame_point :: proc(win: ^Window, lp: w.LPARAM) -> (x, y: f32) {
+	at := frame_pixel(win, lp)
 	scale := pixel_scale(win)
 	return f32(at.x) / scale, f32(at.y) / scale
 }
@@ -129,6 +134,10 @@ own_frame_pointer :: proc(win: ^Window, msg: u32, wp: w.WPARAM, lp: w.LPARAM) ->
 			// Lets an open menu close
 			button_event(win, .Left, true, false)
 			button_event(win, .Left, false, false)
+			// Windows waits up to half a second to see whether the pointer moves, and
+			// nothing is drawn meanwhile. A movement of our own ends that at once.
+			at := frame_pixel(win, lp)
+			w.PostMessageW(win.native.hwnd, w.WM_MOUSEMOVE, 0, w.LPARAM(u32(u16(at.x)) | u32(u16(at.y)) << 16))
 		}
 	case w.WM_NCLBUTTONUP:
 		if input.mouse_down do button_event(win, .Left, false, false)

@@ -524,7 +524,8 @@ dispatch_messages :: proc(
 	windows: []^Window,
 	timeout_ms: i32,
 ) -> bool {
-	if timeout_ms != 0 {
+	// Windows still has to finish the message that this frame was drawn in.
+	if timeout_ms != 0 && !pump.inside {
 		MWMO_INPUTAVAILABLE :: 4
 		if MsgWaitForMultipleObjectsEx(0, nil, u32(timeout_ms), w.QS_ALLINPUT, MWMO_INPUTAVAILABLE) == w.WAIT_FAILED do return false
 	}
