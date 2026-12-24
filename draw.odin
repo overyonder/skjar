@@ -314,6 +314,19 @@ end_frame :: proc(
 // Drawing primitives
 // ==============================================================
 
+// Where the next quad goes: right into the graphics card's buffer. Write all of it.
+next_quad :: #force_inline proc(ctx: ^Context) -> ^gpu.UI_Quad {
+	if len(ctx.quads) == cap(ctx.quads) do more_quads(ctx)
+	raw := (^runtime.Raw_Dynamic_Array)(&ctx.quads)
+	raw.len += 1
+	return &([^]gpu.UI_Quad)(raw.data)[raw.len - 1]
+}
+
+@(private)
+more_quads :: #force_no_inline proc(ctx: ^Context) {
+	if reserve(&ctx.quads, max(64, 2 * cap(ctx.quads))) != nil do panic("No memory for the next quad")
+}
+
 push_rect :: proc(
 	ctx: ^Context,
 	x, y, w, h: f32,
@@ -326,17 +339,14 @@ push_rect :: proc(
 	if w <= 0 || h <= 0 {
 		return
 	}
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {x, y, w, h},
-			color = gpu.pack_hex(color_hex, alpha),
-			border_color = gpu.pack_hex(border_hex, alpha),
-			corner_radius = radius,
-			border_width = border_w,
-			clip_index = headless.current_clip_idx(&ctx.frame),
-		},
-	)
+	next_quad(ctx)^ = {
+		rect = {x, y, w, h},
+		color = gpu.pack_hex(color_hex, alpha),
+		border_color = gpu.pack_hex(border_hex, alpha),
+		corner_radius = radius,
+		border_width = border_w,
+		clip_index = headless.current_clip_idx(&ctx.frame),
+	}
 }
 
 push_outline :: proc(
@@ -350,17 +360,14 @@ push_outline :: proc(
 	if w <= 0 || h <= 0 || border_w <= 0 {
 		return
 	}
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {x, y, w, h},
-			color = gpu.pack_hex(border_hex, 0),
-			border_color = gpu.pack_hex(border_hex, alpha),
-			corner_radius = radius,
-			border_width = border_w,
-			clip_index = headless.current_clip_idx(&ctx.frame),
-		},
-	)
+	next_quad(ctx)^ = {
+		rect = {x, y, w, h},
+		color = gpu.pack_hex(border_hex, 0),
+		border_color = gpu.pack_hex(border_hex, alpha),
+		corner_radius = radius,
+		border_width = border_w,
+		clip_index = headless.current_clip_idx(&ctx.frame),
+	}
 }
 
 // Rotate quads emitted before end_rotation clockwise by degrees around (x, y).
@@ -467,26 +474,23 @@ emit_cached_quad :: #force_inline proc(
 	clip: u32,
 ) {
 	inv :: f32(1) / f32(gpu.CACHE_SIDE)
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {
-				c.gpu_bounds.x,
-				c.gpu_bounds.y,
-				c.gpu_bounds.w,
-				c.gpu_bounds.h,
-			},
-			uv = {
-				f32(c.gpu_rect[0]) * inv,
-				f32(c.gpu_rect[1]) * inv,
-				f32(c.gpu_rect[0] + c.gpu_rect[2]) * inv,
-				f32(c.gpu_rect[1] + c.gpu_rect[3]) * inv,
-			},
-			color = gpu.pack_hex(0xffffff),
-			clip_index = clip,
-			flags = gpu.QUAD_FLAG_CACHE,
+	next_quad(ctx)^ = {
+		rect = {
+			c.gpu_bounds.x,
+			c.gpu_bounds.y,
+			c.gpu_bounds.w,
+			c.gpu_bounds.h,
 		},
-	)
+		uv = {
+			f32(c.gpu_rect[0]) * inv,
+			f32(c.gpu_rect[1]) * inv,
+			f32(c.gpu_rect[0] + c.gpu_rect[2]) * inv,
+			f32(c.gpu_rect[1] + c.gpu_rect[3]) * inv,
+		},
+		color = gpu.pack_hex(0xffffff),
+		clip_index = clip,
+		flags = gpu.QUAD_FLAG_CACHE,
+	}
 }
 
 // Replay cached geometry when bounds, clip, scale and theme match;
@@ -589,22 +593,19 @@ stroke :: proc(
 	c, s := f32(1), f32(0)
 	if length > 0 do c, s = dx / length, dy / length
 	w := length + width
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {
-				(x + end_x - w) * 0.5,
-				(y + end_y - width) * 0.5,
-				w,
-				width,
-			},
-			axis = {c, s},
-			color = gpu.pack_hex(color),
-			corner_radius = width * 0.5,
-			clip_index = headless.current_clip_idx(&ctx.frame),
-			flags = gpu.QUAD_FLAG_STROKE,
+	next_quad(ctx)^ = {
+		rect = {
+			(x + end_x - w) * 0.5,
+			(y + end_y - width) * 0.5,
+			w,
+			width,
 		},
-	)
+		axis = {c, s},
+		color = gpu.pack_hex(color),
+		corner_radius = width * 0.5,
+		clip_index = headless.current_clip_idx(&ctx.frame),
+		flags = gpu.QUAD_FLAG_STROKE,
+	}
 }
 
 /*
@@ -718,19 +719,16 @@ push_glyph :: #force_inline proc(
 	// the next integer, but the value just below a tie stays below.
 	bias := simd.copysign(V(0.49999997), p)
 	origin := transmute([2]f32)simd.trunc(p + bias)
-	append(
-		&ctx.quads,
-		gpu.UI_Quad {
-			rect = {
-				origin.x * ctx.pixel.x,
-				origin.y * ctx.pixel.y,
-				g.w * k * ctx.pixel.x,
-				g.h * k * ctx.pixel.y,
-			},
-			uv = {g.u0, g.v0, g.u1, g.v1},
-			color = color,
-			clip_index = clip_idx,
-			flags = gpu.QUAD_FLAG_GLYPH,
+	next_quad(ctx)^ = {
+		rect = {
+			origin.x * ctx.pixel.x,
+			origin.y * ctx.pixel.y,
+			g.w * k * ctx.pixel.x,
+			g.h * k * ctx.pixel.y,
 		},
-	)
+		uv = {g.u0, g.v0, g.u1, g.v1},
+		color = color,
+		clip_index = clip_idx,
+		flags = gpu.QUAD_FLAG_GLYPH,
+	}
 }
