@@ -239,7 +239,7 @@ wait_events :: proc(
 }
 
 configured :: #force_inline proc(win: ^Window) -> bool {
-	when ODIN_OS == .Linux do return win.native.x11.display != nil || win.native.configured
+	when ODIN_OS == .Linux do return win.native.x11.open || win.native.configured
 	else do return true
 }
 

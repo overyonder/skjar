@@ -68,7 +68,7 @@ Listener :: #type proc(win: ^Window, data: Event_Data)
 listen :: proc(win: ^Window, listener: Listener) {
 	win.listener = listener
 	when ODIN_OS == .Linux {
-		if win.native.x11.display != nil {
+		if win.native.x11.open {
 			accept_x11_files(&win.native.x11, listener != nil)
 			if listener != nil do listen_x11(win)
 		}

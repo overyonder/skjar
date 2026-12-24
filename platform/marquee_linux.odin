@@ -64,7 +64,7 @@ marquee_target :: proc(
 	if win == nil do return {}, "Waiting for the main window."
 	n := &win.native
 	m := &n.marquee
-	if n.x11.display != nil {
+	if n.x11.open {
 		if !n.x11.can_show_marquee do return {}, "This X11 display does not support a separate marquee."
 	} else if m.shell_name == 0 ||
 	   m.shm_name == 0 ||
@@ -188,7 +188,7 @@ open_layer :: proc(
 }
 
 close_layer :: proc(n: ^Native_Window) {
-	if n.x11.display != nil {
+	if n.x11.open {
 		close_x11_marquee(n)
 		return
 	}
@@ -336,7 +336,7 @@ present_marquee :: proc(
 	key: u64,
 ) -> bool {
 	n := &win.native
-	if n.x11.display != nil do return present_x11_marquee(win, target, key)
+	if n.x11.open do return present_x11_marquee(win, target, key)
 	m := &n.marquee
 	l := &m.layer
 	if l.output != target.id || l.key != key do close_layer(n)

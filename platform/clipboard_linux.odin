@@ -32,7 +32,7 @@ read_clipboard :: proc(user: rawptr) -> string {
 write_clipboard :: proc(user: rawptr, text: string) -> bool {
 	win := (^Window)(user)
 	if text == "" || len(text) > MAX_TRANSFER do return false
-	if win.native.x11.display != nil do return x11_copy(win, text)
+	if win.native.x11.open do return x11_copy(win, text)
 	return wayland_copy(win, text)
 }
 
@@ -40,7 +40,7 @@ request_paste :: proc(win: ^Window) {
 	n := &win.native
 	if win.input_storage.pending != nil do return
 	clear(&win.paste)
-	if n.x11.display != nil {
+	if n.x11.open {
 		if n.x11.transfer.owned != "" do return
 		x11_paste(win)
 	} else if n.transfer.current != nil || !wayland_paste(win) do return

@@ -2,7 +2,6 @@
 package platform
 
 import "core:sys/linux"
-import x "vendor:x11/xlib"
 
 // Layer shell puts the notice above fullscreen programs on the output in use.
 // Desktops without it, such as GNOME, can't show one.
@@ -12,8 +11,8 @@ Notice :: struct {
 	extent:                          [2]u32, // Logical units
 	fd:                              linux.Fd,
 	pixels:                          []u32,
-	window:                          x.Window,
-	picture:                         x.Pixmap,
+	window:                          u32,
+	picture:                         u32,
 }
 
 show_notice :: proc(win: ^Window, pixels: []u32, w, h: int, scale: f32) -> bool {
@@ -21,7 +20,7 @@ show_notice :: proc(win: ^Window, pixels: []u32, w, h: int, scale: f32) -> bool 
 	n := &win.native
 	c := &n.notice
 	c.size = {u32(w), u32(h)}
-	if n.x11.display != nil do return show_x11_notice(n, pixels, scale)
+	if n.x11.open do return show_x11_notice(n, pixels, scale)
 	m, wire := &n.marquee, &n.wire
 	if m.shell_name == 0 || m.shm_name == 0 || n.scaling.viewporter == 0 || !bind_layer_shell(n) do return false
 	bytes := uint(w*h*4)
@@ -72,9 +71,9 @@ hide_notice :: proc(win: ^Window) {
 	n := &win.native
 	c, wire := &n.notice, &n.wire
 	if c.window != 0 {
-		x.DestroyWindow(n.x11.display, c.window)
-		x.FreePixmap(n.x11.display, c.picture)
-		x.Flush(n.x11.display)
+		destroy_x11_window(&n.x11.wire, c.window)
+		free_x11_pixmap(&n.x11.wire, c.picture)
+		flush_x11(&n.x11.wire)
 	}
 	if c.surface != 0 && !wire.errored {
 		wl_send_words(wire, c.viewport, WP_VIEWPORT_REQ_DESTROY, nil)
@@ -113,35 +112,24 @@ notice_event :: proc(win: ^Window, obj, op: u32, payload: []u8) -> bool {
 // Its input shape is empty, so clicks reach the program underneath.
 @(private = "file")
 show_x11_notice :: proc(n: ^Native_Window, pixels: []u32, scale: f32) -> bool {
-	d, c := n.x11.display, &n.notice
+	d, c := &n.x11.wire, &n.notice
 	if !n.x11.can_show_marquee do return false
-	screen := x.DefaultScreen(d)
-	visual := x.DefaultVisual(d, screen)
-	image := x.CreateImage(d, visual, 24, .ZPixmap, 0, nil, c.size.x, c.size.y, 32, i32(c.size.x*4))
-	if image == nil do return false
-	c.picture = x.CreatePixmap(d, n.x11.root, c.size.x, c.size.y, 24)
-	image.data = raw_data(pixels)
-	x.PutImage(d, c.picture, x.DefaultGC(d, screen), image, 0, 0, 0, 0, c.size.x, c.size.y)
-	image.data = nil
-	x.DestroyImage(image)
+	c.picture = create_x11_pixmap(d, c.size.x, c.size.y)
+	put_image(d, c.picture, pixels, int(c.size.x), int(c.size.y))
 	// Use the screen that the pointer is on.
-	root, child: x.Window
-	px, py, wx, wy: i32
-	mask: x.InputMask
-	x.QueryPointer(d, n.x11.root, &root, &child, &px, &py, &wx, &wy, &mask)
-	left, top, width, height := i32(0), i32(0), x.DisplayWidth(d, screen), x.DisplayHeight(d, screen)
+	QUERY_POINTER :: 38
+	x11_send(d, QUERY_POINTER, 0, n.x11.root)
+	r, _ := x11_answer(d)
+	r.at += 8
+	px, py := i32(i16(x11_u16(&r))), i32(i16(x11_u16(&r)))
+	left, top, width, height := i32(0), i32(0), d.width, d.height
 	for o in n.scaling.outputs {
 		if px < o.x || py < o.y || px >= o.x+i32(o.width) || py >= o.y+i32(o.height) do continue
 		left, top, width, height = o.x, o.y, i32(o.width), i32(o.height)
 		break
 	}
-	attr := x.XSetWindowAttributes{override_redirect = true, background_pixmap = c.picture}
-	c.window = x.CreateWindow(d, n.x11.root, left+(width-i32(c.size.x))/2, top+height-i32(c.size.y)-i32(NOTICE_MARGIN*scale), c.size.x, c.size.y, 0, 24,
-		.InputOutput, visual, {.CWOverrideRedirect, .CWBackPixmap}, &attr)
-	if c.window == 0 do return false
-	SHAPE_INPUT :: 2
-	XShapeCombineRectangles(d, c.window, SHAPE_INPUT, 0, 0, nil, 0, 0, 0)
-	x.MapRaised(d, c.window)
-	x.Flush(d)
-	return true
+	c.window = create_x11_window(d, left+(width-i32(c.size.x))/2, top+height-i32(c.size.y)-i32(NOTICE_MARGIN*scale), c.size.x, c.size.y, c.picture)
+	pass_clicks(&n.x11, c.window)
+	raise_x11_window(d, c.window)
+	return flush_x11(d)
 }

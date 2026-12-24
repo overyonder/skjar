@@ -2,6 +2,7 @@ package gpu
 
 import "../platform"
 import "core:c"
+import "core:dynlib"
 import "core:fmt"
 import "core:os"
 import "core:sys/linux"
@@ -138,6 +139,7 @@ Present_State :: struct {
 	ring_cursor:          u32,
 	has_foreign_queue:    bool,
 	shared:               Shared_State,
+	xcb:                  Xcb_State,
 }
 
 @(private)
@@ -157,28 +159,58 @@ beside_program :: proc(library: string) -> string {
 
 @(private)
 init_surface :: proc(r: ^Renderer) -> bool {
-	x := &r.win.native.x11
-	if x.display != nil {
-		if r.fn.CreateXlibSurfaceKHR == nil do return false
-		info := vk.XlibSurfaceCreateInfoKHR {
-			sType  = .XLIB_SURFACE_CREATE_INFO_KHR,
-			dpy    = x.display,
-			window = vk.XlibWindow(x.window),
-		}
-		res := r.fn.CreateXlibSurfaceKHR(
-			r.instance,
-			&info,
-			nil,
-			&r.surface,
-		)
-		if res != .SUCCESS do fmt.eprintln("vulkan: CreateXlibSurfaceKHR", res)
-		return res == .SUCCESS
-	}
+	if r.win.native.x11.open do return init_xcb_surface(r)
 	r.slots = r.buffers[:]
 	if platform.window_has_explicit_sync(r.win) do init_drm_syncobj_node(r)
 	return true
 }
 
+/*
+On X11 the driver shows the pictures, through its own copy of libxcb. That's
+in memory already, because every driver for X11 needs it. It gets a connection
+of its own, which only has to know the window's number.
+*/
+@(private)
+Xcb_State :: struct {
+	lib:        dynlib.Library,
+	connection: rawptr,
+	disconnect: proc "c" (connection: rawptr),
+}
+
+@(private = "file")
+init_xcb_surface :: proc(r: ^Renderer) -> bool {
+	lib, loaded := dynlib.load_library("libxcb.so.1")
+	if !loaded {
+		fmt.eprintln("X11 needs libxcb, which comes with every graphics driver for it. Install your system's graphics driver again.")
+		return false
+	}
+	r.xcb.lib = lib
+	connect := cast(proc "c" (name: cstring, screen: rawptr) -> rawptr)dynlib.symbol_address(lib, "xcb_connect") or_return
+	broken := cast(proc "c" (connection: rawptr) -> i32)dynlib.symbol_address(lib, "xcb_connection_has_error") or_return
+	r.xcb.disconnect = cast(proc "c" (connection: rawptr))dynlib.symbol_address(lib, "xcb_disconnect") or_return
+	r.xcb.connection = connect(nil, nil)
+	if broken(r.xcb.connection) != 0 {
+		fmt.eprintln("The graphics driver cannot connect to the X server.")
+		return false
+	}
+	if r.fn.CreateXcbSurfaceKHR == nil do return false
+	info := vk.XcbSurfaceCreateInfoKHR {
+		sType      = .XCB_SURFACE_CREATE_INFO_KHR,
+		connection = cast(^vk.xcb_connection_t)r.xcb.connection,
+		window     = vk.xcb_window_t(r.win.native.x11.window),
+	}
+	res := r.fn.CreateXcbSurfaceKHR(r.instance, &info, nil, &r.surface)
+	if res != .SUCCESS do fmt.eprintln("vulkan: CreateXcbSurfaceKHR", res)
+	return res == .SUCCESS
+}
+
+// After the surface, which still uses it
+@(private)
+close_xcb :: proc(r: ^Renderer) {
+	if r.xcb.connection != nil do r.xcb.disconnect(r.xcb.connection)
+	if r.xcb.lib != nil do dynlib.unload_library(r.xcb.lib)
+	r.xcb = {}
+}
 @(private)
 close_drm :: proc(r: ^Renderer) {
 	if r.drm_fd >= 0 {

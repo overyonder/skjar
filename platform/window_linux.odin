@@ -1,7 +1,7 @@
 #+build linux
 #+private
 /*
-Linux event loop and native Wayland backend. The Xlib backend in
+Linux event loop and native Wayland backend. The X11 one in
 x11_linux.odin shares eventfd wakeups and desktop integration.
 
 Speaks Wayland (`wl_compositor`, `xdg-shell`, `xdg-decoration`,
@@ -161,7 +161,7 @@ default_output_size :: proc() -> (int, int) {
 	win.native.scaling.only_outputs = true
 	defer _close_window(&win)
 	if connect_display(&win) != .None do return 0, 0
-	if win.native.x11.display == nil && !wayland_roundtrip(&win) do return 0, 0
+	if !win.native.x11.open && !wayland_roundtrip(&win) do return 0, 0
 	return output_size(&win)
 }
 
@@ -196,7 +196,7 @@ _open_window :: proc(
 		return .Connect_Failed
 	}
 	n.wake_fd, n.can_wake = fd, true
-	if n.x11.display != nil do return open_x11(win, title, app_id)
+	if n.x11.open do return open_x11(win, title, app_id)
 	w := &n.wire
 
 	if n.compositor_id == 0 ||
@@ -352,7 +352,7 @@ _close_window :: proc(win: ^Window) {
 	close_transfers(n)
 	hide_notice(win)
 	release_marquee(n)
-	if n.x11.display != nil do close_x11(n)
+	if n.x11.open do close_x11(n)
 	if w.sock >= 0 && !w.errored {
 		release_frame(n)
 		if n.cursor_shape_dev_id != 0 {
@@ -512,7 +512,7 @@ _poll_events :: proc(win: ^Window) -> bool {
 }
 
 _wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
-	if win.native.x11.display != nil do return pump_x11(win, timeout_ms)
+	if win.native.x11.open do return pump_x11(win, timeout_ms)
 	return pump_wayland_socket(win, timeout_ms = timeout_ms)
 }
 
@@ -1797,18 +1797,13 @@ handle_keyboard_event :: proc(
 		k := &n.keyboard
 		k.mods = transmute(keys.Modifiers)(depressed | latched | locked)
 		k.group = int(i32(group))
-		if i := win.input; i != nil {
-			i.shift_down = keys.SHIFT <= k.mods
-			i.ctrl_down = keys.CONTROL <= k.mods
-			i.alt_down = keys.ALT <= k.mods
-			i.command_down = keys.COMMAND <= k.mods
-		}
+		show_modifiers(win)
 	case WL_KEYBOARD_EVT_KEY:
 		n.transfer.serial, _ = wl_read_u32(payload, &off)
 		_, _ = wl_read_u32(payload, &off)
 		code, a := wl_read_u32(payload, &off)
 		state, b := wl_read_u32(payload, &off)
-		if a && b do wayland_key(win, code, state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		if a && b do press_key(win, code + 8, state == WL_KEYBOARD_KEY_STATE_PRESSED)
 	}
 }
 
@@ -1820,7 +1815,7 @@ _output_size :: proc(
 	width, height: int,
 ) {
 	if win == nil do return default_output_size()
-	if win.native.x11.display != nil do return x11_output_size(win)
+	if win.native.x11.open do return x11_output_size(win)
 	for out in win.native.scaling.outputs {
 		if out.width <= 0 || out.height <= 0 do continue
 		if width != 0 && !out.inside do continue

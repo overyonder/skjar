@@ -117,7 +117,7 @@ open_chooser :: proc(
 
 	save := mode == .Save_File
 	w := bus_call(b, PORTAL, PORTAL_PATH, CHOOSER, save ? "SaveFile" : "OpenFile", "ssa{sv}")
-	put_string(&w, win.native.x11.display != nil ? fmt.tprintf("x11:%x", uint(win.native.x11.window)) : "")
+	put_string(&w, win.native.x11.open ? fmt.tprintf("x11:%x", uint(win.native.x11.window)) : "")
 	put_string(&w, save ? "Save as" : mode == .Open_Folder ? "Choose a folder" : "Choose a file")
 	options := open_array(&w, 8)
 	put_option(&w, "handle_token", "s")
