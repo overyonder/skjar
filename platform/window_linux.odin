@@ -1676,7 +1676,6 @@ handle_pointer_event :: proc(
 ) {
 	n := &win.native
 	inp := win.input
-	if patch_pointer(win, opcode, payload) do return
 	off := 0
 	switch opcode {
 	case WL_POINTER_EVT_ENTER:
@@ -1684,22 +1683,16 @@ handle_pointer_event :: proc(
 		surface, ok_s := wl_read_u32(payload, &off)
 		fx, ok1 := wl_read_i32(payload, &off)
 		fy, ok2 := wl_read_i32(payload, &off)
-		if ok0 && ok_s && surface == n.surface_id {
+		if ok0 && ok_s && surface != 0 {
 			n.pointer_serial = serial
 			n.pointer_entered = true
-			apply_wayland_cursor(win)
+			pointer_surface(n, surface)
 		}
-		if inp != nil && ok1 && ok2 {
-			inp.mouse_inside = true
-			inp.mouse_x = f32(fx) / 256.0
-			inp.mouse_y = f32(fy) / 256.0
-			motion_event(win)
-		}
+		if inp != nil && ok1 && ok2 do place_pointer(win, fx, fy)
+		apply_wayland_cursor(win)
 		return
 	case WL_POINTER_EVT_LEAVE:
-		_, _ = wl_read_u32(payload, &off) // serial
-		surface, ok_s := wl_read_u32(payload, &off)
-		if !ok_s || surface == n.surface_id do n.pointer_entered = false
+		n.pointer_entered = false
 		win.frame.edges, win.frame.held = {}, false
 		if inp != nil {
 			inp.mouse_inside = false
@@ -1716,13 +1709,7 @@ handle_pointer_event :: proc(
 		_, _ = wl_read_u32(payload, &off) // time
 		fx, ok1 := wl_read_i32(payload, &off)
 		fy, ok2 := wl_read_i32(payload, &off)
-		if ok1 && ok2 {
-			inp.mouse_x = f32(fx) / 256.0
-			inp.mouse_y = f32(fy) / 256.0
-			// On an edge, nothing in the window lies under the pointer.
-			inp.mouse_inside = !wayland_frame_motion(win)
-			motion_event(win)
-		}
+		if ok1 && ok2 do place_pointer(win, fx, fy)
 	case WL_POINTER_EVT_BUTTON:
 		win.native.transfer.serial, _ = wl_read_u32(
 			payload,

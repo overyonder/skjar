@@ -73,32 +73,34 @@ window_buttons :: proc(ctx: ^Context, win: ^platform.Window) {
 		if button == .Close && hot do ink, fill = p[.On_Accent], p[.Accent]
 		if hot do push_rect(ctx, r.x, r.y, r.w, r.h, state.held && state.hovered && button != .Close ? p[.Selection] : fill)
 		if state.focused && !state.hovered do push_rect(ctx, r.x + 2, r.y + 2, r.w - 4, r.h - 4, fill, 4, 1.5, ink)
-		window_mark(ctx, button, win.frame.maximized, r.x + r.w / 2, r.y + r.h / 2, ink, hot ? fill : p[.Canvas])
+		window_mark(ctx, button, win.frame.maximized, r.x + r.w / 2, r.y + r.h / 2, ink)
 	}
 }
 
-// Lines as thin as the text's own, on whole pixels so that they stay sharp.
-@(private = "file")
-window_mark :: proc(ctx: ^Context, button: platform.Window_Button, maximized: bool, x, y: f32, ink, fill: u32) {
+// The marks have the weight of the other icons, on whole pixels so that they stay
+// sharp. What lies behind them shows through.
+window_mark :: proc(ctx: ^Context, button: platform.Window_Button, maximized: bool, x, y: f32, ink: u32) {
 	unit := ctx.pixel.x
 	snap :: proc(v, unit: f32) -> f32 {return f32(int(v / unit + 0.5)) * unit}
-	line := max(1, f32(int(1.2 / unit + 0.5))) * unit
-	size := snap(10, unit)
-	left, top := snap(x - 5, unit), snap(y - 5, unit)
+	line := max(unit, snap(1.5, unit))
+	size := snap(11, unit)
+	left, top := snap(x - 5.5, unit), snap(y - 5.5, unit)
 	switch button {
 	case .Minimize:
-		push_rect(ctx, left, snap(y, unit), size, line, ink)
+		push_rect(ctx, left, snap(y - line / 2, unit), size, line, ink)
 	case .Maximize:
-		if !maximized {
-			push_rect(ctx, left, top, size, size, fill, 1, line, ink)
-			return
+		shift := maximized ? snap(3, unit) : 0
+		if maximized {
+			push_rect(ctx, left + shift, top, size - shift, line, ink)
+			push_rect(ctx, left + size - line, top + line, line, size - shift - line, ink)
 		}
-		small, shift := snap(8, unit), snap(2, unit)
-		push_rect(ctx, left + shift, top, small, small, fill, 1, line, ink)
-		push_rect(ctx, left, top + shift, small, small, fill, 1, line, ink)
+		side := size - shift
+		push_rect(ctx, left, top + shift, side, line, ink)
+		push_rect(ctx, left, top + size - line, side, line, ink)
+		push_rect(ctx, left, top + shift + line, line, side - 2 * line, ink)
+		push_rect(ctx, left + side - line, top + shift + line, line, side - 2 * line, ink)
 	case .Close:
-		stroke(ctx, x - 4.7, y - 4.7, x + 4.7, y + 4.7, ink, 1.4)
-		stroke(ctx, x + 4.7, y - 4.7, x - 4.7, y + 4.7, ink, 1.4)
+		icon(ctx, .Close, x, y, ink, 0)
 	}
 }
 
