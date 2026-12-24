@@ -21,7 +21,11 @@ import "keys"
 // ==============================================================
 
 _VULKAN_LOADER_LIB   :: "libvulkan.so.1"
-_VULKAN_SOFTWARE_LIB :: "libvk_swiftshader.so" // Ship SwiftShader beside the program
+_VULKAN_SOFTWARE_LIB :: "libvk_swiftshader.so"
+
+// Where the program ships SwiftShader, seen from its own folder. Change it before
+// the renderer starts to keep the file somewhere else in there.
+software_driver := string(_VULKAN_SOFTWARE_LIB)
 
 MAX_DMABUF_MODIFIERS :: 64
 MAX_TRACKED_BUFFERS  :: 16
