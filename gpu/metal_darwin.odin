@@ -28,6 +28,7 @@ Renderer :: struct {
 	slots:                [MAX_FRAMES_IN_FLIGHT]Metal_Slot,
 	quad_cap, clip_cap:   int,
 	stream:               Image_Stream,
+	has_blocks:           bool, // Reads BC7. Without it, don't queue any.
 	cache_atlas:          Cache_Atlas,
 	clear_color:          [4]f32,
 	sequence:             u64,
@@ -107,6 +108,7 @@ init_renderer :: proc(
 	r.win = win
 	r.device = MTL.CreateSystemDefaultDevice()
 	if r.device == nil do return metal_error("device", nil)
+	r.has_blocks = bool(r.device->supportsBCTextureCompression())
 	r.device_name_len = copy(
 		r.device_name[:],
 		r.device->name()->odinString(),
