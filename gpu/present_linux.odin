@@ -6,6 +6,7 @@ import "core:dynlib"
 import "core:os"
 import "core:strings"
 import "core:sys/linux"
+import "core:time"
 import vk "vendor:vulkan"
 
 RING_BUFFERS :: 3
@@ -244,6 +245,7 @@ present_dmabuf :: proc(
 	defer if sync_fd >= 0 {
 		linux.close(linux.Fd(sync_fd))
 	}
+	step(r, .Export)
 
 	if r.explicit_sync {
 		next_acq := slot.acquire_point + 1
@@ -256,6 +258,7 @@ present_dmabuf :: proc(
 		) {
 			return .Error
 		}
+		step(r, .Import)
 		if !platform.present_dmabuf(
 			r.win,
 			slot.wl_buffer_id,
@@ -1138,4 +1141,11 @@ acquire_dmabuf_slot :: proc(
 			return 0, false
 		}
 	}
+}
+
+// How long this thread has been running, not waiting
+@(private)
+thread_time :: proc() -> time.Duration {
+	at, _ := linux.clock_gettime(.THREAD_CPUTIME_ID)
+	return time.Duration(at.time_sec) * time.Second + time.Duration(at.time_nsec)
 }

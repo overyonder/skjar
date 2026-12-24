@@ -58,6 +58,7 @@ Renderer :: struct {
 	graphics_queue:   vk.Queue,
 	desc_layout:      vk.DescriptorSetLayout,
 	desc_pool:        vk.DescriptorPool,
+	steps:            Frame_Steps,
 	pipeline_layout:  vk.PipelineLayout,
 	pipeline:         vk.Pipeline,
 	cmd_pool:         vk.CommandPool,
@@ -392,6 +393,7 @@ next_capacity :: proc(current, need: int) -> int {
 grow_ui_buffers :: proc(
 	r: ^Renderer,
 	want_quads, want_clips: int,
+	kept: []UI_Quad, // Already in this frame's buffer
 ) -> bool {
 	r.fn.DeviceWaitIdle(r.device)
 	if want_quads > r.quad_cap {
@@ -409,6 +411,7 @@ grow_ui_buffers :: proc(
 				return false
 			}
 		}
+		if kept != nil do mem.copy(fresh[r.frame_index].mapped, raw_data(kept), len(kept) * size_of(UI_Quad))
 		for i in 0 ..< MAX_FRAMES_IN_FLIGHT {
 			destroy_host_buffer(r, &r.quad_bufs[i])
 			r.quad_bufs[i] = fresh[i]
@@ -452,16 +455,21 @@ draw_frame :: proc(
 		abort_cache_bakes(r)
 		return .Minimized
 	}
-	if len(quads) > r.quad_cap || len(clips) > r.clip_cap {
-		if !grow_ui_buffers(r, len(quads), len(clips)) {
+	begin_steps(r)
+	defer end_steps(r)
+	fi := r.frame_index
+	fence := r.in_flight_fences[fi]
+	quads := quads
+	direct := raw_data(quads) == r.quad_bufs[fi].mapped
+	// The quads of new cached pictures follow the frame's own.
+	baked := len(r.cache_atlas.quads)
+	if len(quads) + baked > r.quad_cap || len(clips) > r.clip_cap {
+		if !grow_ui_buffers(r, len(quads) + baked, len(clips), direct ? quads : nil) {
 			abort_cache_bakes(r)
 			return .Error
 		}
+		if direct do quads = ([^]UI_Quad)(r.quad_bufs[fi].mapped)[:len(quads)]
 	}
-
-	fi := r.frame_index
-	fence := r.in_flight_fences[fi]
-	direct := raw_data(quads) == r.quad_bufs[fi].mapped
 	if !direct {
 		if res := r.fn.WaitForFences(
 			r.device,
@@ -476,33 +484,7 @@ draw_frame :: proc(
 		}
 	}
 
-	// Reclaim finished cache bake staging buffer when no bakes are queued.
-	if r.cache_atlas.bake_count == 0 {
-		if r.stream.cache_quad_bufs[fi].buffer != 0 {
-			destroy_host_buffer(r, &r.stream.cache_quad_bufs[fi])
-		}
-	} else {
-		need := vk.DeviceSize(len(r.cache_atlas.quads) * size_of(UI_Quad))
-		if r.stream.cache_quad_bufs[fi].size < need {
-			destroy_host_buffer(r, &r.stream.cache_quad_bufs[fi])
-			if !create_host_buffer(
-				r,
-				need,
-				{.STORAGE_BUFFER},
-				&r.stream.cache_quad_bufs[fi],
-			) {
-				abort_cache_bakes(r)
-				return .Error
-			}
-			r.stream.cache_refresh[fi] = true
-		}
-		mem.copy(
-			r.stream.cache_quad_bufs[fi].mapped,
-			raw_data(r.cache_atlas.quads),
-			int(need),
-		)
-	}
-
+	step(r, .Fence)
 	slot_idx, slot_ok := acquire_present_slot(r, true)
 	if !slot_ok {
 		abort_cache_bakes(r)
@@ -523,12 +505,16 @@ draw_frame :: proc(
 	}
 
 	quad_count := len(quads)
+	step(r, .Buffer)
 	if quad_count > 0 && !direct {
 		mem.copy(
 			r.quad_bufs[fi].mapped,
 			raw_data(quads),
 			quad_count * size_of(UI_Quad),
 		)
+	}
+	if baked > 0 {
+		copy(([^]UI_Quad)(r.quad_bufs[fi].mapped)[quad_count:][:baked], r.cache_atlas.quads[:])
 	}
 
 	// The root clip also defines the logical viewport at the user's zoom.
@@ -558,6 +544,7 @@ draw_frame :: proc(
 	when ODIN_OS == .Linux {
 		if r.shared.on do find_changes(r, quads, clips, screen)
 	}
+	step(r, .Copy)
 	cmd := r.cmd_buffers[fi]
 	if res := r.fn.ResetCommandBuffer(cmd, {});
 	   res != .SUCCESS {
@@ -576,6 +563,7 @@ draw_frame :: proc(
 		return .Error
 	}
 
+	step(r, .Record)
 	cmd_info := vk.CommandBufferSubmitInfo {
 		sType         = .COMMAND_BUFFER_SUBMIT_INFO,
 		commandBuffer = cmd,
@@ -616,8 +604,10 @@ draw_frame :: proc(
 		return .Error
 	}
 
+	step(r, .Submit)
 	finish_cache_bakes(r)
 	result := present_slot(r, slot_idx)
+	step(r, .Present)
 	r.frame_index = (fi + 1) % MAX_FRAMES_IN_FLIGHT
 	return result
 }
@@ -625,6 +615,66 @@ draw_frame :: proc(
 // ==============================================================
 // Instance, validation, and device setup
 // ==============================================================
+
+// Build with -define:SKJAR_SLOW_FRAME=1000 to hear where the time went whenever
+// handing over a frame takes longer than that, in microseconds.
+@(private = "file")
+SLOW_FRAME :: #config(SKJAR_SLOW_FRAME, 0)
+
+@(private)
+Frame_Step :: enum {
+	Fence,  // Waiting for the frame before the last one
+	Buffer, // Waiting for a picture that the desktop has finished with
+	Copy,
+	Record,
+	Submit,
+	Export, // The driver's fence as a file, on Wayland
+	Import, // That file as a point in time for the desktop
+	Present,
+}
+
+@(private)
+Frame_Steps :: struct {
+	start, last: time.Tick,
+	ran:         time.Duration, // On the processor, not waiting for it
+	took:        [Frame_Step]time.Duration,
+}
+
+@(private)
+step :: #force_inline proc(r: ^Renderer, s: Frame_Step) {
+	when SLOW_FRAME > 0 {
+		now := time.tick_now()
+		r.steps.took[s] += time.tick_diff(r.steps.last, now)
+		r.steps.last = now
+	}
+}
+
+@(private = "file")
+begin_steps :: #force_inline proc(r: ^Renderer) {
+	when SLOW_FRAME > 0 {
+		now := time.tick_now()
+		r.steps = {
+			start = now,
+			last  = now,
+			ran   = thread_time(),
+		}
+	}
+}
+
+@(private = "file")
+end_steps :: #force_inline proc(r: ^Renderer) {
+	when SLOW_FRAME > 0 {
+		us :: proc(d: time.Duration) -> int {return int(d / time.Microsecond)}
+		s := &r.steps
+		if us(time.tick_since(s.start)) < SLOW_FRAME do return
+		t := &s.took
+		platform.say(
+			"Slow frame:", us(time.tick_since(s.start)), "us, of which running", us(thread_time() - s.ran),
+			"| fence", us(t[.Fence]), "buffer", us(t[.Buffer]), "copy", us(t[.Copy]), "record", us(t[.Record]),
+			"submit", us(t[.Submit]), "export", us(t[.Export]), "import", us(t[.Import]), "present", us(t[.Present]),
+		)
+	}
+}
 
 @(private = "file")
 create_instance :: proc(r: ^Renderer) -> bool {
@@ -1442,9 +1492,9 @@ write_cache_descriptors :: proc(r: ^Renderer, i: u32) {
 			r.stream.pictures.sampler, r.stream.pictures.view
 	}
 	q_info := vk.DescriptorBufferInfo {
-		buffer = r.stream.cache_quad_bufs[i].buffer,
+		buffer = r.quad_bufs[i].buffer,
 		offset = 0,
-		range  = r.stream.cache_quad_bufs[i].size,
+		range  = r.quad_bufs[i].size,
 	}
 	c_info := vk.DescriptorBufferInfo {
 		buffer = r.clip_bufs[i].buffer,
@@ -1722,6 +1772,7 @@ record_cache_bakes :: proc(
 	r: ^Renderer,
 	cmd: vk.CommandBuffer,
 	frame_idx: u32,
+	after: u32,
 ) {
 	a := &r.cache_atlas
 	if a.bake_count == 0 do return
@@ -1801,7 +1852,7 @@ record_cache_bakes :: proc(
 			origin_y = b.origin.y,
 		}
 		r.fn.CmdPushConstants(cmd, r.pipeline_layout, {.VERTEX}, 0, size_of(Push_Constants), &pc)
-		r.fn.CmdDraw(cmd, 4, b.count, 0, b.first)
+		r.fn.CmdDraw(cmd, 4, b.count, 0, after + b.first)
 		r.fn.CmdEndRendering(cmd)
 	}
 
@@ -1847,7 +1898,7 @@ record_ui_commands :: proc(
 	}
 
 	record_images(r, cmd, frame_idx)
-	record_cache_bakes(r, cmd, frame_idx)
+	record_cache_bakes(r, cmd, frame_idx, quad_count)
 	color_range := vk.ImageSubresourceRange {
 		aspectMask = {.COLOR},
 		levelCount = 1,

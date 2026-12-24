@@ -1,6 +1,7 @@
 #+private
 package gpu
 
+import "core:time"
 import vk "vendor:vulkan"
 
 Present_Slot :: struct {
@@ -28,4 +29,10 @@ init_surface :: proc(r: ^Renderer) -> bool {
 		return false
 	}
 	return true
+}
+
+// How long this thread has been running, not waiting
+@(private)
+thread_time :: proc() -> time.Duration {
+	return 0 // Windows only counts whole ticks of 16 ms.
 }
