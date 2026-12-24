@@ -20,6 +20,7 @@ Native_Window :: struct {
 	marked:    ^NS.String,
 	selection: NS.Range,
 	marquee:   Marquee_Output,
+	notice:    Notice,
 }
 
 Native_Dispatcher :: struct {
@@ -312,6 +313,7 @@ _close_window :: proc(win: ^Window) {
 	NS.scoped_autoreleasepool()
 	n := &win.native
 	if n.window == nil do return
+	hide_notice(win)
 	release_marquee(n)
 	n.window->setDelegate(nil)
 	(^^Window)(ObjC.object_getIndexedIvars(n.view))^ = nil

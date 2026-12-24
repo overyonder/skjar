@@ -43,6 +43,7 @@ Native_Window :: struct {
 	can_wake:        bool,
 	scaling:         Surface_Scale,
 	marquee:         Marquee_Output,
+	notice:          Notice,
 	xrgb_mods:       [MAX_DMABUF_MODIFIERS]u64,
 	argb_mods:       [MAX_DMABUF_MODIFIERS]u64,
 	fb_table:        []Dmabuf_Format_Entry,
@@ -350,6 +351,7 @@ _close_window :: proc(win: ^Window) {
 	w := &n.wire
 
 	close_transfers(n)
+	hide_notice(win)
 	release_marquee(n)
 	if n.x11.display != nil do close_x11(n)
 	if w.sock >= 0 && !w.errored {
@@ -1117,6 +1119,7 @@ dispatch_event :: proc(
 		return
 	}
 	if n.transfer.device != 0 && transfer_event(win, obj_id, opcode, payload) do return
+	if n.notice.role != 0 && notice_event(win, obj_id, opcode, payload) do return
 	if n.marquee.shell != 0 && marquee_event(win, obj_id, opcode, payload) do return
 	if opcode <= WL_OUTPUT_EVT_NAME &&
 	   len(n.scaling.outputs) > 0 {
