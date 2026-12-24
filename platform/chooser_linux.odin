@@ -1,8 +1,8 @@
 package platform
 
-import "core:encoding/uuid"
-import "core:fmt"
+import "core:strconv"
 import "core:strings"
+import "core:sys/linux"
 
 // Use the desktop's own file chooser on the same session bus
 // as the colour scheme. Replies wake the normal display poll.
@@ -105,11 +105,13 @@ open_chooser :: proc(
 	if !b.open || b.length < 2 do return NO_CHOOSER
 	context.allocator = context.temp_allocator
 	sender, _ := strings.replace_all(string(b.name[1:b.length]), ".", "_")
-	token: [36]u8
-	uuid.to_string(uuid.generate_v4(), token[:])
-	for &c in token do if c == '-' do c = '_'
-	id := fmt.tprintf("file_%s", string(token[:]))
-	target := fmt.tprintf("%s/request/%s/%s", PORTAL_PATH, sender, id)
+	token: [16]u8
+	if n, problem := linux.getrandom(token[:], {}); problem != .NONE || n != len(token) do return NO_CHOOSER
+	named: [5 + 2 * len(token)]u8
+	copy(named[:], "file_")
+	for c, i in token do named[5 + 2 * i], named[6 + 2 * i] = 'a' + c >> 4, 'a' + c & 15
+	id := string(named[:])
+	target := strings.concatenate({PORTAL_PATH, "/request/", sender, "/", id})
 	if len(target) > len(p.request) do return NO_CHOOSER
 	p.window, p.next, a.chooser = win, a.chooser, p
 	p.named = copy(p.request[:], target)
@@ -117,7 +119,12 @@ open_chooser :: proc(
 
 	save := mode == .Save_File
 	w := bus_call(b, PORTAL, PORTAL_PATH, CHOOSER, save ? "SaveFile" : "OpenFile", "ssa{sv}")
-	put_string(&w, win.native.x11.open ? fmt.tprintf("x11:%x", uint(win.native.x11.window)) : "")
+	parent := ""
+	if win.native.x11.open {
+		hex: [20]u8
+		parent = strings.concatenate({"x11:", strconv.write_uint(hex[:], u64(win.native.x11.window), 16)})
+	}
+	put_string(&w, parent)
 	put_string(&w, save ? "Save as" : mode == .Open_Folder ? "Choose a folder" : "Choose a file")
 	options := open_array(&w, 8)
 	put_option(&w, "handle_token", "s")

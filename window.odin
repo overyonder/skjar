@@ -1,7 +1,6 @@
 package skjar
 
 import "base:runtime"
-import "core:fmt"
 import "gpu"
 import "headless"
 import "platform"
@@ -44,7 +43,7 @@ open_native :: proc(
 		height,
 		own_frame,
 	)
-	if err != .None do fmt.eprintln(platform.window_error_string(err))
+	if err != .None do platform.say(platform.window_error_string(err))
 	return err == .None
 }
 

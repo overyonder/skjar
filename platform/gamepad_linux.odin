@@ -2,7 +2,6 @@
 package platform
 
 import "base:intrinsics"
-import "core:fmt"
 import "core:mem"
 import "core:strconv"
 import "core:strings"
@@ -191,7 +190,7 @@ read_pad_events :: proc(
 	if issue != .NONE ||
 	   got <= 0 ||
 	   int(got) % size_of(Pad_Event) != 0 {
-		if issue != .ENODEV do fmt.eprintln("Reading controller", issue)
+		if issue != .ENODEV do say("Reading controller: error", int(issue))
 		return nil, false
 	}
 	return buffer[:int(got) / size_of(Pad_Event)], true
@@ -206,7 +205,7 @@ Pad_Set   :: struct {
 }
 
 close_pad  :: proc(fd: linux.Fd) {
-	if issue := linux.close(fd); issue != .NONE do fmt.eprintln("Closing controller", issue)
+	if issue := linux.close(fd); issue != .NONE do say("Closing controller: error", int(issue))
 }
 clear_pads :: proc(set: ^Pad_Set) {
 	for slot in set.wait[2:2 + set.count] do if slot.fd >= 0 do close_pad(slot.fd)
@@ -217,11 +216,7 @@ clear_pads :: proc(set: ^Pad_Set) {
 // takes no look at a keyboard. The words come highest first.
 is_pad :: proc(event: int) -> bool {
 	path: [64]u8
-	fmt.bprintf(
-		path[:len(path) - 1],
-		"/sys/class/input/event%d/device/capabilities/key",
-		event,
-	)
+	write_text(path[:len(path) - 1], "/sys/class/input/event", event, "/device/capabilities/key")
 	fd, problem := linux.open(cstring(&path[0]), {.CLOEXEC})
 	if problem != .NONE do return false
 	defer linux.close(fd)
@@ -259,7 +254,7 @@ discover_pads :: proc(set: ^Pad_Set, arriving: bool) {
 		{.CLOEXEC, .DIRECTORY},
 	)
 	if problem != .NONE {
-		if problem != .ENOENT do fmt.eprintln("Cannot list controllers", problem)
+		if problem != .ENOENT do say("Cannot list controllers: error", int(problem))
 		return
 	}
 	defer linux.close(folder)
@@ -281,11 +276,7 @@ discover_pads :: proc(set: ^Pad_Set, arriving: bool) {
 		if set.count == PAD_LIMIT do break
 		if !here || !is_pad(number) do continue
 		path: [32]u8
-		fmt.bprintf(
-			path[:len(path) - 1],
-			PAD_FOLDER + "/event%d",
-			number,
-		)
+		write_text(path[:len(path) - 1], PAD_FOLDER + "/event", number)
 		fd, err := linux.open(
 			cstring(&path[0]),
 			{.CLOEXEC, .NONBLOCK, .NOFOLLOW},
@@ -294,7 +285,7 @@ discover_pads :: proc(set: ^Pad_Set, arriving: bool) {
 			// The system allows us to read a new controller a moment after it
 			// appears. That wakes us again.
 			if err == .EACCES && arriving do continue
-			if err != .ENOENT && err != .ENODEV do fmt.eprintln("Cannot read controller", cstring(&path[0]), err)
+			if err != .ENOENT && err != .ENODEV do say("Cannot read controller", string(cstring(&path[0])), int(err))
 			continue
 		}
 		if !pad_snapshot(fd, &set.devices[set.count]) {
@@ -366,10 +357,7 @@ pad_thread :: proc(p: ^Gamepads) {
 	}
 	defer if watch > 0 do linux.close(watch)
 	if problem != .NONE {
-		fmt.eprintln(
-			"Cannot follow controller connections.",
-			problem,
-		)
+		say("Cannot follow controller connections: error", int(problem))
 		return
 	}
 	set.wait[1] = {
@@ -401,7 +389,7 @@ pad_thread :: proc(p: ^Gamepads) {
 		n, err := linux.poll(set.wait[:2 + set.count], -1)
 		if err == .EINTR do continue
 		if err != .NONE || n == 0 {
-			fmt.eprintln("Waiting for controller input", err)
+			say("Waiting for controller input: error", int(err))
 			return
 		}
 		if set.wait[0].revents != {} {
@@ -413,16 +401,14 @@ pad_thread :: proc(p: ^Gamepads) {
 			if issue != .NONE &&
 			   issue != .EINTR &&
 			   issue != .EAGAIN {
-				fmt.eprintln("Reading controller focus", issue)
+				say("Reading controller focus: error", int(issue))
 				return
 			}
 			refresh = true
 		}
 		if set.wait[1].revents != {} {
 			if !pads_changed(watch, &arriving) {
-				fmt.eprintln(
-					"Lost connection to the controller device list.",
-				)
+				say("Lost connection to the controller device list.")
 				return
 			}
 			refresh |= arriving
@@ -466,7 +452,7 @@ follow_pads :: proc(watch: linux.Fd) {
 		PAD_FOLDER,
 		{.CREATE, .DELETE, .ATTRIB},
 	)
-	if problem != .NONE && problem != .ENOENT do fmt.eprintln("Cannot follow controller connections.", problem)
+	if problem != .NONE && problem != .ENOENT do say("Cannot follow controller connections: error", int(problem))
 }
 
 // Take all that inotify has to say. Only event nodes matter, or that it lost
@@ -501,7 +487,7 @@ notify_pad :: proc(p: ^Gamepads) {
 			mem.byte_slice(&value, size_of(value)),
 		)
 		if err == .EINTR do continue
-		if err != .NONE && err != .EAGAIN do fmt.eprintln("Signalling controller thread", err)
+		if err != .NONE && err != .EAGAIN do say("Signalling controller thread: error", int(err))
 		return
 	}
 }
@@ -520,7 +506,7 @@ read_gamepads :: proc(
 		if !active || p.closing do return {}
 		fd, err := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
 		if err != .NONE {
-			fmt.eprintln("Starting gamepad input", err)
+			say("Starting gamepad input: error", int(err))
 			p.closing = true
 			return {}
 		}

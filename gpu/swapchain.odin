@@ -3,7 +3,6 @@
 package gpu
 
 import "../platform"
-import "core:fmt"
 import vk "vendor:vulkan"
 
 // X11 and Windows present via Vulkan. Wayland owns its images and
@@ -88,10 +87,7 @@ create_present_ring :: proc(
 		r.surface,
 		&caps,
 	); res != .SUCCESS {
-		fmt.eprintln(
-			"vulkan: GetPhysicalDeviceSurfaceCapabilitiesKHR",
-			res,
-		)
+		failed("GetPhysicalDeviceSurfaceCapabilitiesKHR", res)
 		return false
 	}
 	extent := caps.currentExtent
@@ -143,7 +139,7 @@ create_present_ring :: proc(
 		return true
 	}
 	if res != .SUCCESS {
-		fmt.eprintln("vulkan: CreateSwapchainKHR", res)
+		failed("CreateSwapchainKHR", res)
 		return false
 	}
 	r.swapchain, r.extent = next, extent
@@ -152,7 +148,7 @@ create_present_ring :: proc(
 	images := make([]vk.Image, n, context.temp_allocator)
 	if r.fn.GetSwapchainImagesKHR(r.device, next, &n, raw_data(images)) != .SUCCESS do return false
 	if n > len(r.slot_store) {
-		fmt.eprintfln("vulkan: %d images in a swapchain are more than we can use", n)
+		platform.say("vulkan:", int(n), "images in a swapchain are more than we can use")
 		return false
 	}
 	r.slot_store = {}
@@ -215,7 +211,7 @@ acquire_present_slot :: proc(
 	}
 	r.suboptimal = res == .SUBOPTIMAL_KHR
 	if res != .SUCCESS && !r.suboptimal {
-		fmt.eprintln("vulkan: AcquireNextImageKHR", res)
+		failed("AcquireNextImageKHR", res)
 		return 0, false
 	}
 	return index, true
@@ -245,7 +241,7 @@ present_slot :: proc(r: ^Renderer, index: u32) -> Frame_Status {
 		return .Recreated
 	}
 	if res != .SUCCESS {
-		fmt.eprintln("vulkan: QueuePresentKHR", res)
+		failed("QueuePresentKHR", res)
 		return .Error
 	}
 	return .Presented

@@ -1,6 +1,5 @@
 package platform
 
-import "core:fmt"
 import "core:os"
 import "core:strings"
 import w "core:sys/windows"
@@ -23,10 +22,7 @@ open_link :: proc(
 		nShow  = w.SW_SHOWNORMAL,
 	}
 	if !w.ShellExecuteExW(&info) {
-		fmt.eprintln(
-			"Windows could not open the link",
-			w.GetLastError(),
-		)
+		say("Windows could not open the link:", int(w.GetLastError()))
 		return false
 	}
 	return true

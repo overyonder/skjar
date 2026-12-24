@@ -11,7 +11,6 @@ directly over a Unix domain socket.
 package platform
 
 import "../headless"
-import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:sys/linux"
@@ -113,12 +112,7 @@ connect_wayland :: proc(
 		if len(rt) == 0 {
 			return .No_Display_Server
 		}
-		sock_path = fmt.bprintf(
-			path_buf[:],
-			"%s/%s",
-			rt,
-			wl_disp,
-		)
+		sock_path = write_text(path_buf[:], rt, "/", wl_disp)
 	}
 
 	if !wl_wire_connect(&win.native.wire, sock_path) {
@@ -184,7 +178,7 @@ _open_window :: proc(
 	n := &win.native
 	fd, issue := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
 	if issue != .NONE {
-		fmt.eprintln("Cannot create window wake event", issue)
+		say("Cannot create window wake event: error", int(issue))
 		return .Connect_Failed
 	}
 	n.wake_fd, n.can_wake = fd, true
@@ -472,7 +466,7 @@ _close_window :: proc(win: ^Window) {
 	}
 
 	if n.can_wake {
-		if err := linux.close(n.wake_fd); err != .NONE do fmt.eprintln("Cannot close window wake event", err)
+		if err := linux.close(n.wake_fd); err != .NONE do say("Cannot close window wake event: error", int(err))
 	}
 	delete(n.fb_table)
 	n.fb_table = nil
@@ -494,7 +488,7 @@ signal_fd :: proc(fd: linux.Fd) {
 			mem.byte_slice(&value, size_of(value)),
 		)
 		if issue == .EINTR do continue
-		if issue != .NONE && issue != .EAGAIN do fmt.eprintln("Window wake event", issue)
+		if issue != .NONE && issue != .EAGAIN do say("Window wake event: error", int(issue))
 		break
 	}
 }
@@ -964,10 +958,7 @@ dispatch_buffered_messages :: proc(win: ^Window) {
 		opcode := size_op & 0xffff
 
 		if msg_size < 8 || (msg_size & 3) != 0 {
-			fmt.eprintf(
-				"wayland: invalid wire framing size=%d\n",
-				msg_size,
-			)
+			say("wayland: invalid message of size", int(msg_size))
 			w.errored = true
 			win.should_close = true
 			break
@@ -1023,12 +1014,7 @@ dispatch_event :: proc(
 			err_obj, _ := wl_read_u32(payload, &off)
 			err_code, _ := wl_read_u32(payload, &off)
 			err_msg, _ := wl_read_string(payload, &off)
-			fmt.eprintf(
-				"wayland protocol error: obj=%d code=%d: %s\n",
-				err_obj,
-				err_code,
-				err_msg,
-			)
+			say("wayland: protocol error", int(err_code), "for object", int(err_obj), err_msg)
 			w.errored = true
 			win.should_close = true
 		}
@@ -1763,12 +1749,7 @@ handle_keyboard_event :: proc(
 				   format,
 				   size,
 			   ) {
-			fmt.eprintln(
-				"wayland: could not read the seat keyboard layout",
-				format,
-				size,
-				fd,
-			)
+			say("wayland: could not read the seat keyboard layout", int(format), int(size))
 		}
 	case WL_KEYBOARD_EVT_ENTER:
 		keyboard_focus(win, true)

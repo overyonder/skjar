@@ -1,7 +1,7 @@
 #+build linux
 package platform
 
-import "core:fmt"
+import "core:strings"
 import "core:sync"
 import "core:sys/linux"
 
@@ -93,7 +93,7 @@ map_marquee :: proc(frame: ^Marquee_Frame) -> bool {
 	fd, err := linux.memfd_create("marquee", {.CLOEXEC})
 	if err != .NONE do return false
 	defer if frame.pixels == nil {
-		if problem := linux.close(fd); problem != .NONE do fmt.eprintln("Marquee descriptor", problem)
+		if problem := linux.close(fd); problem != .NONE do say("Marquee descriptor: error", int(problem))
 	}
 	if linux.ftruncate(fd, MARQUEE_BYTES) != .NONE do return false
 	addr, issue := linux.mmap(
@@ -145,7 +145,7 @@ open_layer :: proc(
 	args[0], args[1], args[2], args[3] =
 		l.role, l.surface, t.id, 2
 	count := 4
-	name := fmt.tprintf("%s-marquee", win.app_id)
+	name := strings.concatenate({string(win.app_id), "-marquee"}, context.temp_allocator)
 	if !wl_append_string_words(args[:], &count, name) do return false
 	return(
 		wl_send_words(
@@ -380,7 +380,7 @@ release_marquee :: proc(n: ^Native_Window) {
 	for &f in n.marquee.frames {
 		if f.buffer != 0 && !n.wire.errored do wl_send_words(&n.wire, f.buffer, WL_BUFFER_REQ_DESTROY, nil)
 		if f.pixels == nil do continue
-		if err := linux.munmap(raw_data(f.pixels), MARQUEE_BYTES); err != .NONE do fmt.eprintln("Unmap marquee", err)
-		if err := linux.close(f.fd); err != .NONE do fmt.eprintln("Close marquee", err)
+		if err := linux.munmap(raw_data(f.pixels), MARQUEE_BYTES); err != .NONE do say("Unmap marquee: error", int(err))
+		if err := linux.close(f.fd); err != .NONE do say("Close marquee: error", int(err))
 	}
 }
