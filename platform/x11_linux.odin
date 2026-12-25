@@ -26,6 +26,8 @@ X11_Window :: struct {
 	cursor_font:          u32,
 	frame:                X11_Frame,
 	maximize:             bool, // Asked for before the window is shown
+	shared:               []u8, // Ordinary memory when X11 draws without libxcb
+	exposed:              bool,
 	input_method:         X11_Input_Method,
 }
 
@@ -380,6 +382,7 @@ x11_event :: proc(win: ^Window, e: ^X11_Event) {
 		win.needs_redraw = true
 	case .Expose:
 		win.needs_redraw = true
+		win.native.x11.exposed = true
 	case .Focus_In, .Focus_Out:
 		// A move can return focus to PointerRoot. The pointer still
 		// crosses our window, but the gamepad must follow keyboard focus.

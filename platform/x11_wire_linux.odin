@@ -526,17 +526,22 @@ x11_extension :: proc(d: ^X11, name: string) -> (op, first_event: u8, ok: bool) 
 
 // Row by row in as few requests as the server's limit allows
 put_image :: proc(d: ^X11, target: u32, pixels: []u32, w, h: int) {
+	bytes := ([^]u8)(raw_data(pixels))[:len(pixels) * 4]
+	put_image_rows(d, target, bytes, w, 0, h)
+}
+
+put_image_rows :: proc(d: ^X11, target: u32, pixels: []u8, w, y0, y1: int) {
 	CREATE_GC, FREE_GC, PUT_IMAGE, WHOLE_PIXELS :: 55, 60, 72, 2
+	if w <= 0 || y0 >= y1 do return
 	if d.image_target != target {
 		if d.image_context != 0 do x11_send(d, FREE_GC, 0, d.image_context)
 		d.image_target, d.image_context = target, new_x11_id(d)
 		x11_send(d, CREATE_GC, 0, d.image_context, target, 0)
 	}
 	rows := max(1, (d.longest - 24) / (w * 4))
-	for y := 0; y < h; y += rows {
-		n := min(rows, h - y)
-		part := pixels[y * w:][:n * w]
-		bytes := ([^]u8)(raw_data(part))[:len(part) * 4]
+	for y := y0; y < y1; y += rows {
+		n := min(rows, y1 - y)
+		bytes := pixels[y * w * 4:][:n * w * 4]
 		x11_send_bytes(d, PUT_IMAGE, WHOLE_PIXELS, {target, d.image_context, two(w, n), two(0, y), 24 << 8}, bytes)
 	}
 }
