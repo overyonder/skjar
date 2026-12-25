@@ -697,7 +697,7 @@ create_instance :: proc(r: ^Renderer) -> bool {
 		exts[1] = vk.KHR_WIN32_SURFACE_EXTENSION_NAME
 		ext_count = 2
 	} else {
-		if r.win.native.x11.open {
+		if r.win.native.x11.open && has_instance_extension(r, vk.KHR_XCB_SURFACE_EXTENSION_NAME) {
 			exts[0] = vk.KHR_SURFACE_EXTENSION_NAME
 			exts[1] = vk.KHR_XCB_SURFACE_EXTENSION_NAME
 			ext_count = 2

@@ -180,7 +180,8 @@ import_pixels :: proc(r: ^Renderer) -> bool {
 // textures can change what a quad shows, so then everything counts.
 find_changes :: proc(r: ^Renderer, quads: []UI_Quad, clips: []headless.Rect, screen: [2]f32) {
 	s := &r.shared
-	all := !s.drawn || s.screen != screen || s.clear != r.clear_color
+	all := !s.drawn || s.screen != screen || s.clear != r.clear_color || r.win.native.x11.exposed
+	r.win.native.x11.exposed = false
 	all |= r.stream.count + r.stream.block_count > 0 || r.stream.next.texture.image != 0 || r.cache_atlas.bake_count > 0
 	s.screen, s.clear, s.drawn = screen, r.clear_color, true
 

@@ -699,6 +699,17 @@ _present_dmabuf :: proc(
 	changed: [4]u32,
 ) -> bool {
 	n := &win.native
+	if n.x11.open {
+		show_x11_window(win)
+		if n.x11.wire.sock < 0 || n.x11.window == 0 || len(n.x11.shared) == 0 || buf_id == 0 do return false
+		one := int(width) * int(height) * 4
+		start := int(buf_id - 1) * one
+		if one <= 0 || start < 0 || start + one > len(n.x11.shared) do return false
+		y0 := changed != {} ? int(changed[1]) : 0
+		y1 := changed != {} ? min(int(height), int(changed[1] + changed[3])) : int(height)
+		if y0 < y1 do put_image_rows(&n.x11.wire, n.x11.window, n.x11.shared[start:][:one], int(width), y0, y1)
+		return flush_x11(&n.x11.wire)
+	}
 	w := &n.wire
 	if w.sock < 0 || w.errored || n.surface_id == 0 {
 		return false

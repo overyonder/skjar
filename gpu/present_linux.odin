@@ -182,9 +182,11 @@ Xcb_State :: struct {
 @(private = "file")
 init_xcb_surface :: proc(r: ^Renderer) -> bool {
 	lib, loaded := dynlib.load_library("libxcb.so.1")
-	if !loaded {
-		platform.say("X11 needs libxcb, which comes with every graphics driver for it. Install your system's graphics driver again.")
-		return false
+	if !loaded || r.fn.CreateXcbSurfaceKHR == nil {
+		if loaded do dynlib.unload_library(lib)
+		// Draw into ordinary memory and send rows over Skjar's own X11 socket.
+		r.slots = r.buffers[:]
+		return true
 	}
 	r.xcb.lib = lib
 	connect := cast(proc "c" (name: cstring, screen: rawptr) -> rawptr)dynlib.symbol_address(lib, "xcb_connect") or_return
