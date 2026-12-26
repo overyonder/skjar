@@ -43,6 +43,7 @@ slider_at :: proc(
 ) {
 	d := headless.drag(ctx, r, held)
 	if d.active do value^ = headless.fraction(r, axis, d.x, d.y)
+	if ctx.reader != nil do d.active |= headless.read_slider(ctx, r, value)
 	if step > 0 {
 		n := headless.direction_adjust(ctx, r, axis)
 		if n != 0 {

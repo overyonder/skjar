@@ -58,7 +58,7 @@ _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
 			}
 			if !wl_wire_flush(&n.wire) do return false
 		}
-		timeout = paste_timeout(win, timeout)
+		timeout = access_timeout(win, paste_timeout(win, timeout))
 		count += prepare_display(win, fd, pfd[count:])
 	}
 	offsets[len(d.windows)] = count

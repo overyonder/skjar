@@ -4,9 +4,9 @@ package platform
 import "core:sys/linux"
 
 // Keep all transfer descriptors in the existing display poll. The
-// display, portal and wake descriptor occupy up to three other slots.
+// display, portal, screen reader and wake descriptor share the poll.
 MAX_PIPES   :: 8
-DISPLAY_FDS :: 3 + MAX_PIPES
+DISPLAY_FDS :: 4 + MAX_PIPES
 
 Pipe_Kind :: enum {
 	Paste,

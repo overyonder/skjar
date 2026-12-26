@@ -29,7 +29,7 @@ push_image :: proc(
 	if w <= 0 || h <= 0 || g.w <= 0 || g.h <= 0 do return
 	// Inset half a texel to prevent bilinear bleed from adjacent tiles.
 	next_quad(ctx)^ = {
-		rect = {x, y, w, h},
+		rect = window_rect(ctx, x, y, w, h),
 		uv = [4]f32 {
 			g.u0 + 0.5,
 			g.v0 + 0.5,
@@ -56,7 +56,11 @@ fit_blocks :: proc(ctx: ^Context, g: Glyph, x, y, w, h, scale: f32, opacity := u
 	// them in the texture.
 	edge := 0.5 * max(0, 1 - 1/k)
 	next_quad(ctx)^ = {
-	rect          = {math.round((x + w/2)*scale - wide/2), math.round((y + h/2)*scale - high/2), wide, high} / scale,
+	rect = {
+		math.round((x+ctx.origin.x+w/2)*scale - wide/2),
+		math.round((y+ctx.origin.y+h/2)*scale - high/2),
+		wide, high,
+	} / scale,
 	uv            = [4]f32{g.u0 + edge, g.v0 + edge, g.u1 - edge, g.v1 - edge} / gpu.PICTURE_SIDE,
 	corner_radius = radius,
 	clip_index    = headless.current_clip_idx(&ctx.frame),
@@ -90,7 +94,7 @@ for y in 0 ..< h {
 push_rgb :: proc(ctx: ^Context, g: Glyph, x, y, w, h: f32) {
 	if w <= 0 || h <= 0 || g.w <= 0 || g.h <= 0 do return
 	next_quad(ctx)^ = {
-		rect = {x, y, w, h},
+		rect = window_rect(ctx, x, y, w, h),
 		uv = {g.u0, g.v0, g.u1, g.v1},
 		clip_index = headless.current_clip_idx(&ctx.frame),
 		flags = gpu.QUAD_FLAG_IMAGE,
@@ -107,7 +111,7 @@ push_mask :: proc(
 ) {
 	if w <= 0 || h <= 0 do return
 	next_quad(ctx)^ = {
-		rect = {x, y, w, h},
+		rect = window_rect(ctx, x, y, w, h),
 		uv = uv,
 		color = gpu.pack_hex(color),
 		clip_index = headless.current_clip_idx(&ctx.frame),

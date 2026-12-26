@@ -116,6 +116,7 @@ zoom_stepper :: proc(
 		font,
 		zoom^ > 0.2,
 		zoom^ < 12,
+		zoom = true,
 	)
 	if delta != 0 do zoom^ = clamp(zoom^ * (delta > 0 ? 1.25 : 0.8), 0.2, 12)
 	if clicked do zoom^ = 1

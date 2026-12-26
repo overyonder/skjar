@@ -131,6 +131,7 @@ checkbox_rect :: proc(
 	checked: ^bool,
 	id: u64 = 0,
 ) -> bool {
+	if f.reader != nil do headless.describe(f, .Check, title, checked^)
 	state := headless.pressable(
 		f,
 		r.x,
@@ -141,14 +142,7 @@ checkbox_rect :: proc(
 	)
 	if state.pressed do checked^ = !checked^
 	side := min(18, r.w, r.h)
-	checkbox_xy(
-		f,
-		r.x,
-		r.y + (r.h - side) / 2,
-		side,
-		checked^,
-		enabled = false,
-	)
+	checkbox_mark(f, r.x, r.y + (r.h - side) / 2, side, checked^)
 	ink :=
 		state.hovered || state.focused ? Tag.Accent : Tag.Text
 	label(
@@ -202,6 +196,7 @@ slider_rect :: proc(
 	bar = headless.inset(bar, 6, 0)
 	dragging := f.dragging == key
 	before := v^
+	if f.reader != nil do headless.describe(f, .Slider, title)
 	changed, over := slider_at(
 		f,
 		bar,

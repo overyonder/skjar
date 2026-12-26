@@ -87,6 +87,7 @@ Window :: struct {
 	app_id:             cstring,       // Borrowed until close_window
 	focused:            bool,
 	appearance:         Appearance,
+	reader:             ^headless.Reader,
 	timing:             Presentation,  // Wayland feedback in frame measurements
 	native:             Native_Window, // OS-specific private state
 	input:              ^headless.Input,
@@ -197,6 +198,8 @@ close_window :: proc(win: ^Window) {
 	win.frame = {}
 	win.listener, win.input = nil, nil
 	_close_window(win)
+	headless.destroy_reader(win.reader)
+	win.reader = nil
 	delete(win.caption)
 	win.caption = nil
 }

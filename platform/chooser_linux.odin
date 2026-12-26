@@ -146,7 +146,9 @@ open_chooser :: proc(
 	}
 	close_array(&w, options)
 	p.method = end_call(&w)
-	process_appearance(win)
+	// A chooser can open during drawing. Only drain replies from
+	// the event loop, where a reader may safely be detached.
+	if flush_bus(b) do a.fd = bus_events(b)
 	return ""
 }
 

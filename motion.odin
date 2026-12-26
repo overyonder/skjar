@@ -2,6 +2,7 @@ package skjar
 
 import "core:math"
 import "core:time"
+import "headless"
 import "gpu"
 
 // A small direct cache follows visible controls. It holds no heap
@@ -253,6 +254,7 @@ finish_reveal :: proc(
 // The leading edge is the actual byte or file count. An indeterminate
 // operation uses a moving segment instead of inventing a percentage.
 progress_bar :: proc(ctx: ^Context, x, y, w, h, fraction: f32) {
+	if ctx.reader != nil do headless.read_progress(ctx, {x, y, w, h}, fraction)
 	push_rect(
 		ctx,
 		x,
@@ -263,7 +265,10 @@ progress_bar :: proc(ctx: ^Context, x, y, w, h, fraction: f32) {
 		h / 2,
 	)
 	if fraction < 0 {
-		if ctx.reduced_motion do return
+		if ctx.reduced_motion {
+			push_rect(ctx, x+w*0.39, y, w*0.22, h, ctx.theme.palette[.Accent], h/2)
+			return
+		}
 		cycle :=
 			f32(
 				i64(time.tick_diff({}, ctx.now)) %

@@ -167,6 +167,7 @@ navigation_item :: proc(
 	a: Action,
 ) {
 	p := &ctx.theme.palette
+	if ctx.reader != nil do headless.describe(ctx, .Tab, title != "" ? title : icon_name[int(mark)], on)
 	a.state = headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
 	hot := a.hovered || a.focused
 	a.ink =

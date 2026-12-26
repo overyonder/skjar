@@ -41,6 +41,10 @@ window_button :: proc(ctx: ^Context, win: ^platform.Window, button: platform.Win
 	if pressed do ctx.window_press = button
 	state = {hovered, ctx.window_press == button}
 	acts := false
+	if ctx.reader != nil {
+		name := button == .Close ? "Close window" : button == .Minimize ? "Minimise" : win.frame.maximized ? "Restore" : "Maximise"
+		acts = headless.read_button(ctx, r, name)
+	}
 	if state.held && input.mouse_released {
 		acts = input.release_x >= r.x && input.release_x < r.x + r.w && input.release_y >= r.y && input.release_y < r.y + r.h
 	}

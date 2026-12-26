@@ -80,6 +80,9 @@ calendar :: proc(
 		)
 		selected := current && int(date.day) == day
 		focused := int(cursor.day) == day
+		buf: [2]u8 = ---
+		digits := strconv.write_int(buf[:], i64(day), 10)
+		if ctx.reader != nil do headless.describe(ctx, .Radio, digits, selected)
 		action := headless.pressable(
 			ctx,
 			area.x,
@@ -106,8 +109,6 @@ calendar :: proc(
 				p[.Accent],
 			)
 		}
-		buf: [2]u8 = ---
-		digits := strconv.write_int(buf[:], i64(day), 10)
 		label(
 			ctx,
 			area,

@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
 import "core:sync"
+import Foundation "core:sys/darwin/Foundation"
 import ObjC "core:sys/darwin/ObjectiveC"
 import NS "vendor:darwin/AppKit"
 
@@ -21,6 +22,7 @@ Native_Window :: struct {
 	selection: NS.Range,
 	marquee:   Marquee_Output,
 	notice:    Notice,
+	access:    ^Foundation.MutableArray,
 }
 
 Native_Dispatcher :: struct {
@@ -243,6 +245,7 @@ view_class :: proc() -> ObjC.Class {
 		"v@:@",
 	)
 	register_input(cls)
+	register_access(cls)
 	ObjC.objc_registerClassPair(cls)
 	return cls
 }
@@ -330,6 +333,7 @@ _close_window :: proc(win: ^Window) {
 	hide_notice(win)
 	release_marquee(n)
 	n.window->setDelegate(nil)
+	close_access(win)
 	(^^Window)(ObjC.object_getIndexedIvars(n.view))^ = nil
 	n.window->close()
 	if n.marked != nil do n.marked->release()

@@ -7,6 +7,13 @@ import "core:unicode/utf8"
 import "gpu"
 import "headless"
 
+// Pairs with the same adjustment share one bit in each
+// alphabet. The last slot can hold a typographic mark.
+Pair_Kerning :: struct {
+	left, right: [128]u16,
+	extra:       rune,
+}
+
 // A proportional face at one size. Several fonts can share
 // an atlas. The fallback font borrows the same texture.
 Font :: struct {
@@ -15,11 +22,36 @@ Font :: struct {
 	extended:        map[rune]Letter,
 	fallback:        ^Font,
 	fallback_scale:  f32,
+	pairs:           ^Pair_Kerning,
+	adjustment:      f32, // Added between two matching letters
+	script:          ^Script,
+}
+
+// The same pair moves the pen in measurement and drawing.
+pair_adjustment :: #force_inline proc(
+	font: ^Font,
+	left, right: rune,
+) -> f32 {
+	if font == nil || font.pairs == nil do return 0
+	pairs := font.pairs
+	a, b := u32(left), u32(right)
+	if a >= 127 {
+		if left != pairs.extra do return 0
+		a = 127
+	}
+	if b >= 127 {
+		if right != pairs.extra do return 0
+		b = 127
+	}
+	kern := pairs.left[a] & pairs.right[b] != 0
+	return kern ? font.adjustment : 0
 }
 
 // Select extended characters by Unicode code point. A nil
 // selection includes the whole face. Keep any fallback alive
-// until the last line has been drawn.
+// until the last line has been drawn. Pass a long-lived
+// script allocator to bake Arabic joins and Hebrew marks.
+// Keep the trusted face bytes alive through destroy_font.
 bake_font :: proc(
 	font: ^Font,
 	atlas: ^Atlas,
@@ -28,14 +60,24 @@ bake_font :: proc(
 	used: []bool = nil,
 	fallback: ^Font = nil,
 	fallback_scale: f32 = 1,
+	script_allocator: runtime.Allocator = {},
+	script_display_scale: f32 = 1,
 ) {
 	face := open_typeface(bytes, height)
 	defer close_typeface(&face)
 	clear(&font.extended)
 	font.latin = {}
+	font.pairs, font.adjustment = nil, 0
 	font.ascent, font.descent = face.ascent, face.descent
 	font.fallback = fallback
 	font.fallback_scale = fallback_scale
+	destroy_script(font.script)
+	font.script = nil
+	if script_allocator.procedure != nil {
+		font.script = bake_script(
+			atlas, &face, bytes, scale, script_allocator, used, script_display_scale,
+		)
+	}
 	// Growing a map copies it, and the face says how many there are.
 	extended := 0
 	for id, code in face.index do if id != 0 && code >= 256 && (used == nil || code < len(used) && used[code]) do extended += 1
@@ -48,7 +90,12 @@ bake_font :: proc(
 		   (code >= len(used) || !used[code]) {
 			continue
 		}
-		letter := bake_letter(atlas, &face, id, scale)
+		letter: Letter
+		if font.script != nil && font.script.index[id] != 0 {
+			letter = script_letter(font.script, id)
+		} else {
+			letter = bake_letter(atlas, &face, id, scale)
+		}
 		if code < 256 {
 			font.latin[code] = letter
 		} else {
@@ -58,6 +105,7 @@ bake_font :: proc(
 }
 
 destroy_font :: proc(font: ^Font) {
+	destroy_script(font.script)
 	delete(font.extended)
 	font^ = {}
 }
@@ -105,18 +153,28 @@ measure_line :: proc(
 ) {
 	bytes := transmute([]u8)value
 	latin := &font.latin
+	prev: rune
 	for i := 0; i < len(bytes); {
 		b := bytes[i]
 		if b >= 32 && b < 127 {
 			l := latin[b]
 			if l.advance != 0 {
+				width += pair_adjustment(font, prev, rune(b))
 				width += l.advance + spacing
+				prev = rune(b)
 				i += 1
 				continue
 			}
 		}
 		ch, n := utf8.decode_rune_in_string(value[i:])
+		if uses_script(ch) {
+			if s := script_face(font); s != nil {
+				return shape_line(s, font, value, spacing).width
+			}
+		}
+		width += pair_adjustment(font, prev, ch)
 		width += letter_of(font, ch).advance + spacing
+		prev = ch
 		i += n
 	}
 	return
@@ -144,6 +202,17 @@ push_line :: proc(
 	advance: f32,
 	clipped: bool,
 ) {
+	if ctx.reader != nil {
+		width := measure_line(font, value, spacing)
+		if max_w > 0 do width = min(width, max_w)
+		left := x
+		if align == .Right do left -= width
+		if align == .Center do left -= width/2
+		headless.read_line(ctx, {left, y-font.ascent, width, font.ascent-font.descent}, value)
+	}
+	if s := script_of(font, value); s != nil {
+		return script_line(ctx, s, font, x, y, value, color, spacing, max_w, align, more)
+	}
 	pen := x
 	if align != .Left {
 		width := measure_line(font, value, spacing)
@@ -153,6 +222,7 @@ push_line :: proc(
 	clip := headless.current_clip_idx(&ctx.frame)
 	tint := gpu.pack_hex(color)
 	start := pen
+	prev: rune
 	if max_w <= 0 {
 		// Fast path for unclipped labels: hoist invariants and write directly
 		// into reserved quad slots so ASCII runs avoid per-glyph bounds checks.
@@ -169,28 +239,35 @@ push_line :: proc(
 			k := ctx.glyph_scale
 			dx, dy := ctx.density.x, ctx.density.y
 			px, py := ctx.pixel.x, ctx.pixel.y
-			base_py := y * dy
+			base_py := (y + ctx.origin.y) * dy
+			left := ctx.origin.x
 			V :: #simd[2]f32
 			wr := count
 			for i := 0; i < n; {
 				b := bytes[i]
+				ch := rune(b)
 				g: Letter
 				if b >= 32 && b < 127 {
 					g = latin[b]
 					if g.advance != 0 {
 						i += 1
 					} else {
-						ch, step := utf8.decode_rune_in_string(value[i:])
+						step: int
+						ch, step = utf8.decode_rune_in_string(value[i:])
 						g = letter_of(font, ch)
 						i += step
 					}
 				} else {
-					ch, step := utf8.decode_rune_in_string(value[i:])
+					step: int
+					ch, step = utf8.decode_rune_in_string(value[i:])
 					g = letter_of(font, ch)
 					i += step
 				}
+				pen += pair_adjustment(font, prev, ch)
+				prev = ch
 				if g.w > 0 && g.h > 0 {
-					p := V{pen * dx, base_py} + V{g.off_x, g.off_y} * k
+					p := V{(pen+left)*dx, base_py} +
+					     V{g.off_x, g.off_y} * k
 					bias := simd.copysign(V(0.49999997), p)
 					origin := transmute([2]f32)simd.trunc(p + bias)
 					dst[wr] = gpu.UI_Quad {
@@ -214,26 +291,34 @@ push_line :: proc(
 		}
 		for ch in value {
 			g := letter_of(font, ch)
+			pen += pair_adjustment(font, prev, ch)
+			prev = ch
 			if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
 			pen += g.advance + spacing
 		}
 		return pen - start, false
 	}
-	bound := pen + max_w
+	// Accumulate from zero, just as measure_line does. Adding
+	// a large screen origin to each advance can clip a line
+	// that fits exactly at the left edge of the window.
+	pen = 0
 	suffix := letter_of(font, '…')
 	cut, at := -1, pen
 	for ch in value {
 		g := letter_of(font, ch)
+		before := pen
+		pen += pair_adjustment(font, prev, ch)
+		prev = ch
 		if cut < 0 &&
-		   pen + g.advance + suffix.advance > bound {
-			cut, at = len(ctx.quads), pen
+		   pen + g.advance + suffix.advance > max_w {
+			cut, at = len(ctx.quads), before
 		}
-		if pen + g.advance > bound {
+		if pen + g.advance > max_w {
 			resize(&ctx.quads, cut)
-			if at + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, at, y, tint, clip)
+			if at + suffix.advance <= max_w do push_glyph(ctx, suffix.glyph, start+at, y, tint, clip)
 			return max_w, true
 		}
-		if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
+		if g.w > 0 do push_glyph(ctx, g.glyph, start+pen, y, tint, clip)
 		pen += g.advance + spacing
 	}
 	if more && max_w > 0 {
@@ -241,10 +326,10 @@ push_line :: proc(
 			resize(&ctx.quads, cut)
 			pen = at
 		}
-		if pen + suffix.advance <= bound do push_glyph(ctx, suffix.glyph, pen, y, tint, clip)
+		if pen + suffix.advance <= max_w do push_glyph(ctx, suffix.glyph, start+pen, y, tint, clip)
 		return max_w, true
 	}
-	return pen - start, false
+	return pen, false
 }
 
 // Fit a suffix in one backward walk. A nil face uses the fixed cell.
@@ -257,11 +342,17 @@ tail :: proc(
 	part: string,
 	used: f32,
 ) {
+	if s := script_of(font, value); s != nil {
+		return script_suffix(s, font, value, width)
+	}
 	end := len(value)
+	next: rune
 	for end > 0 {
 		ch, n := utf8.decode_last_rune(value[:end])
 		advance :=
 			font == nil ? ctx.font.cell_w : letter_of(font, ch).advance
+		advance += pair_adjustment(font, ch, next)
+		next = ch
 		if used + advance > width do break
 		used += advance
 		end -= n
@@ -286,22 +377,29 @@ wrap :: proc(
 	words := true,
 ) -> Paragraph {
 	first := len(ctx.lines)
+	if s := script_of(font, value); s != nil {
+		wrap_script(ctx, s, font, value, width, words)
+		return {font, width, first, len(ctx.lines) - first}
+	}
 	cell := font == nil ? ctx.font.cell_w : f32(0)
 	// Carry the width since the last space. A wrapped word never
 	// needs to be decoded again to decide its next line break.
 	start, space := 0, -1
-	used, before := f32(0), f32(0)
+	used, word := f32(0), f32(0)
 	bytes := transmute([]u8)value
+	prev: rune
 	for i := 0; i < len(bytes); {
 		b := bytes[i]
 		if b == '\n' {
 			append(&ctx.lines, value[start:i])
 			start, space, used = i + 1, -1, 0
+			prev = 0
 			i += 1
 			continue
 		}
 		advance: f32
 		step := 1
+		ch := rune(b)
 		if font == nil {
 			if b >= 128 {
 				_, step = utf8.decode_rune_in_string(value[i:])
@@ -310,22 +408,30 @@ wrap :: proc(
 		} else if b >= 32 && b < 127 && font.latin[b].advance != 0 {
 			advance = font.latin[b].advance
 		} else {
-			ch: rune
 			ch, step = utf8.decode_rune_in_string(value[i:])
 			advance = letter_of(font, ch).advance
 		}
-		if words && b == ' ' && i > start do space, before = i, used + advance
-		if used + advance > width && i > start {
+		kern := pair_adjustment(font, prev, ch)
+		if words && b == ' ' && i > start {
+			space, word = i, 0
+		} else if space >= 0 {
+			// Keep the exact width from the word's own origin.
+			if i > space+1 do word += kern
+			word += advance
+		}
+		used += kern
+		used += advance
+		if used > width && i > start {
 			if space > start {
 				append(&ctx.lines, value[start:space])
-				start, used = space + 1, used - before
+				start, used = space + 1, word
 			} else {
 				append(&ctx.lines, value[start:i])
-				start, used = i, 0
+				start, used = i, advance
 			}
 			space = -1
 		}
-		used += advance
+		prev = start > i ? 0 : ch
 		i += step
 	}
 	if start < len(value) do append(&ctx.lines, value[start:])
@@ -404,10 +510,8 @@ field_text :: proc(
 	if clipped && cursor < 0 && font != nil {
 		dots := letter_of(font, '…').advance
 		if dots > width do return true
-		for used + dots > width && part != "" {
-			ch, n := utf8.decode_rune(part)
-			used -= letter_of(font, ch).advance
-			part = part[n:]
+		if used + dots > width {
+			part, used = tail(ctx, value[:end], width-dots, font)
 		}
 		push_line(ctx, font, x, y, "…", ink)
 		left += dots

@@ -8,7 +8,7 @@ import "headless"
 Hover :: struct {
 	at:    [2]f32,
 	since: time.Tick,
-	shown: bool,
+	shown, paused: bool,
 }
 
 HOVER_DELAY :: 360 * time.Millisecond
@@ -49,17 +49,19 @@ hover_ready :: proc(
 	immediate := false,
 ) -> bool {
 	i := ctx.input
-	if i == nil ||
-	   !over ||
-	   !i.mouse_inside ||
-	   i.mouse_down ||
-	   i.mouse_pressed ||
-	   i.scroll_x != 0 ||
-	   i.scroll_y != 0 ||
-	   i.key_pressed ||
-	   i.key_count != 0 ||
-	   ctx.width < 180 ||
-	   ctx.height < 100 {
+	if i == nil || !i.mouse_inside || i.mouse_down || i.mouse_pressed ||
+	   i.scroll_x != 0 || i.scroll_y != 0 || ctx.width < 180 || ctx.height < 100 {
+		v^ = {}
+		return false
+	}
+	// A stationary mouse must not reopen its tooltip over a
+	// keyboard or screen-reader destination after the delay.
+	if i.key_pressed || i.key_count != 0 || ctx.reader != nil && ctx.reader.request.action != .None {
+		v^ = {at = {i.mouse_x, i.mouse_y}, paused = true}
+		return false
+	}
+	if v.paused && v.at.x == i.mouse_x && v.at.y == i.mouse_y do return false
+	if !over {
 		v^ = {}
 		return false
 	}

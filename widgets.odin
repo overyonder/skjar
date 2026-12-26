@@ -16,6 +16,7 @@ button_xy :: proc(
 	hovered: ^bool = nil,
 ) -> bool {
 	p := &ctx.theme.palette
+	if ctx.reader != nil do headless.describe(ctx, .Button, label, active)
 	state := headless.pressable(
 		&ctx.frame,
 		x,
@@ -149,7 +150,9 @@ checkbox_xy :: proc(
 	mixed := false,
 	enabled := true,
 ) -> bool {
-	p := &ctx.theme.palette
+	if ctx.reader != nil {
+		headless.describe(ctx, .Check, "Check", checked, mixed = mixed)
+	}
 	state := headless.pressable(
 		&ctx.frame,
 		x - 3,
@@ -160,6 +163,20 @@ checkbox_xy :: proc(
 		enabled,
 	)
 
+	checkbox_mark(ctx, x, y, size, checked, mixed, state, id, overridden)
+	return state.pressed
+}
+
+// Checkmarks inside another control are just paint. Registering
+// them as checkboxes creates a second, unusable reader target.
+@(private)
+checkbox_mark :: proc(
+	ctx: ^Context, x, y, size: f32,
+	checked: bool, mixed := false,
+	state := headless.Interaction{}, id: u64 = 0,
+	overridden := false,
+) {
+	p := &ctx.theme.palette
 	on := reaction(ctx, x, y, .Check, checked || mixed, id)
 	hot := reaction(ctx, x, y, .Hover, state.hovered, id)
 	tint := overridden ? p[.Override] : p[.Accent]
@@ -202,7 +219,6 @@ checkbox_xy :: proc(
 			radius = 1.5,
 		)
 	}
-	return state.pressed
 }
 
 badge :: proc(
@@ -671,6 +687,7 @@ chip :: proc(
 	align: Align = .Center,
 ) -> headless.Interaction {
 	p := &ctx.theme.palette
+	if ctx.reader != nil do headless.describe(ctx, .Button, value, selected)
 	state := headless.pressable(
 		&ctx.frame,
 		r.x,
@@ -735,6 +752,9 @@ option :: proc(
 	enabled := true,
 ) -> headless.Interaction {
 	p := &ctx.theme.palette
+	if ctx.reader != nil {
+		headless.describe(ctx, accessory == .Switch ? .Check : .Button, title, on, detail)
+	}
 	state := headless.pressable(
 		&ctx.frame,
 		r.x - 8,

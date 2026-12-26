@@ -31,6 +31,15 @@ Icon :: enum {
 	Download,
 }
 
+@(private)
+@(rodata)
+icon_name := [len(Icon)]string{
+	"", "List", "Grid", "Columns", "Previous", "Next", "Down",
+	"Close", "Menu", "Add", "Remove", "Play", "Pause", "Display",
+	"Light", "Dark", "Check", "Settings", "Library", "Clock",
+	"Verified", "Photo", "Achievements", "Download",
+}
+
 icon :: proc(
 	ctx: ^Context,
 	kind: Icon,
@@ -150,6 +159,9 @@ icon_button :: proc(
 ) -> (
 	a: Action,
 ) {
+	if ctx.reader != nil {
+		headless.describe(ctx, .Button, title != "" ? title : icon_name[int(kind)], on)
+	}
 	a.state = headless.pressable(
 		ctx,
 		r.x,
@@ -278,6 +290,7 @@ hyperlink :: proc(
 	more := false,
 ) -> headless.Interaction {
 	p := &ctx.theme.palette
+	if ctx.reader != nil do headless.describe(ctx, .Link, value)
 	state := headless.pressable(
 		ctx,
 		r.x - 5,
@@ -316,6 +329,7 @@ radio :: proc(
 	detail: ^Paragraph = nil,
 	hovered: ^bool = nil,
 ) -> bool {
+	if ctx.reader != nil do headless.describe(ctx, .Radio, title, on)
 	state := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
 	if hovered != nil do hovered^ = state.hovered
 	p := &ctx.theme.palette
@@ -380,6 +394,7 @@ button_group :: proc(
 	axis: headless.Axis = .Horizontal,
 	gap: f32 = 0,
 	widths: []f32 = nil,
+	labels: []string = nil,
 	id: u64 = 0,
 ) -> (
 	chosen, hovered: int,
@@ -403,6 +418,7 @@ button_group :: proc(
 		key := id == 0 ? 0 : id + u64(i)
 		on := i == selected
 		face := on && strong != nil ? strong : font
+		if ctx.reader != nil && i < len(labels) do headless.describe(ctx, style == .Tabs ? .Tab : .Radio, labels[i], on)
 		switch style {
 		case .Buttons:
 			over: bool
@@ -469,6 +485,9 @@ group_item :: proc(
 ) -> headless.Interaction {
 	p := &ctx.theme.palette
 	cell := r
+	if ctx.reader != nil {
+		headless.describe(ctx, style == .Tabs ? .Tab : .Radio, name == "" ? icon_name[int(mark)] : name, on)
+	}
 	s := headless.pressable(
 		ctx,
 		cell.x,
@@ -526,6 +545,7 @@ switch_row :: proc(
 	small: ^Font = nil,
 ) -> bool {
 	p := &ctx.theme.palette
+	if ctx.reader != nil do headless.describe(ctx, .Check, title, on, subtitle)
 	state := headless.pressable(
 		ctx,
 		r.x - 6,
@@ -561,6 +581,9 @@ check_button :: proc(
 	mixed := false,
 ) -> headless.Interaction {
 	p := &ctx.theme.palette
+	if ctx.reader != nil {
+		headless.describe(ctx, .Check, title, on, mixed = mixed)
+	}
 	state := headless.pressable(ctx, r.x, r.y, r.w, r.h)
 	fill := control_fill(
 		ctx,
@@ -582,15 +605,7 @@ check_button :: proc(
 		1,
 		state.hovered || on ? p[.Accent] : p[.Border],
 	)
-	checkbox(
-		ctx,
-		r.x + 12,
-		r.y + (r.h - 15) * 0.5,
-		15,
-		on,
-		mixed = mixed,
-		enabled = false,
-	)
+	checkbox_mark(ctx, r.x + 12, r.y + (r.h - 15) * 0.5, 15, on, mixed)
 	label(
 		ctx,
 		{r.x + 36, r.y, r.w - 43, r.h},

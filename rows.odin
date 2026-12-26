@@ -115,7 +115,10 @@ row_at :: proc(
 	enabled := true,
 ) -> headless.Interaction {
 	state: headless.Interaction
-	if enabled do state = headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
+	if enabled || ctx.reader != nil {
+		state = headless.pressable(ctx, r.x, r.y, r.w, r.h, id, enabled)
+		if !enabled do state = {}
+	}
 	p := &ctx.theme.palette
 	over := state.hovered || state.focused
 	on := selected || state.pressed
@@ -222,6 +225,12 @@ list_box :: proc(
 		cell := row_rect(&v, i)
 		on :=
 			len(multiple) > 0 ? multiple[i] : list.selected == i
+		if ctx.reader != nil {
+			kind: headless.Role = len(multiple) > 0 ? .Check : .Radio
+			headless.describe(
+				ctx, kind, values[i], on, key = u64(i)+1,
+			)
+		}
 		state := row(ctx, cell, i, on)
 		if state.pressed do chosen = i
 		if keys && len(multiple) > 0 && i == list.selected do push_rect(ctx, cell.x, cell.y + 3, 2, cell.h - 6, p[.Accent])
@@ -261,11 +270,19 @@ tree_row :: proc(
 	style: Row_Style = .Striped,
 	mixed := false,
 	arrow := f32(20),
+	title := "",
+	key: u64 = 0,
+	detail := "",
 ) -> (
 	content: headless.Rect,
 	action: Tree_Action,
 	over: bool,
 ) {
+	if ctx.reader != nil {
+		status := detail
+		if branch do status = expanded ? "Expanded" : "Collapsed"
+		headless.describe(ctx, .Button, title, selected, status, key = key)
+	}
 	state := row(ctx, r, index, selected, style, padding)
 	over = state.hovered
 	x := r.x + padding + f32(depth) * indent
@@ -281,7 +298,23 @@ tree_row :: proc(
 	}
 	x += arrow
 	if state.pressed do action = branch ? .Toggle : .Select
-	if checked != nil && checkbox(ctx, x, r.y + (r.h - 16) / 2, 16, checked^, mixed = mixed) && (state.pressed || ctx.directions != nil) do action = .Check
+	if checked != nil {
+		if ctx.reader != nil {
+			headless.describe(
+				ctx, .Check, title, checked^, detail,
+				key = key, mixed = mixed,
+			)
+		}
+		// Keep the hit slop inside this row even in a dense tree.
+		// Activation by keyboard or reader needs no pointer press.
+		top := r.y + (r.h - 16) * 0.5
+		hit := headless.pressable(
+			ctx, x-3, max(r.y, top-3),
+			min(22, r.x+r.w-x+3), min(22, r.h),
+		)
+		checkbox_mark(ctx, x, top, 16, checked^, mixed, hit)
+		if hit.pressed do action = .Check
+	}
 	if check_space || checked != nil do x += 28
 	content = {x, r.y, max(0, r.x + r.w - x), r.h}
 	return
@@ -299,6 +332,7 @@ sort_header :: proc(
 ) -> (
 	pressed, hint: bool,
 ) {
+	if ctx.reader != nil do headless.describe(ctx, .Button, title, active)
 	over, hit := headless.action_rect(
 		&ctx.frame,
 		r.x - 2,
@@ -417,28 +451,32 @@ thumbnail :: proc(
 	font: ^Font = nil,
 	small: ^Font = nil,
 	image: Glyph = {},
+	two_lines := false,
+	detail_inset: f32 = 0,
 ) -> (
 	art: headless.Rect,
 	state: headless.Interaction,
 ) {
+	if ctx.reader != nil do headless.describe(ctx, .Button, title, selected, detail)
 	state = card(ctx, r, selected)
 	p := &ctx.theme.palette
+	row := headless.Rect{r.x + 12, r.y + r.h - 54, r.w - 24, 22}
+	ink := selected || state.pressed ? p[.Accent] : p[.Text]
+	split := two_lines && r.h >= 110 && row.w > 0 && text_width(ctx, title, font) > row.w
 	art = {
 		r.x + 10,
 		r.y + 9,
 		max(0, r.w - 20),
-		max(0, r.h - 69),
+		max(0, r.h - (split ? 88 : 69)),
 	}
 	if image.w > 0 do fit_image(ctx, image, art.x, art.y, art.w, art.h)
-	row := headless.Rect{r.x + 12, r.y + r.h - 54, r.w - 24, 22}
-	label(
-		ctx,
-		row,
-		title,
-		selected || state.pressed ? p[.Accent] : p[.Text],
-		font,
-	)
+	if split {
+		block := wrap(ctx, title, row.w, font)
+		y := row.y - 3
+		paragraph(ctx, row.x, &y, block, ink, 19, 2)
+	} else do label(ctx, row, title, ink, font)
 	row.y += 23
+	row.w -= detail_inset
 	label(ctx, row, detail, p[.Secondary], small)
 	return
 }
@@ -606,6 +644,9 @@ check_row :: proc(
 	small: ^Font = nil,
 	id: u64 = 0,
 ) -> bool {
+	if ctx.reader != nil {
+		headless.describe(ctx, .Check, title, on, detail)
+	}
 	state := row(
 		ctx,
 		r,
@@ -615,7 +656,7 @@ check_row :: proc(
 		id = id,
 		enabled = enabled,
 	)
-	if enabled do checkbox(ctx, r.x + 16, r.y + (r.h - 17) * 0.5, 17, on, enabled = false)
+	if enabled do checkbox_mark(ctx, r.x + 16, r.y + (r.h - 17) * 0.5, 17, on)
 	area := headless.Rect{r.x + 52, r.y, r.w - 68, r.h}
 	if tail != "" {
 		span := min(
@@ -733,14 +774,20 @@ section_map :: proc(
 		s := groups[i]
 		on := number + 1 == active
 		cell := row_rect(&view, number)
+		left := cell.x + 12 + min(70, f32(s.indent) * 13)
+		room := cell.x + cell.w - left - 7
+		if s.folded do room -= 13
+		name := title(source, s, max(1, room))
+		if ctx.reader != nil {
+			headless.describe(ctx, .Button, name, on, key = u64(i)+1)
+		}
 		state := row(
 			ctx,
 			headless.inset(cell, 0, 1),
 			number + 1,
 			on,
 		)
-		if on do push_rect(ctx, cell.x, cell.y + 5, 3, cell.h - 10, p[.Accent], 2)
-		left := cell.x + 12 + min(70, f32(s.indent) * 13)
+		if on do chevron(ctx, cell.x+2, cell.y + cell.h/2 - 5, p[.Accent])
 		if s.folded {
 			chevron(
 				ctx,
@@ -750,10 +797,8 @@ section_map :: proc(
 			)
 			left += 13
 		}
-		room := cell.x + cell.w - left - 7
 		tone :=
 			on ? p[.Accent] : state.hovered || s.after != 0 ? p[.Text] : p[.Secondary]
-		name := title(source, s, max(1, room))
 		if label(ctx, {left, cell.y, room, cell.h}, name, tone, font) && state.hovered && hint != nil do hint^ = name
 		if state.pressed do return i
 		if number + 1 == view.end do break
@@ -778,25 +823,35 @@ check_item :: proc(
 	expanded := false,
 	hint: ^string = nil,
 ) -> Tree_Action {
-	checked := on
-	arrow := branch ? f32(16) : 0
-	body, action, over := tree_row(
-		ctx,
-		r,
-		index,
-		0,
-		false,
-		branch,
-		expanded,
-		&checked,
-		padding = 7 + max(0, indent - arrow),
-		style = .Plain,
-		mixed = mixed,
-		arrow = arrow,
-	)
+	body := r
+	action: Tree_Action
+	over: bool
+	key := u64(index) + 1
+	if branch {
+		checked := on
+		body, action, over = tree_row(
+			ctx, r, index, 0, false, true, expanded,
+			&checked, padding = 7 + max(0, indent - 16),
+			style = .Plain, mixed = mixed, arrow = 16,
+			title = title, key = key,
+		)
+	} else {
+		// A leaf has one target covering both mark and label.
+		if ctx.reader != nil {
+			headless.describe(
+				ctx, .Check, title, on, key = key, mixed = mixed,
+			)
+		}
+		state := row(ctx, r, index, false)
+		if state.pressed do action = .Check
+		over = state.hovered
+		x := r.x + 7 + max(0, indent)
+		checkbox_mark(ctx, x, r.y + (r.h-16)/2, 16, on, mixed)
+		body.x, body.w = x+28, max(0, r.x+r.w-x-28)
+	}
 	p := &ctx.theme.palette
 	ink :=
 		on || mixed ? p[.Accent] : over || branch ? p[.Text] : p[.Secondary]
 	if label(ctx, body, title, ink, font) && over && hint != nil do hint^ = title
-	return action == .Select ? .Check : action
+	return action
 }

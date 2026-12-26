@@ -137,6 +137,7 @@ transport :: proc(
 	if w <= 0 do return
 	bar := headless.Rect{left, r.y + 10, w, 22}
 	fraction := s.duration > 0 ? f32(s.elapsed / s.duration) : 0
+	if ctx.reader != nil do headless.describe(ctx, .Slider, "Playback position")
 	dragged, hover := slider(
 		ctx,
 		bar,
@@ -176,6 +177,7 @@ transport :: proc(
 	if volume {
 		if button(ctx, right - 191, y + 2, 80, 32, s.muted ? "Unmute" : "Mute", quiet = true, font = font) do s.muted = !s.muted
 		v := s.muted ? f32(0) : f32(s.volume) / 100
+		if ctx.reader != nil do headless.describe(ctx, .Slider, "Volume")
 		change, _ := slider(
 			ctx,
 			{right - 99, y + 7, 93, 22},
