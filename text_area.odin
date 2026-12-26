@@ -25,13 +25,26 @@ rich_line :: proc(
 	clip := headless.current_clip_idx(ctx)
 	for run in runs {
 		tint := gpu.pack_hex(run.ink)
+		prev: rune
 		y :=
 			r.y +
 			r.h / 2 +
 			(run.font == nil ? ctx.font.ascent - ctx.font.cell_h / 2 : 5)
+		if s := script_of(run.font, run.text); s != nil {
+			if width >= r.w do return width, true
+			advance, clipped := script_line(ctx, s, run.font, r.x+width, y, run.text, run.ink, 0, r.w-width, .Left, false)
+			width += advance
+			if clipped do return width, true
+			continue
+		}
 		for ch in run.text {
 			g := entry_letter(ctx, run.font, ch, false)
-			if width + g.advance > r.w do return width, true
+			adjust := pair_adjustment(run.font, prev, ch)
+			if width + adjust + g.advance > r.w {
+				return width, true
+			}
+			width += adjust
+			prev = ch
 			if g.w > 0 do push_glyph(ctx, g.glyph, r.x + width, y, tint, clip)
 			width += g.advance
 		}
@@ -159,9 +172,11 @@ text_area :: proc(
 	c := &area.caret
 	text := string(buf[:used^])
 	if len(area.starts) == 0 || area.size != used^ do index_text(area, text)
-	over, hit := headless.hit_rect(ctx, r.x, r.y, r.w, r.h)
+	if ctx.reader != nil do headless.describe(ctx, read_only ? .Text : .Field, read_only ? text : "Text")
+	control := headless.pressable(ctx, r.x, r.y, r.w, r.h)
+	over, hit := control.hovered, control.pressed
 	if over || c.dragging do headless.set_cursor(&ctx.frame, .Text)
-	if input.mouse_pressed do area.focus = hit
+	if input.mouse_pressed || hit do area.focus = hit
 	p := &ctx.theme.palette
 	push_rect(
 		ctx,
@@ -205,6 +220,7 @@ text_area :: proc(
 			y,
 		)
 	}
+	if ctx.reader != nil && !read_only do headless.read_edit(ctx, text, c.at, c.mark, area.focus)
 	when ODIN_OS == .Linux {
 		if area.focus && !read_only do ctx.text_target = uintptr(c)
 	}
@@ -232,6 +248,8 @@ text_area :: proc(
 			font,
 			text[at:line_end(area, line)],
 			clamp(d.x - body.x, 0, body.w),
+			width = body.w,
+			pan = line == active && c.first == at && c.visual[1] != 0 ? c.pan : -1,
 		)
 		headless.set_caret(
 			c,
@@ -270,7 +288,7 @@ text_area :: proc(
 		}
 		start, end := area.starts[i], line_end(area, i)
 		caret := i == active && area.focus && !read_only
-		if caret {
+		if caret && script_of(font, text[start:end]) == nil {
 			if c.view_end != c.at ||
 			   c.view_width != body.w ||
 			   c.first < start {

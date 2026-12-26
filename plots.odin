@@ -34,7 +34,7 @@ gradient :: proc(
 ) {
 	if r.w <= 0 || r.h <= 0 do return
 	next_quad(ctx)^ = {
-		rect = {r.x, r.y, r.w, r.h},
+		rect = window_rect(ctx, r.x, r.y, r.w, r.h),
 		uv = {
 			f32(int(axis == .Horizontal)),
 			f32(int(axis == .Vertical)),
@@ -60,8 +60,8 @@ arc :: proc(
 	bx, by := math.sincos((start + min(turns, 1)) * math.TAU)
 	next_quad(ctx)^ = {
 		rect = {
-			x - radius,
-			y - radius,
+			x - radius + ctx.origin.x,
+			y - radius + ctx.origin.y,
 			2 * radius,
 			2 * radius,
 		},
@@ -194,7 +194,7 @@ area :: proc(
 		w := b.x - a.x
 		if w <= 0 do continue
 		next_quad(ctx)^ = {
-			rect = {a.x, top, w, height},
+			rect = window_rect(ctx, a.x, top, w, height),
 			uv = {
 				0,
 				1,
@@ -261,7 +261,7 @@ plot :: proc(
 				nx := r.x + f32(i) * dx
 				ny := bottom - (clamp(values[i], low, high) - low) * k
 				next_quad(ctx)^ = {
-					rect = {px, top, nx - px, height},
+					rect = window_rect(ctx, px, top, nx-px, height),
 					uv = {
 						0,
 						1,

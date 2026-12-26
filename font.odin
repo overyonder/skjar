@@ -136,7 +136,11 @@ long_word :: proc(bytes: []u8) -> int {
 }
 
 @(private)
-font_table :: proc(face_bytes: []u8, name: string) -> []u8 {
+font_table :: proc(
+	face_bytes: []u8,
+	name: string,
+	optional := false,
+) -> []u8 {
 	for i in 0 ..< word(face_bytes[4:]) {
 		row := face_bytes[12 + i * 16:]
 		if string(row[:4]) == name {
@@ -147,6 +151,7 @@ font_table :: proc(face_bytes: []u8, name: string) -> []u8 {
 			)
 		}
 	}
+	if optional do return nil
 	panic("Missing TrueType table")
 }
 
@@ -256,11 +261,7 @@ bake_shape :: proc(
 	w, h := int(right - left), int(top - bottom)
 	if w == 0 || h == 0 do return {}
 	glyph, at := place_glyph(atlas, w, h, left, -top)
-	mask := &atlas.mask
-	mask.stride, mask.height = w + 1, h
-	n := mask.stride * h
-	if n > len(mask.values) do resize(&mask.values, 2 * n)
-	mem.zero_slice(mask.values[:n])
+	mask := begin_coverage(atlas, w, h)
 	trace_shape(
 		mask,
 		face,
@@ -271,6 +272,40 @@ bake_shape :: proc(
 	)
 	write_coverage(mask, atlas.pixels[at:], w, h)
 	return glyph
+}
+
+@(private)
+begin_coverage :: proc(atlas: ^Atlas, w, h: int) -> ^Coverage {
+	mask := &atlas.mask
+	mask.stride, mask.height = w + 1, h
+	n := mask.stride * h
+	if n > len(mask.values) do resize(&mask.values, 2 * n)
+	mem.zero_slice(mask.values[:n])
+	return mask
+}
+
+// Closed polygons use the same rasterizer as letters.
+// Reverse the winding of an interior contour to cut a hole.
+bake_silhouette :: proc(
+	atlas: ^Atlas,
+	width, height, scale: f32,
+	outlines: ..[][2]f32,
+) -> Glyph {
+	w := int(math.ceil(width * scale))
+	h := int(math.ceil(height * scale))
+	g, at := place_glyph(atlas, w, h, 0, 0)
+	mask := begin_coverage(atlas, w, h)
+	for loop in outlines {
+		if len(loop) < 3 do continue
+		last := loop[len(loop) - 1] * scale
+		for point in loop {
+			next := point * scale
+			trace_line(mask, last, next)
+			last = next
+		}
+	}
+	write_coverage(mask, atlas.pixels[at:], w, h)
+	return g
 }
 
 place_glyph :: proc(

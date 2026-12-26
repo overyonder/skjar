@@ -30,6 +30,7 @@ Native_Window :: struct {
 	pads:           ^Gamepads,
 	call:           Window_Call,
 	tracking:       Tracking,
+	access:         ^Automation,
 }
 
 // Kept beside the window, so that no other program's message can name one.
@@ -197,6 +198,8 @@ window_proc :: proc "system" (
 		}
 	}
 	switch msg {
+	case w.WM_GETOBJECT:
+		if i32(lp) == -25 do return automation_root(win, wp, lp)
 	case w.WM_INPUT, w.WM_INPUT_DEVICE_CHANGE:
 		if win.native.pads != nil {
 			read_hid_pad(win.native.pads, msg, wp, lp)
@@ -491,6 +494,7 @@ _close_window :: proc(win: ^Window) {
 	hide_notice(win)
 	release_marquee(&win.native)
 	delete(win.native.outputs)
+	close_automation(win)
 	if win.native.hwnd != nil do w.DestroyWindow(win.native.hwnd)
 	win.native = {}
 }

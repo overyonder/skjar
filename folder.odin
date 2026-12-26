@@ -256,6 +256,7 @@ folder_list :: proc(
 		f := &d.entries[d.rows[i]]
 		dir := f.type == .Directory
 		cell := row_rect(&v, i, 2)
+		if ctx.reader != nil do headless.describe(ctx, .Button, f.name, i == list.selected)
 		s := headless.pressable(
 			ctx,
 			cell.x,

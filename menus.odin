@@ -28,6 +28,11 @@ menu_item :: proc(
 	state: headless.Interaction,
 ) {
 	p := &ctx.theme.palette
+	if ctx.reader != nil {
+		if mark == .Checked || mark == .Box {
+			headless.describe(ctx, .Check, title, mark == .Checked, note)
+		} else do headless.describe(ctx, .Button, title, selected, note)
+	}
 	state = headless.pressable(
 		ctx,
 		r.x,
@@ -42,7 +47,12 @@ menu_item :: proc(
 	highlight(ctx, r.x, r.y, r.w, r.h, hot, selected, 5, id)
 	text := headless.inset(r, 13, 0)
 	if mark != .None {
-		if mark != .Space do checkbox(ctx, r.x + 8, r.y + (r.h - 15) / 2, 15, mark == .Checked, enabled = false)
+		if mark != .Space {
+			checkbox_mark(
+				ctx, r.x + 8, r.y + (r.h - 15) / 2,
+				15, mark == .Checked,
+			)
+		}
 		text.x, text.w = text.x + 22, text.w - 22
 	}
 	if more {
@@ -353,6 +363,7 @@ menu_bar :: proc(
 		if w <= 0 do break
 		cell := headless.Rect{x, r.y + 3, w, r.h - 6}
 		on := s.depth > 0 && s.root == index
+		if ctx.reader != nil do headless.describe(ctx, .Button, item.title, on)
 		a := headless.pressable(
 			ctx,
 			cell.x,

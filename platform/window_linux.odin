@@ -904,7 +904,7 @@ poll_display :: proc(
 	readable, ok: bool,
 ) {
 	pfd: [DISPLAY_FDS]linux.Poll_Fd
-	timeout := paste_timeout(win, timeout_ms)
+	timeout := access_timeout(win, paste_timeout(win, timeout_ms))
 	count := prepare_display(win, fd, pfd[:])
 	n, perr := linux.poll(pfd[:count], timeout)
 	if perr == .EINTR || n <= 0 do return false, perr == .NONE || perr == .EINTR
@@ -923,6 +923,11 @@ prepare_display :: proc(
 	count := 1
 	if win.appearance.bus.open {
 		pfd[count] = win.appearance.fd
+		count += 1
+	}
+	if a := &win.appearance.access.bus; a.open {
+		pfd[count] = bus_events(a)
+		if len(a.out) >= BUS_LONGEST do pfd[count].events = {.OUT}
 		count += 1
 	}
 	count += prepare_pipes(win, pfd[count:])
@@ -954,12 +959,14 @@ service_display :: proc(
 	readable, ok: bool,
 ) {
 	has_bus := win.appearance.bus.open
+	has_access := win.appearance.access.bus.open
+	if has_access && pfd[1 + int(has_bus)].revents != {} do process_access(win)
 	if has_bus && pfd[1].revents != {} do process_appearance(win)
 	if win.native.can_wake && .IN in pfd[len(pfd) - 1].revents {
 		if !drain_fd(win.native.wake_fd) do return false, false
 		win.needs_redraw |= win.redraw_on_wake
 	}
-	if len(win.native.transfer.pipes) > 0 do service_pipes(win, pfd[1 + int(has_bus):])
+	if len(win.native.transfer.pipes) > 0 do service_pipes(win, pfd[1 + int(has_bus) + int(has_access):])
 	revents := pfd[0].revents
 	if (.ERR in revents) ||
 	   (.HUP in revents) ||

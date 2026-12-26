@@ -41,7 +41,8 @@ Bus_Kind :: enum u8 {
 
 Bus_Message :: struct {
 	kind:                          Bus_Kind,
-	reply:                         u32,
+	serial, reply:                 u32,
+	sender:                        string,
 	path, iface, member, contents: string,
 	body:                          Bus_Reader,
 }
@@ -49,7 +50,11 @@ Bus_Message :: struct {
 // --- Connection -----------------------------------------------
 
 open_bus :: proc(b: ^Bus) -> bool {
-	list := os.get_env("DBUS_SESSION_BUS_ADDRESS", context.temp_allocator)
+	return open_bus_at(b, os.get_env("DBUS_SESSION_BUS_ADDRESS", context.temp_allocator))
+}
+
+open_bus_at :: proc(b: ^Bus, addresses: string) -> bool {
+	list := addresses
 	named := list != ""
 	for address in strings.split_iterator(&list, ";") {
 		kind, _, keys := strings.partition(address, ":")
@@ -183,7 +188,7 @@ next_message :: proc(b: ^Bus) -> (m: Bus_Message, size: int, ok: bool) {
 	m.kind = Bus_Kind(bus_byte(&r))
 	r.at += 2
 	length := int(bus_u32(&r))
-	r.at += 4
+	m.serial = bus_u32(&r)
 	fields := int(bus_u32(&r))
 	head := (16 + fields + 7) &~ 7
 	// Each message names its byte order. Everyone in the session is on this computer.
@@ -203,6 +208,7 @@ next_message :: proc(b: ^Bus) -> (m: Bus_Message, size: int, ok: bool) {
 			case 1: m.path = value
 			case 2: m.iface = value
 			case 3: m.member = value
+			case 7: m.sender = value
 			}
 		case "g":
 			value := bus_signature(&r)
@@ -239,15 +245,28 @@ Bus_Writer :: struct {
 }
 
 // Write the arguments that `contents` names, then end_call.
-bus_call :: proc(b: ^Bus, dest, path, iface, member: string, contents := "", answer := true) -> (w: Bus_Writer) {
+bus_call :: proc(
+	b: ^Bus, dest, path, iface, member: string,
+	contents := "", answer := true, kind := Bus_Kind.Call,
+	reply: u32 = 0, problem := "",
+) -> (w: Bus_Writer) {
 	w = {bus = b, start = len(b.out)}
 	b.serial += 1
 	NO_ANSWER :: 1
-	append(&b.out, 'l', u8(Bus_Kind.Call), answer ? 0 : NO_ANSWER, 1)
+	append(&b.out, 'l', u8(kind), answer ? 0 : NO_ANSWER, 1)
 	put_u32(&w, 0) // The body's length, once it's known
 	put_u32(&w, b.serial)
 	put_u32(&w, 0) // The fields' length
-	for field in ([?]struct {code: u8, kind, value: string}{{1, "o", path}, {2, "s", iface}, {3, "s", member}, {6, "s", dest}}) {
+	if reply != 0 {
+		append(&b.out, 5)
+		put_signature(&w, "u")
+		put_u32(&w, reply)
+	}
+	for field in ([?]struct {code: u8, kind, value: string}{
+		{1, "o", path}, {2, "s", iface}, {3, "s", member},
+		{4, "s", problem}, {6, "s", dest},
+	}) {
+		if field.value == "" do continue
 		put_align(&w, 8)
 		append(&b.out, field.code)
 		put_signature(&w, field.kind)

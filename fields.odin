@@ -32,9 +32,20 @@ entry_hit :: proc(
 	text: string,
 	dx: f32,
 	mask := false,
+	width := f32(0),
+	pan := f32(-1),
 ) -> int {
+	if !mask {
+		if s := script_of(font, text); s != nil {
+			line := shape_line(s, font, text)
+			return nearest_stop(stops(&line, len(text)), dx-script_origin(&line, width, pan))
+		}
+	}
 	x: f32
+	prev: rune
 	for ch, i in text {
+		if !mask do x += pair_adjustment(font, prev, ch)
+		prev = ch
 		w := entry_letter(ctx, font, ch, mask).advance
 		if dx < x + w / 2 do return i
 		x += w
@@ -52,8 +63,11 @@ entry_start :: proc(
 ) -> int {
 	at := len(s)
 	left := width
+	next: rune
 	for at > 0 {
 		ch, n := utf8.decode_last_rune(s[:at])
+		if !mask do left -= pair_adjustment(font, ch, next)
+		next = ch
 		left -= entry_letter(ctx, font, ch, mask).advance
 		if left < 0 do break
 		at -= n
@@ -77,6 +91,12 @@ entry_line :: proc(
 	clipped: bool,
 ) {
 	if r.w <= 0 do return text != ""
+	if !mask {
+		if s := script_of(font, text); s != nil {
+			return script_entry(ctx, s, font, text, r, c, offset, active, caret, false)
+		}
+	}
+	if caret do c.visual, c.rtl = {}, false
 	p := &ctx.theme.palette
 	x := r.x
 	y :=
@@ -91,8 +111,11 @@ entry_line :: proc(
 	col := gpu.pack_hex(p[.Text])
 	end := offset + len(text)
 	next := 0
+	prev: rune
 	for ch, i in text {
 		index := offset + i
+		if !mask do x += pair_adjustment(font, prev, ch)
+		prev = ch
 		if caret && index == c.at do cursor = x
 		g := entry_letter(ctx, font, ch, mask)
 		if x + g.advance > r.x + r.w {
@@ -141,6 +164,11 @@ entry :: proc(
 ) {
 	a := r
 	a.w -= reserve
+	if ctx.reader != nil {
+		role := kind == .Password ? headless.Role.Password : headless.Role.Field
+		title := hint != "" ? hint : kind == .Password ? "Password" : "Text"
+		headless.describe(ctx, role, title, value = value, caret = c.at, mark = c.mark, focused = focus && enabled)
+	}
 	state = headless.pressable(
 		ctx,
 		a.x,
@@ -206,9 +234,35 @@ entry_content :: proc(
 	if r.w <= 0 do return value != ""
 	mask := kind == .Password
 	headless.sync_caret(c, value)
+	if !focus && !mask && value != "" {
+		c.first, c.view_width, c.view_end = 0, 0, -1
+		c.dragging, c.visual, c.rtl = false, {}, false
+		ink := ctx.theme.palette[.Text]
+		if font == nil do return label(ctx, r, value, ink)
+		y := r.y + r.h/2 + 5
+		if s := script_of(font, value); s != nil {
+			_, clipped := script_line(ctx, s, font, r.x, y, value, ink, 0, r.w, .Left, false, leading = true)
+			return clipped
+		}
+		_, clipped := push_line(ctx, font, r.x, y, value, ink, max_w = r.w)
+		return clipped
+	}
+	if !mask {
+		if s := script_of(font, value); s != nil {
+			when ODIN_OS == .Linux {
+				if focus && kind != .Read_Only do ctx.text_target, ctx.text_password = uintptr(c), false
+			}
+			return script_entry(
+				ctx, s, font, value, r, c, 0, focus, focus && kind != .Read_Only, true,
+			)
+		}
+	}
+	c.visual, c.rtl = {}, false
 	end := focus ? c.at : len(value)
 	first := c.first
-	if c.view_width != r.w || c.view_end != end {
+	if c.view_end == -1 && ctx.input.mouse_pressed {
+		first = 0
+	} else if c.view_width != r.w || c.view_end != end {
 		first = entry_start(
 			ctx,
 			font,
@@ -310,7 +364,7 @@ field_buffer :: proc(
 			if result.cancelled || result.submitted do focused^ = false
 		}
 	}
-	entry(
+	state, _ := entry(
 		ctx,
 		r,
 		string(buf[:used^]),
@@ -321,6 +375,10 @@ field_buffer :: proc(
 		kind,
 		id = id,
 	)
+	if state.pressed {
+		focused^ = true
+		if id != 0 do ctx.focus = id
+	}
 	return
 }
 
@@ -339,10 +397,14 @@ search :: proc(
 	changed: bool,
 ) {
 	p := &ctx.theme.palette
+	if ctx.reader != nil do headless.describe(ctx, .Search, hint != "" ? hint : "Search")
 	state = headless.pressable(ctx, r.x, r.y, r.w, r.h)
 	if ctx.input.mouse_pressed || state.pressed do focus^ = state.pressed
 	if keys do changed = headless.search_keys(ctx.input, buf, used, focus, c).changed
 	state.focused = focus^
+	if ctx.reader != nil {
+		headless.read_edit(ctx, string(buf[:used^]), c.at, c.mark, focus^)
+	}
 	headless.direction_field(
 		ctx,
 		string(buf[:used^]),
@@ -430,7 +492,7 @@ selectable_text :: proc(
 	headless.sync_caret(c, text)
 	d := headless.drag(ctx, r, &c.dragging)
 	if d.active {
-		if d.started do headless.set_caret(c, entry_hit(ctx, font, text, ctx.input.press_x - r.x))
+		if d.started do headless.set_caret(c, entry_hit(ctx, font, text, ctx.input.press_x - r.x, width = r.w))
 		headless.set_caret(
 			c,
 			entry_hit(
@@ -438,6 +500,7 @@ selectable_text :: proc(
 				font,
 				text,
 				clamp(d.x - r.x, 0, r.w),
+				width = r.w,
 			),
 			true,
 		)

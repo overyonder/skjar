@@ -18,6 +18,10 @@ import "headless"
 import "platform"
 
 comma :: proc(value: int) -> string {
+	if value >= 0 && value < 10 {
+		single := "0123456789"
+		return single[value:value+1]
+	}
 	storage: [24]u8
 	digits := strconv.write_int(storage[:], i64(value), 10)
 	if len(digits) <= 3 do return strings.clone(digits, context.temp_allocator)
@@ -236,6 +240,10 @@ begin_frame :: proc(
 		win.appearance.scheme == .Light,
 		r,
 	)
+	ctx.reader = win.reader
+	if ctx.reader != nil {
+		headless.reader_frame(ctx.reader, string(win.caption), ctx.width, ctx.height, ctx.zoom.scale)
+	}
 }
 
 // A zero context lazily owns the default face. To share a baked face,
@@ -299,6 +307,11 @@ end_frame :: proc(
 	clips: []headless.Rect,
 ) {
 	if renderer.win != nil {
+		if ctx.reader != nil {
+			headless.publish_reader(ctx.reader)
+			ctx.reader = nil
+			platform.publish_access(renderer.win)
+		}
 		platform.set_cursor(renderer.win, ctx.cursor)
 		publish_bar(ctx, renderer.win)
 		when ODIN_OS == .Linux do platform.text_input(renderer.win, ctx.text_target, ctx.text_password)
@@ -340,7 +353,7 @@ push_rect :: proc(
 		return
 	}
 	next_quad(ctx)^ = {
-		rect = {x, y, w, h},
+		rect = window_rect(ctx, x, y, w, h),
 		color = gpu.pack_hex(color_hex, alpha),
 		border_color = gpu.pack_hex(border_hex, alpha),
 		corner_radius = radius,
@@ -361,7 +374,7 @@ push_outline :: proc(
 		return
 	}
 	next_quad(ctx)^ = {
-		rect = {x, y, w, h},
+		rect = window_rect(ctx, x, y, w, h),
 		color = gpu.pack_hex(border_hex, 0),
 		border_color = gpu.pack_hex(border_hex, alpha),
 		corner_radius = radius,
@@ -404,7 +417,7 @@ begin_rotation :: proc(
 	}
 	s, c := math.sincos(degrees * (math.PI / 180))
 	r.first = len(ctx.quads)
-	r.pivot = {x, y}
+	r.pivot = ctx.origin + [2]f32{x, y}
 	r.axis = {c, s}
 	return
 }
@@ -501,6 +514,11 @@ begin_cache :: proc(
 	r: headless.Rect,
 ) -> bool {
 	assert(!c.recording)
+	// Drawing a retained texture would omit the labels inside it.
+	if ctx.reader != nil do return true
+	r := r
+	r.x += ctx.origin.x
+	r.y += ctx.origin.y
 	clip := headless.current_clip_idx(&ctx.frame)
 	clip_rect := int(clip) < len(ctx.clips) ? ctx.clips[clip] : headless.Rect{}
 	if c.valid &&
@@ -595,8 +613,8 @@ stroke :: proc(
 	w := length + width
 	next_quad(ctx)^ = {
 		rect = {
-			(x + end_x - w) * 0.5,
-			(y + end_y - width) * 0.5,
+			(x + end_x - w) * 0.5 + ctx.origin.x,
+			(y + end_y - width) * 0.5 + ctx.origin.y,
 			w,
 			width,
 		},
@@ -627,6 +645,11 @@ push_text :: proc(
 	}
 
 	cw := font.cell_w
+	if ctx.reader != nil {
+		width := measure_text(font, text)
+		if max_w > 0 do width = min(width, max_w)
+		headless.read_line(ctx, {x, y, width, font.cell_h}, text)
+	}
 	fit := max(int)
 	if max_w > 0 {
 		fit = int(max_w / cw)
@@ -713,7 +736,8 @@ push_glyph :: #force_inline proc(
 	k := ctx.glyph_scale
 	V :: #simd[2]f32
 	p :=
-		V{pen_x, base_y} * transmute(V)ctx.density +
+		(V{pen_x, base_y} + transmute(V)ctx.origin) *
+		transmute(V)ctx.density +
 		V{g.off_x, g.off_y} * k
 	// Bias by the f32 just below 0.5. At a tie the sum rounds to
 	// the next integer, but the value just below a tie stays below.

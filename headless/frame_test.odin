@@ -4,6 +4,37 @@ package headless
 import "core:math"
 import "core:testing"
 
+// Partition the same shortcut and text commits at every possible
+// frame boundary. The field and selection must always end up alike.
+@(test)
+search_bursts :: proc(t: ^testing.T) {
+	for mod in ([2]Key{.Ctrl, .Command}) {
+		for cuts in 0..<1<<6 {
+			input: Input
+			c: Caret
+			focus: bool
+			buf: [64]u8
+			used := copy(buf[:], "previous")
+			for i in 0..<7 {
+				switch i {
+				case 0: commit_text(&input, "earlier")
+				case 1: key_event(&input, mod, true)
+				case 2: key_event(&input, .F, true)
+				case 3: key_event(&input, .F, false)
+				case 4: key_event(&input, mod, false)
+				case 5: commit_text(&input, "café")
+				case 6: commit_text(&input, " 東京")
+				}
+				if i == 6 || cuts & (1<<uint(i)) != 0 {
+					search_keys(&input, buf[:], &used, &focus, &c)
+					reset_input(&input)
+				}
+			}
+			if !testing.expect(t, focus && c.at == used && c.mark == used && string(buf[:used]) == "café 東京") do return
+		}
+	}
+}
+
 // Round-trip the thumb through surface input and integer
 // layout. At the end of a long list even a single pixel lost
 // in a float conversion can select the previous row.

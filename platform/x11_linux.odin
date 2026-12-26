@@ -284,7 +284,7 @@ x11_configure :: proc(win: ^Window, w, h: i32) {
 	)
 	if changed do resized(win)
 	outputs := win.native.scaling.outputs[:]
-	if len(outputs) <= 1 {
+	if len(outputs) <= 1 && win.reader == nil {
 		if len(outputs) == 1 do outputs[0].inside = true
 		return
 	}
@@ -295,6 +295,7 @@ x11_configure :: proc(win: ^Window, w, h: i32) {
 	if !ok do return
 	r.at += 4
 	left, top := i32(i16(x11_u16(&r))), i32(i16(x11_u16(&r)))
+	win.appearance.access.position = {left, top}
 	area: i64
 	for &o in outputs {
 		dx := min(left + w, o.x + o.width) - max(left, o.x)

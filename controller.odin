@@ -199,6 +199,7 @@ finish_controller :: proc(f: ^Frame) {
 }
 
 focus_ring :: proc(f: ^Frame, r: Rect) {
+	if f.reader != nil do headless.read_focus(f, r)
 	for tag, i in ([2]Tag{.Canvas, .Accent}) {
 		inset := f32(i * 2) - 1
 		x, y := r.x + inset, r.y + inset

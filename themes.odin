@@ -106,6 +106,7 @@ theme_card :: proc(
 	style := current_choice(t)
 	name :=
 		style.custom ? "Custom" : scheme_name(style.preset, t.light)
+	if ctx.reader != nil do headless.describe(ctx, .Button, name)
 	state := card(ctx, r, radius = 8)
 	p := &t.palette
 	label(
@@ -251,6 +252,7 @@ theme_picker :: proc(
 		}
 		on :=
 			n == -2 ? style.custom : !style.custom && style.preset == key
+		if ctx.reader != nil do headless.describe(ctx, .Radio, name, on)
 		over, hit := headless.action_rect(
 			ctx,
 			item.x,
@@ -348,6 +350,7 @@ theme_tags :: proc(
 		item := row_rect(&v, i)
 		tag := Tag(i)
 		on := e.tag == tag
+		if ctx.reader != nil do headless.describe(ctx, .Radio, TAG_NAMES[tag], on)
 		over, hit := headless.action_rect(
 			ctx,
 			item.x,

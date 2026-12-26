@@ -6,6 +6,7 @@ import "core:sys/linux"
 // The display poll wakes for a change, even when idle.
 Appearance :: struct {
 	bus:          Bus,
+	access:       Access_Bus,
 	fd:           linux.Poll_Fd,
 	read, legacy: u32, // The calls that ask for the scheme
 	chooser:      ^File_Chooser, // The first of those that are open
@@ -60,9 +61,13 @@ read_scheme :: proc(win: ^Window, r: ^Bus_Reader) {
 
 watch_appearance :: proc(win: ^Window) {
 	a := &win.appearance
-	if !open_bus(&a.bus) do return
+	if !open_bus(&a.bus) {
+		watch_access(win)
+		return
+	}
 	bus_match(&a.bus, "AddMatch", PORTAL_PATH, PORTAL_SETTINGS, "SettingChanged")
 	a.read = ask_scheme(&a.bus, "ReadOne")
+	watch_access(win)
 	process_appearance(win)
 }
 
@@ -80,6 +85,7 @@ process_appearance :: proc(win: ^Window) {
 @(private = "file")
 appearance_message :: proc(win: ^Window, m: ^Bus_Message) {
 	a := &win.appearance
+	if access_status(win, m) do return
 	#partial switch m.kind {
 	case .Signal:
 		if m.iface == IBUS_CONTEXT {
@@ -104,5 +110,6 @@ appearance_message :: proc(win: ^Window, m: ^Bus_Message) {
 }
 
 stop_appearance :: proc(win: ^Window) {
+	end_access(win)
 	close_bus(&win.appearance.bus)
 }

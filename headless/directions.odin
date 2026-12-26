@@ -22,7 +22,7 @@ Directions :: struct {
 	scroll:       [2]f32,
 	// Narrow a screen to the pane which owns its controls.
 	region:       Rect,
-	skip, prefer: bool,
+	skip, prefer, reverse: bool,
 	preferred:    int,
 	// The focused editor supplies a borrowed value for an
 	// on-screen keyboard. Valid only during this frame.
@@ -72,6 +72,7 @@ direction_field :: proc(
 	kind: Entry = .Text,
 ) {
 	d := ctx.directions
+	if d == nil do d = ctx.traversal
 	if d == nil || (!active && !pressed) || kind == .Read_Only do return
 	if pressed || !d.field.pressed {
 		d.field = {
@@ -118,11 +119,35 @@ same_control :: proc(a, b: Focus) -> bool {
 @(private)
 add_control :: proc(ctx: ^Frame, rect: Rect, id: u64) -> bool {
 	d := ctx.directions
+	if d == nil do d = ctx.traversal
 	if d.skip do return false
-	r := intersect_rect(rect, ctx.clips[current_clip_idx(ctx)])
+	clip := ctx.clips[current_clip_idx(ctx)]
+	r := intersect_rect(rect, clip)
 	if d.region.w > 0 do r = intersect_rect(r, d.region)
-	if r.w < 2 || r.h < 2 do return false
+	visible := r.w >= 2 && r.h >= 2
 	x, y := r.x + r.w / 2, r.y + r.h / 2
+	if !visible {
+		// A form may have buttons below the fold. A Tab can
+		// reveal one through the scroll pane that clipped it.
+		// Controls in other clips or on hidden pages stay out.
+		if ctx.traversal == nil || rect.w < 2 || rect.h < 2 do return false
+		matched := false
+		#reverse for s in ctx.surfaces {
+			if s.axis == 1 && r.w >= 2 && clip.y == s.rect.y && clip.h == s.rect.h {
+				if rect.y+f32(s.offset) < clip.y || rect.y+f32(s.offset) >= clip.y+clip.h+f32(s.limit) do continue
+				y = clamp(rect.y, clip.y, clip.y+clip.h-1)
+			} else if s.axis == 0 && r.h >= 2 && clip.x == s.rect.x && clip.w == s.rect.w {
+				if rect.x+f32(s.offset) < clip.x || rect.x+f32(s.offset) >= clip.x+clip.w+f32(s.limit) do continue
+				x = clamp(rect.x, clip.x, clip.x+clip.w-1)
+			} else do continue
+			if contains(s.rect, x, y) {
+				matched = true
+				break
+			}
+		}
+		if !matched do return false
+		r = {}
+	}
 	next := Focus {
 		rect   = rect,
 		id     = id,
@@ -141,7 +166,7 @@ add_control :: proc(ctx: ^Frame, rect: Rect, id: u64) -> bool {
 		d.preferred, d.prefer = len(ctx.candidates), false
 	}
 	append(&ctx.candidates, Candidate{next, r})
-	if !d.accept || !same_control(d.focus^, next) do return false
+	if !visible || !d.accept || !same_control(d.focus^, next) do return false
 	d.accept = false
 	return true
 }
@@ -154,6 +179,7 @@ direction_adjust :: proc(
 	axis: Axis,
 ) -> int {
 	d := ctx.directions
+	if d == nil do d = ctx.traversal
 	if d == nil || d.skip do return 0
 	i := len(ctx.candidates)
 	add_control(ctx, r, 0)
@@ -177,6 +203,7 @@ direction_scroll :: proc(
 	axis: Axis,
 ) {
 	d := ctx.directions
+	if d == nil do d = ctx.traversal
 	if d == nil do return
 	area := intersect_rect(r, ctx.clips[current_clip_idx(ctx)])
 	if d.region.w > 0 do area = intersect_rect(area, d.region)
@@ -240,8 +267,13 @@ neighbour :: proc(
 // navigation gesture can select a different control.
 end_directions :: proc(ctx: ^Frame) -> (ring: Rect) {
 	d := ctx.directions
-	ctx.directions = nil
+	if d == nil do d = ctx.traversal
+	ctx.directions, ctx.traversal = nil, nil
 	f := d.focus
+	if ctx.reader != nil && ctx.reader.request.action == .Focus {
+		if d.preferred < 0 do return {}
+		f^ = {}
+	}
 	items := ctx.candidates[:]
 	at := -1
 	for item, i in items {
@@ -282,6 +314,7 @@ end_directions :: proc(ctx: ^Frame) -> (ring: Rect) {
 	   (!hidden || d.move != .None) &&
 	   len(items) != 0 {
 		at = max(0, d.preferred)
+		if d.move == .Tab && d.reverse do at = len(items)-1
 		if old.w > 0 {
 			best := f32(1e30)
 			for item, i in items {
@@ -291,7 +324,7 @@ end_directions :: proc(ctx: ^Frame) -> (ring: Rect) {
 			}
 		}
 	} else if at >= 0 && d.move == .Tab {
-		at = (at + 1) % len(items)
+		at = (at + (d.reverse ? len(items)-1 : 1)) % len(items)
 	} else if at >= 0 && d.move != .None {
 		from := items[at].focus.rect
 		best := f32(1e30)
@@ -365,4 +398,49 @@ end_directions :: proc(ctx: ^Frame) -> (ring: Rect) {
 		ctx.animating |= f.reveal[i] != 0
 	}
 	return
+}
+
+// Opt in on pages whose immediate controls do not have IDs.
+// Share the gamepad's visible rectangles and scroll positions,
+// while keeping its layout and shortcuts independent.
+begin_traversal :: proc(ctx: ^Frame, d: ^Directions, focus: ^Focus) -> bool {
+	input := ctx.input
+	if ctx.tab_count != 0 || input.mouse_pressed || input.context_pressed ||
+	   input.scroll_x != 0 || input.scroll_y != 0 {
+		focus^ = {}
+		return false
+	}
+	active := focus.rect.w > 0 || ctx.reader != nil && ctx.reader.request.action == .Focus
+	for &key, i in input_keys(input) {
+		event := stroke(input, i)
+		modifiers := event.modifiers
+		if .Ctrl in modifiers || .Alt in modifiers || .Command in modifiers {
+			continue
+		}
+		#partial switch key {
+		case .Tab:
+			d.move, d.reverse = .Tab, .Shift in modifiers
+			active = true
+		case .Enter, .Space:
+			if !active || event.repeat do continue
+			d.accept = true
+		case .Left, .Right:
+			if !active || !focus.adjustable {
+				focus^ = {}
+				return false
+			}
+			d.move = key
+		case .Escape, .Up, .Down, .Home, .End, .Page_Up, .Page_Down:
+			focus^ = {}
+			return false
+		case: continue
+		}
+		input.consumed += {key}
+		key = .None
+	}
+	if !active do return false
+	d.focus = focus
+	begin_directions(ctx, d)
+	ctx.traversal, ctx.directions = d, nil
+	return true
 }

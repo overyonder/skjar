@@ -12,6 +12,7 @@ stepper :: proc(
 	font: ^Font = nil,
 	previous := true,
 	next := true,
+	zoom := false,
 ) -> (
 	step: int,
 	reset: bool,
@@ -20,12 +21,14 @@ stepper :: proc(
 	p := &ctx.theme.palette
 	panel(ctx, r, .Chip, radius = 6, border = 1)
 	w := min(r.h + 1, r.w / 3)
+	if ctx.reader != nil do headless.describe(ctx, .Button, zoom ? "Zoom out" : "Decrease", value = value)
 	left := icon_button(
 		ctx,
 		{r.x + 1, r.y + 1, w, r.h - 2},
 		.Minus,
 		enabled = previous,
 	)
+	if ctx.reader != nil do headless.describe(ctx, .Button, zoom ? "Zoom in" : "Increase", value = value)
 	right := icon_button(
 		ctx,
 		{r.x + r.w - w - 1, r.y + 1, w, r.h - 2},
@@ -33,6 +36,7 @@ stepper :: proc(
 		enabled = next,
 	)
 	mid := headless.inset(r, w + 1, 1)
+	if ctx.reader != nil do headless.describe(ctx, .Button, zoom ? "Reset zoom" : "Reset", value = value)
 	over, hit := headless.action_rect(
 		ctx,
 		mid.x,
@@ -130,6 +134,7 @@ select_button :: proc(
 	on := false,
 	reserve: f32 = 0,
 ) -> headless.Interaction {
+	if ctx.reader != nil do headless.describe(ctx, .Button, text, on)
 	state := headless.pressable(ctx, r.x, r.y, r.w, r.h, id)
 	p := &ctx.theme.palette
 	over := state.hovered || state.focused
@@ -259,6 +264,7 @@ accordion :: proc(
 	opened: ^int,
 	font: ^Font = nil,
 ) -> bool {
+	if ctx.reader != nil do headless.describe(ctx, .Button, title, opened^ == index)
 	body, state := section(ctx, r, opened^ == index)
 	label(ctx, body, title, ctx.theme.palette[.Accent], font)
 	if state.pressed do opened^ = opened^ == index ? -1 : index

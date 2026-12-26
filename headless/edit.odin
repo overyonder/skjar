@@ -8,9 +8,12 @@ import "core:unicode/utf8"
 // the view rather than in the value used for filtering or saving.
 Caret :: struct {
 	at, mark, first: int,
-	ready, dragging: bool,
 	view_end:        int,
-	view_width:      f32,
+	view_width, pan: f32,
+	// Visual neighbours at the last painted byte position.
+	// An all-zero value uses the ordinary logical order.
+	visual:          [3]i32,
+	ready, dragging, rtl: bool,
 }
 
 Entry :: enum {
@@ -31,6 +34,24 @@ pressed :: proc(input: ^Input, key: Key) -> bool {
 	if key in input.consumed do return false
 	for k, i in input_keys(input) do if k == key && !stroke(input, i).repeat do return true
 	return false
+}
+
+// Modifiers belong to the keystroke. A slow frame can receive the
+// entire chord, including the release of Control or Command.
+@(private)
+shortcut_at :: proc(input: ^Input, key: Key) -> int {
+	if key in input.consumed do return -1
+	for k, i in input_keys(input) {
+		if k != key do continue
+		s := stroke(input, i)
+		if s.repeat || .Alt in s.modifiers do continue
+		if .Ctrl in s.modifiers || .Command in s.modifiers do return i
+	}
+	return -1
+}
+
+shortcut :: proc(input: ^Input, key: Key) -> bool {
+	return shortcut_at(input, key) >= 0
 }
 
 set_caret :: proc(c: ^Caret, at: int, selecting := false) {
@@ -387,10 +408,17 @@ edit_range :: proc(
 				for at < len(s) && s[at] != '\n' do at += 1
 			} else do at = len(s)
 		case .Left, .Right:
-			forward := key == .Right
-			if !shift && a != b do at = forward ? b : a
-			else if ctrl do at = word(s, at, forward)
-			else do at = forward ? right(s, at) : left(s, at)
+			forward := (key == .Right) != c.rtl
+			if !shift && a != b {
+				at = forward ? b : a
+			} else if ctrl {
+				at = word(s, at, forward)
+			} else if c.visual[1] == i32(at)+1 &&
+			          boundary(s, int(c.visual[key == .Left ? 0 : 2])) {
+				at = int(c.visual[key == .Left ? 0 : 2])
+			} else {
+				at = forward ? right(s, at) : left(s, at)
+			}
 		case .Delete, .Backspace:
 			if read_only do continue
 			if a == b {
@@ -421,15 +449,21 @@ search_keys :: proc(
 ) -> (
 	result: Edit,
 ) {
-	if !focus^ && input_text(input) == "/" ||
-	   input.ctrl_down && pressed(input, .F) {
+	if at := shortcut_at(input, .F); at >= 0 {
+		focus^ = true
+		set_caret(c, used^)
+		c.mark = 0
+		input.consumed += {.F}
+		// The first letters of the search can arrive in the same frame.
+		result = edit_range(input, buf, used, c, .Text, nil, at+1, len(input_keys(input)))
+	} else if !focus^ && input_text(input) == "/" {
 		focus^, result.handled = true, true
 		set_caret(c, used^)
-		if input.ctrl_down do c.mark = 0
 		return
+	} else {
+		if !focus^ do return
+		result = edit_input(input, buf, used, c)
 	}
-	if !focus^ do return
-	result = edit_input(input, buf, used, c)
 	if result.submitted || result.cancelled do focus^ = false
 	if result.cancelled {
 		result.changed = used^ != 0

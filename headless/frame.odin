@@ -36,6 +36,7 @@ Frame :: struct {
 	animating, reduced_motion: bool,
 	cursor:                    Cursor,
 	width, height:             f32,
+	origin:                    [2]f32, // Window location of (0, 0)
 	zoom:                      Zoom,
 	input:                     ^Input,
 	logical_input:             Input,
@@ -44,7 +45,8 @@ Frame :: struct {
 	// can retain its clip index until the next frame.
 	clips:                     [dynamic]Rect,
 	clip_stack:                [dynamic]u32,
-	directions:                ^Directions,
+	directions, traversal:     ^Directions,
+	reader:                    ^Reader,
 	candidates:                [dynamic]Candidate,
 	surfaces:                  [dynamic]Surface,
 
@@ -80,6 +82,7 @@ begin_frame :: proc(
 	factor := ctx.zoom.scale
 	ctx.width = width / factor
 	ctx.height = height / factor
+	ctx.origin = {}
 	ctx.input = input
 	if input == nil {
 		ctx.logical_input = {}
@@ -198,7 +201,11 @@ over_rect :: proc(
 	c := ctx.clips[current_clip_idx(ctx)]
 	l, t := max(c.x, x), max(c.y, y)
 	r, b := min(c.x + c.w, x + w), min(c.y + c.h, y + h)
-	if control && t < ctx.bar && l < r && t < b do append(&ctx.bar_controls, Rect{l, t, r - l, b - t})
+	if control && t < ctx.bar && l < r && t < b {
+		append(&ctx.bar_controls, Rect{
+			l + ctx.origin.x, t + ctx.origin.y, r-l, b-t,
+		})
+	}
 	hovered =
 		inp.mouse_inside &&
 		inp.mouse_x >= l &&
@@ -278,17 +285,20 @@ pressable :: proc(
 	state: Interaction,
 ) {
 	state.hovered, state.pressed = over_rect(ctx, x, y, w, h, true)
+	if ctx.reader != nil do reader_control(ctx, {x, y, w, h}, id, enabled, &state)
 	if !enabled {
 		state.pressed = false
 		return
 	}
-	if ctx.directions != nil {
+	if ctx.directions != nil || ctx.traversal != nil {
+		if state.focused && ctx.traversal != nil do ctx.traversal.prefer = true
 		state.pressed |= add_control(ctx, {x, y, w, h}, id)
 	}
 	if id != 0 && visible_rect(ctx, x, y, w, h) {
 		append(&ctx.tab_order, id)
-		if state.pressed do ctx.focus = id
+		if state.pressed || state.focused do ctx.focus = id
 		state.focused = ctx.focus == id
+		if state.focused && ctx.reader != nil do ctx.reader.build.focus = ctx.reader.last
 		if ctx.activated == id {
 			ctx.input.consumed += {ctx.activation_key}
 			state.pressed = true
