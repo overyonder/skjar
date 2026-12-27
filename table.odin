@@ -112,6 +112,8 @@ table :: proc(
 							true,
 							&editor.caret,
 							font = font,
+							limit = len(editor.draft),
+							buffer = raw_data(editor.draft),
 						)
 						continue
 					}

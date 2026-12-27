@@ -197,25 +197,16 @@ slider_rect :: proc(
 	dragging := f.dragging == key
 	before := v^
 	if f.reader != nil do headless.describe(f, .Slider, title)
-	changed, over := slider_at(
+	_, over := slider_at(
 		f,
 		bar,
 		v,
 		&dragging,
 		step = step,
+		id = key,
 	)
 	if dragging do f.dragging = key
 	else if f.dragging == key do f.dragging = 0
-	if changed do f.focus = key
-	if headless.visible_rect(f, r.x, r.y, r.w, r.h) {
-		append(&f.tab_order, key)
-		if f.focus == key && f.directions == nil {
-			for k in headless.input_keys(f.input) {
-				if k == .Left do v^ = max(0, v^ - step)
-				if k == .Right do v^ = min(1, v^ + step)
-			}
-		}
-	}
 	ink := over || f.focus == key ? Tag.Accent : Tag.Text
 	label(f, label_area, title, f.theme.palette[ink])
 	f.animating |= before != v^

@@ -31,6 +31,7 @@ Phrase :: struct {start, end: i32}
 Scene :: struct {
 	items: [dynamic]Accessible,
 	words: [dynamic]u8,
+	editors: [dynamic]Reader_Editor,
 	focus: int,
 	scale: f32,
 	// The application identifies the active page, dialog and
@@ -39,13 +40,32 @@ Scene :: struct {
 	layer: u8,
 }
 
-Read_Action :: enum u8 {None, Focus, Press, Set}
+Read_Action :: enum u8 {None, Focus, Press, Set, Replace}
+
+// Only editors need this information. Keep it off every
+// other item in a long table. Addresses identify controls
+// across the focus handoff and are never dereferenced.
+Reader_Editor :: struct {
+	index:  int,
+	owner:  uintptr,
+	buffer: uintptr,
+	limit:  int,
+	kind:   Entry,
+	hex:    bool,
+}
+
+Replacement :: struct {
+	reader: ^Reader,
+	target: Reader_Editor,
+	text:   [dynamic]u8,
+}
 
 Request :: struct {
 	serial: u64,
 	index:  int,
 	action: Read_Action,
 	value:  f32,
+	edit:   Replacement,
 }
 
 @(private)
@@ -65,6 +85,7 @@ Reader :: struct {
 	// Only the draw thread writes these fields.
 	build:   Scene,
 	request: Request,
+	edit:    Replacement,
 	next:    Description,
 	last:    int,
 	serial:  u64,
@@ -76,7 +97,11 @@ new_reader :: proc() -> ^Reader {
 	for scene in ([2]^Scene{&r.build, &r.public}) {
 		scene.items.allocator = allocator
 		scene.words.allocator = allocator
+		scene.editors.allocator = allocator
 	}
+	r.pending.edit.text.allocator = allocator
+	r.request.edit.text.allocator = allocator
+	r.edit.text.allocator = allocator
 	return r
 }
 
@@ -84,8 +109,13 @@ destroy_reader :: proc(r: ^Reader) {
 	if r == nil do return
 	delete(r.public.items)
 	delete(r.public.words)
+	delete(r.public.editors)
 	delete(r.build.items)
 	delete(r.build.words)
+	delete(r.build.editors)
+	delete(r.pending.edit.text)
+	delete(r.request.edit.text)
+	delete(r.edit.text)
 	free(r, runtime.heap_allocator())
 }
 
@@ -102,20 +132,32 @@ remember :: proc(s: ^Scene, text: string) -> Phrase {
 
 reader_frame :: proc(
 	r: ^Reader, title: string, width, height, scale: f32,
+	input: ^Input = nil,
 ) {
+	// Editors can dispatch keys before drawing. First focus
+	// the matching control, then offer its replacement to
+	// that editor for one input batch. Reuse all three buffers.
+	r.edit, r.request.edit = r.request.edit, r.edit
+	if input != nil {
+		input.replacement = nil
+		if r.edit.reader != nil do input.replacement = &r.edit
+	}
 	sync.mutex_lock(&r.guard)
-	r.request, r.pending = r.pending, {}
+	r.request, r.pending = r.pending, Request{
+		edit = {text = r.request.edit.text},
+	}
 	sync.mutex_unlock(&r.guard)
 	// A request may have arrived after reader_frame, just before
 	// the previous frame replaced the scene it was made against.
 	if q := r.request; q.action != .None &&
 	   (q.index >= len(r.public.items) || r.public.items[q.index].serial != q.serial) {
-		r.request = {}
+		r.request = {edit = {text = q.edit.text}}
 	}
 	r.last, r.next = 0, {}
 	s := &r.build
 	clear(&s.items)
 	clear(&s.words)
+	clear(&s.editors)
 	s.focus, s.scale, s.scope, s.layer = 0, scale, {}, 0
 	name := remember(s, title)
 	bounds := Rect{0, 0, width, height}
@@ -162,8 +204,49 @@ request :: proc(r: ^Reader, index: int, serial: u64, action: Read_Action, value 
 	n := r.public.items[index]
 	if n.serial != serial || !readable_action(n) do return false
 	if action == .Set && n.role != .Slider do return false
-	r.pending = {serial, index, action, value}
+	if r.pending.action == .Replace do return false
+	if action == .Replace {
+		e := editor(&r.public, index)
+		if e == nil || !valid_replacement(e^, string(r.pending.edit.text[:])) do return false
+	}
+	r.pending = {
+		serial = serial, index = index, action = action,
+		value = value, edit = {text = r.pending.edit.text},
+	}
 	return true
+}
+
+editor :: proc(s: ^Scene, index: int) -> ^Reader_Editor {
+	for e, i in s.editors do if e.index == index do return &s.editors[i]
+	return nil
+}
+
+// Call immediately after the hit test. A recycled slot,
+// hidden control or password must never accept a change.
+read_editor :: proc(
+	ctx: ^Frame, owner, buffer: rawptr, kind: Entry,
+	limit: int, hex := false,
+) {
+	r := ctx.reader
+	if r == nil || r.last == 0 || owner == nil || buffer == nil do return
+	if kind == .Password || kind == .Read_Only || limit <= 0 {
+		return
+	}
+	s, i := &r.build, r.last
+	n := s.items[i]
+	if n.disabled || n.role != .Field && n.role != .Search {
+		return
+	}
+	e := Reader_Editor{i, uintptr(owner), uintptr(buffer), limit, kind, hex}
+	append(&s.editors, e)
+	q := &r.request
+	if q.action != .Replace || q.index != i do return
+	old := editor(&r.public, i)
+	if old == nil || old^ != e || !same_item(s, &r.public, i) {
+		return
+	}
+	q.edit.reader, q.edit.target = r, e
+	ctx.animating = true
 }
 
 @(private)
@@ -241,8 +324,16 @@ describe :: proc(
 	key: u64 = 0, mixed := false,
 ) {
 	r := ctx.reader
-	if r == nil || r.next.title != {} || title == "" do return
+	if r == nil || title == "" do return
 	n := &r.next
+	if n.title != {} {
+		// A composite may supply the field's label but cannot
+		// make its password available as an ordinary value.
+		if role == .Password {
+			n.role, n.value, n.caret, n.mark = .Password, {}, 0, 0
+		}
+		return
+	}
 	n.role, n.focused = role, focused
 	n.toggle = mixed ? .Mixed : checked ? .On : .Off
 	n.key = key

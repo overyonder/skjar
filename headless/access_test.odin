@@ -57,8 +57,64 @@ traverse_form :: proc(t: ^testing.T) {
 				n := s.items[s.focus]
 				testing.expect_value(t, phrase(s, n.title), name)
 				testing.expect(t, n.bounds == ring && n.bounds.h == 28)
-				if n.role == .Password do testing.expect(t, n.value == {} && n.caret == 0)
+				if n.role == .Password {
+					testing.expect(t, n.value == {} && n.caret == 0)
+					testing.expect(t, !request(f.reader, s.focus, n.serial, .Replace))
+				}
 				testing.expect(t, request(f.reader, s.focus, n.serial, .Press))
+			}
+		}
+	}
+}
+
+// A table dispatches keys before drawing its filter. Round-trip
+// a native edit through focus and the next input snapshot, then
+// replace the table with another using the same caret and bounds.
+@(test)
+reader_filter :: proc(t: ^testing.T) {
+	f: Frame
+	defer destroy_frame(&f)
+	f.reader = new_reader()
+	defer destroy_reader(f.reader)
+	f.zoom.scale = 2
+	r := f.reader
+	queries: [2][128]u8
+	used: int
+	c: Caret
+	focus: bool
+	Transition :: enum {None, Before_Focus, After_Focus, New_Buffer}
+	Query :: struct {value: string, change: Transition}
+	for q in ([?]Query{
+		{"Skjár", .None}, {"東京", .None}, {"", .None},
+		{"עברית", .Before_Focus}, {"Hindi", .After_Focus}, {"한국어", .New_Buffer},
+	}) {
+		moved := q.change != .None
+		for step in 0..<3 {
+			input: Input
+			begin_frame(&f, &input, 480, 240, {})
+			reader_frame(r, "Library", f.width, f.height, 2, f.input)
+			if q.change == .Before_Focus && step > 0 ||
+			   q.change == .After_Focus && step == 2 {
+				r.build.scope[0] = 1
+			}
+			buf := queries[int(q.change == .New_Buffer && step == 2)][:]
+			edit := search_keys(f.input, buf, &used, &focus, &c)
+			describe(&f, .Search, "Search")
+			if pressable(&f, 10, 10, 210, 38).pressed do focus = true
+			read_editor(&f, &c, raw_data(buf), .Text, len(buf))
+			read_edit(&f, string(buf[:used]), c.at, c.mark, focus)
+			publish_reader(r)
+			s := &r.public
+			n := s.items[2]
+			if step == 0 {
+				clear(&r.pending.edit.text)
+				append(&r.pending.edit.text, ..transmute([]u8)q.value)
+				testing.expect(t, request(r, 2, n.serial, .Replace))
+			}
+			testing.expect_value(t, edit.changed, step == 2 && !moved)
+			if step == 2 {
+				testing.expect_value(t, phrase(s, n.value), moved ? "" : q.value)
+				testing.expect(t, c.at == used && c.mark == used)
 			}
 		}
 	}

@@ -184,7 +184,7 @@ ui_read_only :: proc "system" (p: ^Interface, out: ^i32) -> u32 {
 	defer sync.mutex_unlock(&a.reader.guard)
 	if !current(p.node) do return 0x80040201
 	n := a.reader.public.items[i]
-	out^ = i32(n.role != .Slider || n.disabled)
+	out^ = i32(n.disabled || n.role != .Slider && headless.editor(&a.reader.public, i) == nil)
 	return w.S_OK
 }
 
@@ -200,8 +200,37 @@ ui_text_value :: proc "system" (p: ^Interface, out: ^rawptr) -> u32 {
 	return rc
 }
 
-// Text entry is through the native keyboard path.
-ui_text_set :: proc "system" (_: ^Interface, _: w.LPCWSTR) -> u32 {return 0x80040204}
+ui_text_set :: proc "system" (p: ^Interface, text: w.LPCWSTR) -> u32 {
+	context = runtime.default_context()
+	if text == nil do return w.E_INVALIDARG
+	a, i := p.node.tree, p.node.index
+	r := a.reader
+	sync.mutex_lock(&r.guard)
+	defer sync.mutex_unlock(&r.guard)
+	if !current(p.node) do return 0x80040201
+	n := r.public.items[i]
+	if n.disabled do return 0x80040200
+	e := headless.editor(&r.public, i)
+	if role_api(n.role) != .Value || e == nil do return 0x80040204
+	if r.pending.action == .Replace do return 0x80131509
+
+	// Convert directly into the queue. The Windows count
+	// includes a terminator, the editor's UTF-8 limit does not.
+	size := w.WideCharToMultiByte(
+		w.CP_UTF8, w.WC_ERR_INVALID_CHARS, text, -1, nil, 0, nil, nil,
+	)
+	if size <= 0 || int(size)-1 > e.limit do return w.E_INVALIDARG
+	buf := &r.pending.edit.text
+	if resize(buf, size) != nil do return w.E_OUTOFMEMORY
+	written := w.WideCharToMultiByte(
+		w.CP_UTF8, w.WC_ERR_INVALID_CHARS, text, -1, raw_data(buf^[:]), size, nil, nil,
+	)
+	if written != size do return w.E_INVALIDARG
+	resize(buf, size-1)
+	if !headless.request(r, i, p.node.serial, .Replace) do return w.E_INVALIDARG
+	w.PostMessageW(a.hwnd, w.WM_APP, 1, 0)
+	return w.S_OK
+}
 
 simple_vt := [?]rawptr{rawptr(ui_query), rawptr(ui_add_ref), rawptr(ui_release), rawptr(ui_options), rawptr(ui_pattern), rawptr(ui_property), rawptr(ui_host)}
 fragment_vt := [?]rawptr{rawptr(ui_query), rawptr(ui_add_ref), rawptr(ui_release), rawptr(ui_navigate), rawptr(ui_id), rawptr(ui_bounds), rawptr(ui_empty), rawptr(ui_focus), rawptr(ui_root)}

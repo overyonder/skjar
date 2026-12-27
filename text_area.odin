@@ -174,6 +174,9 @@ text_area :: proc(
 	if len(area.starts) == 0 || area.size != used^ do index_text(area, text)
 	if ctx.reader != nil do headless.describe(ctx, read_only ? .Text : .Field, read_only ? text : "Text")
 	control := headless.pressable(ctx, r.x, r.y, r.w, r.h)
+	if ctx.reader != nil && !read_only {
+		headless.read_editor(ctx, c, raw_data(buf), .Multiline, len(buf))
+	}
 	over, hit := control.hovered, control.pressed
 	if over || c.dragging do headless.set_cursor(&ctx.frame, .Text)
 	if input.mouse_pressed || hit do area.focus = hit
@@ -193,7 +196,7 @@ text_area :: proc(
 	if area.focus &&
 	   (input.key_count > 0 ||
 			   input.text_len > 0 ||
-			   input.committed) {
+			   input.committed || input.replacement != nil) {
 		vertical_caret(
 			area,
 			text,

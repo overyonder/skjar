@@ -146,6 +146,8 @@ entry_line :: proc(
 
 // Use this when an application dispatches keys before drawing,
 // for example a table filter or a path with a browse accessory.
+// To accept native value edits, identify the same writable
+// buffer and byte limit passed to edit_input.
 entry :: proc(
 	ctx: ^Context,
 	r: headless.Rect,
@@ -158,6 +160,8 @@ entry :: proc(
 	reserve: f32 = 0,
 	enabled := true,
 	id: u64 = 0,
+	limit := 0,
+	buffer: rawptr = nil,
 ) -> (
 	state: headless.Interaction,
 	clipped: bool,
@@ -178,6 +182,9 @@ entry :: proc(
 		id,
 		enabled = enabled,
 	)
+	if ctx.reader != nil {
+		headless.read_editor(ctx, c, buffer, kind, limit)
+	}
 	state.focused = (focus || state.pressed) && enabled
 	if enabled && (state.hovered || c.dragging) do headless.set_cursor(&ctx.frame, .Text)
 	headless.direction_field(
@@ -374,6 +381,8 @@ field_buffer :: proc(
 		font,
 		kind,
 		id = id,
+		limit = len(buf),
+		buffer = raw_data(buf),
 	)
 	if state.pressed {
 		focused^ = true
@@ -403,6 +412,7 @@ search :: proc(
 	if keys do changed = headless.search_keys(ctx.input, buf, used, focus, c).changed
 	state.focused = focus^
 	if ctx.reader != nil {
+		headless.read_editor(ctx, c, raw_data(buf), .Text, len(buf))
 		headless.read_edit(ctx, string(buf[:used^]), c.at, c.mark, focus^)
 	}
 	headless.direction_field(

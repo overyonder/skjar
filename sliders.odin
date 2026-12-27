@@ -38,17 +38,34 @@ slider_at :: proc(
 	axis: headless.Axis = .Horizontal,
 	quiet := false,
 	step := f32(0.05),
+	id: u64 = 0,
 ) -> (
 	dragged, over: bool,
 ) {
 	d := headless.drag(ctx, r, held)
 	if d.active do value^ = headless.fraction(r, axis, d.x, d.y)
 	if ctx.reader != nil do d.active |= headless.read_slider(ctx, r, value)
+	focused := false
+	if id != 0 && headless.visible_rect(ctx, r.x, r.y, r.w, r.h) {
+		append(&ctx.tab_order, id)
+		if d.active do ctx.focus = id
+		focused = ctx.focus == id && ctx.directions == nil && ctx.traversal == nil
+	}
 	if step > 0 {
 		n := headless.direction_adjust(ctx, r, axis)
+		if focused {
+			for k in headless.input_keys(ctx.input) {
+				if axis == .Horizontal {
+					n += int(k == .Right) - int(k == .Left)
+				} else {
+					n += int(k == .Up) - int(k == .Down)
+				}
+			}
+		}
 		if n != 0 {
 			value^ = clamp(value^ + f32(n) * step, 0, 1)
 			d.active = true
+			ctx.animating = true
 		}
 	}
 	track(
@@ -57,8 +74,9 @@ slider_at :: proc(
 		axis,
 		0,
 		clamp(value^, 0, 1),
-		int(!quiet || d.over || d.active),
+		int(!quiet || d.over || d.active || focused),
 	)
+	if focused do focus_ring(ctx, r)
 	return d.active, d.over
 }
 

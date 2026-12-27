@@ -159,6 +159,8 @@ combo_box :: proc(
 		hint,
 		font,
 		reserve = arrow ? 36 : 0,
+		limit = len(buf),
+		buffer = raw_data(buf),
 	)
 	if state.pressed do p.open = true
 	if state.pressed || edit.changed do p.browse = false

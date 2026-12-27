@@ -238,7 +238,10 @@ begin_frame :: proc(
 	)
 	ctx.reader = win.reader
 	if ctx.reader != nil {
-		headless.reader_frame(ctx.reader, string(win.caption), ctx.width, ctx.height, ctx.zoom.scale)
+		headless.reader_frame(
+			ctx.reader, string(win.caption),
+			ctx.width, ctx.height, ctx.zoom.scale, ctx.input,
+		)
 	}
 }
 

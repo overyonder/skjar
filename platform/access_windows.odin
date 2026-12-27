@@ -80,6 +80,9 @@ drop_automation :: proc(a: ^Automation) -> u32 {
 publish_access :: proc(win: ^Window) {
 	a := win.native.access
 	if a == nil do return
+	// The editor now has focus. Wake hosts which only draw
+	// on input to dispatch its pending text.
+	if a.reader.request.edit.reader != nil do w.PostMessageW(a.hwnd, w.WM_APP, 1, 0)
 	s, old := &a.reader.public, &a.reader.build
 	changed := len(s.items) != len(old.items)
 	sync.mutex_lock(&a.reader.guard)
@@ -364,6 +367,9 @@ ui_property :: proc "system" (p: ^Interface, id: i32, out: ^Variant) -> u32 {
 	case 30045:
 		if role_api(n.role) != .Value do return w.S_OK
 		out.kind, out.data[0] = 8, uintptr(new_bstr(headless.phrase(s, n.value)))
+	case 30046:
+		if role_api(n.role) != .Value do return w.S_OK
+		yes = n.disabled || headless.editor(s, i) == nil
 	case 30079: yes = n.toggle == .On
 	case 30080:
 		if p.node.api != .Choice do return w.S_OK

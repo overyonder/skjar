@@ -18,6 +18,11 @@ Transport :: struct {
 	seeking, adjusting: bool,
 }
 
+// Nonzero IDs opt individual controls into the surrounding form's Tab order.
+Transport_Keys :: struct {
+	play, seek, mute, volume: u64,
+}
+
 timecode :: proc(buf: []u8, seconds: f64) -> string {
 	n := max(0, int(seconds))
 	if len(buf) < 24 do return ""
@@ -126,6 +131,7 @@ transport :: proc(
 	font: ^Font = nil,
 	mono: ^Font = nil,
 	small: ^Font = nil,
+	ids: Transport_Keys = {},
 ) -> (
 	seek: bool,
 	preview: f64,
@@ -136,6 +142,10 @@ transport :: proc(
 	left, w := area.x, area.w
 	if w <= 0 do return
 	bar := headless.Rect{left, r.y + 10, w, 22}
+	// On a narrow form the clock fits beside the seek bar, leaving
+	// the lower row for the same controls as a full-width player.
+	compact := s.has_audio && ids.volume != 0 && w < 411
+	if compact do bar.w = max(w-124, w*0.48)
 	fraction := s.duration > 0 ? f32(s.elapsed / s.duration) : 0
 	if ctx.reader != nil do headless.describe(ctx, .Slider, "Playback position")
 	dragged, hover := slider(
@@ -145,6 +155,7 @@ transport :: proc(
 		&t.seeking,
 		quiet = true,
 		step = s.duration > 0 ? min(0.05, f32(5 / s.duration)) : 0,
+		id = ids.seek,
 	)
 	if s.duration > 0 {
 		if dragged do s.elapsed, seek = f64(fraction) * s.duration, true
@@ -156,13 +167,14 @@ transport :: proc(
 		   ctx,
 		   left,
 		   y,
-		   min(w, 86),
+		   compact ? min(w*0.36, 80) : min(w, 86),
 		   36,
 		   title,
 		   primary = true,
 		   font = font,
+		   id = ids.play,
 	   ) ||
-	   headless.pressed(ctx.input, .Space) {
+	   ctx.focus == 0 && ctx.activated == 0 && headless.pressed(ctx.input, .Space) {
 		if s.ended do seek, s.elapsed, s.paused = true, 0, false
 		else do s.paused = !s.paused
 	}
@@ -172,20 +184,29 @@ transport :: proc(
 	n += 3
 	n += len(timecode(buf[n:], s.duration))
 	right := left + w
-	volume := s.has_audio && w >= 411
+	volume := s.has_audio && (w >= 411 || compact)
 	chapter := s.chapters > 1 && w >= 682
 	if volume {
-		if button(ctx, right - 191, y + 2, 80, 32, s.muted ? "Unmute" : "Mute", quiet = true, font = font) do s.muted = !s.muted
+		start := compact ? left + min(w*0.36, 80) + 8 : right - 191
+		if right-start >= 136 {
+			if button(ctx, start, y + 2, 80, 32, s.muted ? "Unmute" : "Mute", quiet = true, font = font, id = ids.mute) do s.muted = !s.muted
+			start += 92
+		}
 		v := s.muted ? f32(0) : f32(s.volume) / 100
 		if ctx.reader != nil do headless.describe(ctx, .Slider, "Volume")
 		change, _ := slider(
 			ctx,
-			{right - 99, y + 7, 93, 22},
+			{start, y + 7, max(1, right-start-6), 22},
 			&v,
 			&t.adjusting,
 			quiet = true,
+			id = ids.volume,
 		)
 		if change do s.volume, s.muted = int(math.round(v * 100)), false
+		if compact {
+			label(ctx, {left+bar.w+8, r.y+6, w-bar.w-8, 30}, string(buf[:n]), p[.Secondary], mono, .Right)
+			return
+		}
 		right -= 203
 	} else {
 		t.adjusting = false

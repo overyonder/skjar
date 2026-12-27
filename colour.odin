@@ -19,6 +19,10 @@ set_colour :: proc(e: ^Colour_Edit, rgb: u32) {
 
 @(private)
 colour_keys :: proc(e: ^Colour_Edit, input: ^headless.Input) {
+	if text, ok := headless.take_replacement(input, e, &e.hex, .Text, hex = true); ok {
+		e.used, e.replace = 0, false
+		colour_digits(e, text)
+	}
 	for key in headless.input_keys(input) {
 		#partial switch key {
 		case .Escape:
@@ -35,7 +39,12 @@ colour_keys :: proc(e: ^Colour_Edit, input: ^headless.Input) {
 		}
 	}
 	if !e.typing || input.ctrl_down do return
-	for c in transmute([]u8)headless.input_text(input) {
+	colour_digits(e, headless.input_text(input))
+}
+
+@(private)
+colour_digits :: proc(e: ^Colour_Edit, text: string) {
+	for c in transmute([]u8)text {
 		d := c >= 'a' && c <= 'f' ? c - 32 : c
 		if !(d >= '0' && d <= '9' || d >= 'A' && d <= 'F') do continue
 		if e.replace do e.used, e.replace = 0, false
@@ -72,6 +81,9 @@ colour_picker :: proc(
 	x, y := r.x + r.w - field, r.y
 	if ctx.reader != nil do headless.describe(ctx, .Field, "Hex colour")
 	over, hit := headless.action_rect(ctx, x, y, field, 42)
+	if ctx.reader != nil {
+		headless.read_editor(ctx, e, &e.hex, .Text, len(e.hex), hex = true)
+	}
 	if hit do e.typing, e.replace = true, true
 	else if ctx.input.mouse_pressed && e.used == 6 do e.typing = false
 	if e.typing do colour_keys(e, ctx.input)

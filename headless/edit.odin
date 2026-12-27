@@ -189,6 +189,50 @@ numeric :: proc(
 	return true
 }
 
+// SetValue replaces the whole field, including with an empty
+// string. Keep ordinary key commits and the clipboard separate.
+@(private)
+valid_replacement :: proc(e: Reader_Editor, text: string) -> bool {
+	if len(text) > e.limit do return false
+	if e.hex {
+		for ch in text {
+			if ch >= '0' && ch <= '9' do continue
+			if ch >= 'A' && ch <= 'F' do continue
+			if ch >= 'a' && ch <= 'f' do continue
+			return false
+		}
+		return true
+	}
+	#partial switch e.kind {
+	case .Text:
+		for ch in text do if ch < ' ' do return false
+		return true
+	case .Integer, .Decimal:
+		c: Caret
+		return numeric("", text, &c, e.kind)
+	case .Multiline:
+		return true
+	}
+	return false
+}
+
+take_replacement :: #force_inline proc(
+	input: ^Input, owner, buffer: rawptr, kind: Entry, hex := false,
+) -> (string, bool) {
+	edit := input.replacement
+	if edit == nil || edit.reader == nil do return "", false
+	// A page shortcut can move focus between fields sharing a
+	// caret even before the host declares the new page scope.
+	r, e := edit.reader, edit.target
+	if e.owner != uintptr(owner) || e.buffer != uintptr(buffer) ||
+	   e.kind != kind || e.hex != hex || r.build.scope != r.public.scope ||
+	   e.index >= len(r.public.items) || r.build.layer != r.public.items[e.index].layer {
+		return "", false
+	}
+	edit.reader = nil
+	return string(edit.text[:]), true
+}
+
 @(private)
 insert_commit :: proc(
 	buf: []u8,
@@ -299,6 +343,16 @@ edit_range :: proc(
 	sync_caret(c, string(buf[:used^]))
 	result.handled = true
 	read_only := kind == .Read_Only
+	if !read_only && kind != .Password {
+		if value, ok := take_replacement(input, c, raw_data(buf), kind); ok {
+			if len(value) > len(buf) {
+				result.full = true
+				return
+			}
+			c.at, c.mark = used^, 0
+			result.changed = replace(buf, used, c, value, lines)
+		}
+	}
 	text := input_text(input)
 	if input.ctrl_down && !input.committed do text = ""
 	pos := 0

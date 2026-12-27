@@ -163,6 +163,7 @@ Input :: struct {
 	strokes:                [16]Stroke,
 	keys_held, consumed:    Key_Set,
 	buffer:                 ^Input_Buffer,
+	replacement:            ^Replacement,
 	recorded:               u8,
 	committed, overflow:    bool,
 	alt_down, command_down: bool,
@@ -193,6 +194,7 @@ reset_input :: proc "contextless" (input: ^Input) {
 	input.key_pressed = false
 	input.recorded, input.consumed = 0, {}
 	input.committed, input.overflow = false, false
+	input.replacement = nil
 	if b := input.buffer; b != nil {
 		clear(&b.keys)
 		clear(&b.strokes)

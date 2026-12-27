@@ -144,6 +144,7 @@ draw_keyboard :: proc(
 		"",
 		font,
 		field.kind,
+		limit = 0,
 	)
 	width := (w - 24) / 10
 	for row in 0 ..< 4 {
