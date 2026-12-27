@@ -1455,6 +1455,30 @@ lines_fast_path_parity :: proc(t: ^testing.T) {
 		testing.expect(t, quads[i] == quads2[i])
 	}
 
+	// Let the buffer run out at every letter, including where clipping
+	// rewinds a prefix for the ellipsis. The next line must append at
+	// the same position regardless of which buffer holds that prefix.
+	for align in Align {
+		for width in ([4]f32{w/3, w/2, w, w+30}) {
+			expected: [128]gpu.UI_Quad
+			n := 0
+			for size in 0 ..= len(sample) {
+				begin_frame(&ctx, &win, &input)
+				if size != 0 do borrow_quads(&ctx, mapped[:size])
+				_, cut := push_line(&ctx, &font, 165, 55, sample, 0xffffff, 0.5, width, align)
+				push_line(&ctx, &font, 10, 75, sample, 0xffffff, 0.5, width, align, more = true)
+				output, _ := end_frame(&ctx, &renderer)
+				if !testing.expect(t, cut == (width < w) && len(output) <= len(expected)) do return
+				if size == 0 {
+					n = copy(expected[:], output)
+					continue
+				}
+				if !testing.expect(t, len(output) == n) do return
+				for quad, i in output do if !testing.expect(t, quad == expected[i]) do return
+			}
+		}
+	}
+
 	// Verify wrap handles ASCII spaces, explicit newlines and UTF-8 runs.
 	begin_frame(&ctx, &win, &input)
 	block := wrap(&ctx, "Skjár keeps one\npass layout fast across many words", 140, &font)

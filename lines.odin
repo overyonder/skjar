@@ -2,7 +2,6 @@ package skjar
 
 import "base:runtime"
 import "core:math"
-import "core:simd"
 import "core:unicode/utf8"
 import "gpu"
 import "headless"
@@ -214,134 +213,74 @@ push_line :: proc(
 	advance: f32,
 	clipped: bool,
 ) {
-	if ctx.reader != nil {
+	start := x
+	script := script_of(font, value)
+	if ctx.reader != nil || align != .Left && script == nil {
 		width := measure_line(font, value, spacing)
 		if max_w > 0 do width = min(width, max_w)
-		left := x
-		if align == .Right do left -= width
-		if align == .Center do left -= width/2
-		headless.read_line(ctx, {left, y-font.ascent, width, font.ascent-font.descent}, value)
+		if align == .Right do start -= width
+		if align == .Center do start -= width/2
+		if ctx.reader != nil {
+			headless.read_line(ctx, {start, y-font.ascent, width, font.ascent-font.descent}, value)
+		}
 	}
-	if s := script_of(font, value); s != nil {
-		return script_line(ctx, s, font, x, y, value, color, spacing, max_w, align, more)
+	if script != nil {
+		return script_line(ctx, script, font, x, y, value, color, spacing, max_w, align, more)
 	}
-	pen := x
-	if align != .Left {
-		width := measure_line(font, value, spacing)
-		if max_w > 0 do width = min(width, max_w)
-		pen -= align == .Center ? width * 0.5 : width
-	}
+
+	// Measure a limited line from zero. Adding the screen origin at
+	// every advance could clip text that fits at the left edge.
+	limited := max_w > 0
+	pen := limited ? f32(0) : start
+	base := limited ? start : f32(0)
+	suffix: Letter
+	if limited do suffix = letter_of(font, '…')
+	cut, at := -1, pen
+	prev: rune
 	clip := headless.current_clip_idx(&ctx.frame)
 	tint := gpu.pack_hex(color)
-	start := pen
-	prev: rune
-	if max_w <= 0 {
-		// Fast path for unclipped labels: hoist invariants and write directly
-		// into reserved quad slots so ASCII runs avoid per-glyph bounds checks.
-		bytes := transmute([]u8)value
-		n := len(bytes)
-		if n == 0 do return 0, false
-		count := len(ctx.quads)
-		if count + n > cap(ctx.quads) && !ctx.mapped {
-			reserve(&ctx.quads, max(count + n, 2 * cap(ctx.quads)))
-		}
-		if count + n <= cap(ctx.quads) {
-			latin := &font.latin
-			dst := raw_data(ctx.quads)
-			k := ctx.glyph_scale
-			dx, dy := ctx.density.x, ctx.density.y
-			px, py := ctx.pixel.x, ctx.pixel.y
-			base_py := (y + ctx.origin.y) * dy
-			left := ctx.origin.x
-			V :: #simd[2]f32
-			wr := count
-			for i := 0; i < n; {
-				b := bytes[i]
-				ch := rune(b)
-				g: Letter
-				if b >= 32 && b < 127 {
-					g = latin[b]
-					if g.advance != 0 {
-						i += 1
-					} else {
-						step: int
-						ch, step = utf8.decode_rune_in_string(value[i:])
-						g = letter_of(font, ch)
-						i += step
-					}
-				} else {
-					step: int
-					ch, step = utf8.decode_rune_in_string(value[i:])
-					g = letter_of(font, ch)
-					i += step
-				}
-				pen += pair_adjustment(font, prev, ch)
-				prev = ch
-				if g.w > 0 && g.h > 0 {
-					p := V{(pen+left)*dx, base_py} +
-					     V{g.off_x, g.off_y} * k
-					bias := simd.copysign(V(0.49999997), p)
-					origin := transmute([2]f32)simd.trunc(p + bias)
-					dst[wr] = gpu.UI_Quad {
-						rect = {
-							origin.x * px,
-							origin.y * py,
-							g.w * k * px,
-							g.h * k * py,
-						},
-						uv = {g.u0, g.v0, g.u1, g.v1},
-						color = tint,
-						clip_index = clip,
-						flags = gpu.QUAD_FLAG_GLYPH,
-					}
-					wr += 1
-				}
-				pen += g.advance + spacing
-			}
-			(^runtime.Raw_Dynamic_Array)(&ctx.quads).len = wr
-			return pen - start, false
-		}
-		for ch in value {
-			g := letter_of(font, ch)
-			pen += pair_adjustment(font, prev, ch)
-			prev = ch
-			if g.w > 0 do push_glyph(ctx, g.glyph, pen, y, tint, clip)
-			pen += g.advance + spacing
-		}
-		return pen - start, false
-	}
-	// Accumulate from zero, just as measure_line does. Adding
-	// a large screen origin to each advance can clip a line
-	// that fits exactly at the left edge of the window.
-	pen = 0
-	suffix := letter_of(font, '…')
-	cut, at := -1, pen
-	for ch in value {
+	k, pixel := ctx.glyph_scale, ctx.pixel
+	left, dx := ctx.origin.x, ctx.density.x
+	baseline := (y + ctx.origin.y)*ctx.density.y
+	// Keep the cursor in a register. Publish it once per line, or
+	// when a full buffer needs to carry its prefix into a larger one.
+	raw := (^runtime.Raw_Dynamic_Array)(&ctx.quads)
+	dst := raw_data(ctx.quads)
+	wr, limit := len(ctx.quads), cap(ctx.quads)
+	for i := 0; i < len(value); {
+		ch, step := rune(value[i]), 1
+		if ch >= 128 do ch, step = utf8.decode_rune_in_string(value[i:])
+		i += step
 		g := letter_of(font, ch)
 		before := pen
 		pen += pair_adjustment(font, prev, ch)
 		prev = ch
-		if cut < 0 &&
-		   pen + g.advance + suffix.advance > max_w {
-			cut, at = len(ctx.quads), before
+		if limited {
+			if cut < 0 && pen + g.advance + suffix.advance > max_w do cut, at = wr, before
+			if pen + g.advance > max_w {
+				clipped = true
+				break
+			}
 		}
-		if pen + g.advance > max_w {
-			resize(&ctx.quads, cut)
-			if at + suffix.advance <= max_w do push_glyph(ctx, suffix.glyph, start+at, y, tint, clip)
-			return max_w, true
+		if g.w > 0 && g.h > 0 {
+			if wr == limit {
+				raw.len = wr
+				more_quads(ctx)
+				dst, limit = raw_data(ctx.quads), cap(ctx.quads)
+			}
+			dst[wr] = glyph_quad(g.glyph, (base+pen+left)*dx, baseline, k, pixel, tint, clip)
+			wr += 1
 		}
-		if g.w > 0 do push_glyph(ctx, g.glyph, start+pen, y, tint, clip)
 		pen += g.advance + spacing
 	}
-	if more && max_w > 0 {
-		if cut >= 0 {
-			resize(&ctx.quads, cut)
-			pen = at
-		}
+	if limited && (clipped || more) {
+		if cut >= 0 do wr, pen = cut, at
+		raw.len = wr
 		if pen + suffix.advance <= max_w do push_glyph(ctx, suffix.glyph, start+pen, y, tint, clip)
 		return max_w, true
 	}
-	return pen, false
+	raw.len = wr
+	return limited ? pen : pen-start, false
 }
 
 // Fit a suffix in one backward walk. A nil face uses the fixed cell.

@@ -727,24 +727,29 @@ push_glyph :: #force_inline proc(
 	if g.w <= 0 || g.h <= 0 {
 		return
 	}
-	// Snap only the final glyph origin to the device grid.
-	// Fractional advances accumulate without per-letter drift.
-	k := ctx.glyph_scale
+	x := (pen_x + ctx.origin.x) * ctx.density.x
+	y := (base_y + ctx.origin.y) * ctx.density.y
+	next_quad(ctx)^ = glyph_quad(g, x, y, ctx.glyph_scale, ctx.pixel, color, clip_idx)
+}
+
+// Snap only the final glyph origin to the device grid.
+// Fractional advances accumulate without per-letter drift.
+@(private)
+glyph_quad :: #force_inline proc(
+	g: Glyph, x, y, k: f32, pixel: [2]f32, color, clip_idx: u32,
+) -> gpu.UI_Quad {
 	V :: #simd[2]f32
-	p :=
-		(V{pen_x, base_y} + transmute(V)ctx.origin) *
-		transmute(V)ctx.density +
-		V{g.off_x, g.off_y} * k
+	p := V{x, y} + V{g.off_x, g.off_y} * k
 	// Bias by the f32 just below 0.5. At a tie the sum rounds to
 	// the next integer, but the value just below a tie stays below.
 	bias := simd.copysign(V(0.49999997), p)
 	origin := transmute([2]f32)simd.trunc(p + bias)
-	next_quad(ctx)^ = {
+	return {
 		rect = {
-			origin.x * ctx.pixel.x,
-			origin.y * ctx.pixel.y,
-			g.w * k * ctx.pixel.x,
-			g.h * k * ctx.pixel.y,
+			origin.x * pixel.x,
+			origin.y * pixel.y,
+			g.w * k * pixel.x,
+			g.h * k * pixel.y,
 		},
 		uv = {g.u0, g.v0, g.u1, g.v1},
 		color = color,
