@@ -20,6 +20,7 @@ Automation :: struct {
 	event:  proc "system" (p: ^Interface, code: i32) -> u32,
 	change: proc "system" (p: ^Interface, kind: i32, id: [^]i32, n: i32) -> u32,
 	notify: proc "system" (p: ^Interface, key: i32, before, after: Variant) -> u32,
+	announce: proc "system" (p: ^Interface, kind, processing: i32, text, activity: [^]u16) -> u32,
 }
 
 @(private)
@@ -37,6 +38,7 @@ automation_root :: proc(win: ^Window, wp: w.WPARAM, lp: w.LPARAM) -> w.LRESULT {
 		a.event = auto_cast w.GetProcAddress(dll, "UiaRaiseAutomationEvent")
 		a.change = auto_cast w.GetProcAddress(dll, "UiaRaiseStructureChangedEvent")
 		a.notify = auto_cast w.GetProcAddress(dll, "UiaRaiseAutomationPropertyChangedEvent")
+		a.announce = auto_cast w.GetProcAddress(dll, "UiaRaiseNotificationEvent")
 		if a.send == nil || a.host == nil || a.event == nil || a.change == nil || a.notify == nil {
 			free(a)
 			w.FreeLibrary(dll)
@@ -136,9 +138,26 @@ publish_access :: proc(win: ^Window) {
 		}
 	}
 	if changed do a.change(provider(a, 1), 2, nil, 0) // ChildrenInvalidated
-	if s.focus != 0 && headless.focus_changed(s, old) {
-		a.event(provider(a, s.focus), 20005)
+	i := s.focus
+	if i == 0 do return
+	entered := headless.focus_changed(s, old)
+	if entered do a.event(provider(a, i), 20005)
+	// Narrator rounds a range to whole percentages. Keep the range
+	// event for clients, but speak the clock on focus and manual steps.
+	// Ordinary playback must never interrupt the recording.
+	n := s.items[i]
+	if n.role != .Slider || n.value == {} || a.announce == nil do return
+	if !entered && (s.adjusted != i || n.level == old.items[i].level) do return
+	text := new_bstr(headless.phrase(s, n.value))
+	activity := new_bstr("SliderValue")
+	if text != nil && activity != nil {
+		Other :: 4
+		Most_Recent :: 3
+		Important_Most_Recent :: 1
+		a.announce(provider(a, i), Other, entered ? Most_Recent : Important_Most_Recent, text, activity)
 	}
+	SysFreeString(text)
+	SysFreeString(activity)
 }
 
 @(private)
