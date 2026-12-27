@@ -140,21 +140,21 @@ publish_access :: proc(win: ^Window) {
 	if changed do a.change(provider(a, 1), 2, nil, 0) // ChildrenInvalidated
 	i := s.focus
 	if i == 0 do return
-	entered := headless.focus_changed(s, old)
-	if entered do a.event(provider(a, i), 20005)
-	// Narrator rounds a range to whole percentages. Keep the range
-	// event for clients, but speak the clock on focus and manual steps.
-	// Ordinary playback must never interrupt the recording.
+	if headless.focus_changed(s, old) {
+		a.event(provider(a, i), 20005)
+		return
+	}
+	// Narrator rounds changes to whole percentages. Speak the clock
+	// on manual steps only, never on the recording's own ticks.
+	if s.adjusted != i || a.announce == nil do return
 	n := s.items[i]
-	if n.role != .Slider || n.value == {} || a.announce == nil do return
-	if !entered && (s.adjusted != i || n.level == old.items[i].level) do return
+	if n.role != .Slider || n.value == {} || n.level == old.items[i].level do return
 	text := new_bstr(headless.phrase(s, n.value))
 	activity := new_bstr("SliderValue")
 	if text != nil && activity != nil {
 		Other :: 4
-		Most_Recent :: 3
 		Important_Most_Recent :: 1
-		a.announce(provider(a, i), Other, entered ? Most_Recent : Important_Most_Recent, text, activity)
+		a.announce(provider(a, i), Other, Important_Most_Recent, text, activity)
 	}
 	SysFreeString(text)
 	SysFreeString(activity)
@@ -211,11 +211,15 @@ foreign aut32 {
 }
 
 @(private)
-new_bstr :: proc(text: string) -> [^]u16 {
+new_bstr :: proc(parts: ..string) -> [^]u16 {
 	n := 0
-	for ch in text do n += ch > 0xffff ? 2 : 1
+	for text in parts {
+		for ch in text do n += ch > 0xffff ? 2 : 1
+	}
 	buf := SysAllocStringLen(nil, u32(n))
-	if buf != nil do utf16.encode_string(buf[:n], text)
+	if buf == nil do return nil
+	at := 0
+	for text in parts do at += utf16.encode_string(buf[at:n], text)
 	return buf
 }
 
@@ -378,7 +382,16 @@ ui_property :: proc "system" (p: ^Interface, id: i32, out: ^Variant) -> u32 {
 		}
 	} else do switch id {
 	case 30003: out.kind, out.data[0] = 3, ui_roles[n.role]
-	case 30005: out.kind, out.data[0] = 8, uintptr(new_bstr(headless.phrase(s, n.title)))
+	case 30005:
+		// On window entry Narrator can drop a second announcement.
+		// Include the visible clock in the label it requests on focus.
+		title := headless.phrase(s, n.title)
+		out.kind = 8
+		if n.role == .Slider && n.value != {} {
+			out.data[0] = uintptr(new_bstr(title, ", ", headless.phrase(s, n.value)))
+		} else {
+			out.data[0] = uintptr(new_bstr(title))
+		}
 	case 30008: yes = s.focus == i
 	case 30009: yes = headless.readable_action(n)
 	case 30010: yes = !n.disabled
