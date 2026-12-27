@@ -437,7 +437,8 @@ read_level :: proc(
 	if r.last == 0 do return
 	s := &r.build
 	s.items[r.last].level = level
-	if focused || adjusted do s.focus = r.last
+	// A later Tab in the same input batch has already moved focus.
+	if focused || adjusted && ctx.tab_count == 0 do s.focus = r.last
 	if adjusted do s.adjusted = r.last
 }
 

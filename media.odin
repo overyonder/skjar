@@ -221,7 +221,8 @@ transport :: proc(
 			s.volume, s.muted = int(math.round(v * 100)), false
 			if ctx.reader != nil {
 				level := f32(s.volume) / 100
-				headless.read_level(ctx, level, true, true)
+				// The slider has already reported focus and adjustment.
+				headless.read_level(ctx, level, false, false)
 			}
 		}
 		if compact {
