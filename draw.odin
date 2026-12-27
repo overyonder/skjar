@@ -11,26 +11,26 @@ import "core:math"
 import "core:simd"
 import "core:slice"
 import "core:strconv"
-import "core:strings"
 import "core:time"
 import "gpu"
 import "headless"
 import "platform"
 
-comma :: proc(value: int) -> string {
+// A caller drawing a count can lend the digits their space for the
+// duration of the draw. 26 bytes fit even a signed 64-bit minimum.
+comma :: proc(value: int, buffer: []u8 = nil) -> string {
 	if value >= 0 && value < 10 {
 		single := "0123456789"
 		return single[value:value+1]
 	}
-	storage: [24]u8
+	if value > -1000 && value < 1000 && len(buffer) >= 4 {
+		return strconv.write_int(buffer, i64(value), 10)
+	}
+	storage: [20]u8 = ---
 	digits := strconv.write_int(storage[:], i64(value), 10)
-	if len(digits) <= 3 do return strings.clone(digits, context.temp_allocator)
 	separators := (len(digits) - int(value < 0) - 1) / 3
-	out := make(
-		[]u8,
-		len(digits) + separators,
-		context.temp_allocator,
-	)
+	n := len(digits) + separators
+	out := len(buffer) >= n ? buffer[:n] : make([]u8, n, context.temp_allocator)
 	at := 0
 	for ch, i in transmute([]u8)digits {
 		if i > int(value < 0) && (len(digits) - i) % 3 == 0 {
@@ -71,7 +71,8 @@ Context :: struct {
 	window_press:       Maybe(platform.Window_Button), // The window's own button that is held down
 }
 
-// Upload each sheet once. Ordinary resizes reuse the GPU copy.
+// The driver can start while the first sheet is being baked. Supply
+// the pixels before drawing. Ordinary resizes reuse the GPU copy.
 configure_renderer :: proc(
 	r: ^gpu.Renderer,
 	win: ^platform.Window,

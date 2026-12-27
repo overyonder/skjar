@@ -90,7 +90,8 @@ Inputs:
 - r: Caller-owned zeroed `Renderer` struct.
 - win: Open `^platform.Window` providing the display surface and size.
 - atlas_w: Font atlas width in pixels.
-- atlas_pixels: Single-channel R8 coverage pixels (`w * h`).
+- atlas_pixels: Single-channel R8 coverage pixels (`w * h`), or
+  nil to supply them with resize_renderer before the first draw.
 
 Returns:
 - ok: `true` if Vulkan 1.3 initialized cleanly on any device.
@@ -439,6 +440,10 @@ draw_frame :: proc(
 	if r.win.native.minimized || !r.ring_ready {
 		abort_cache_bakes(r)
 		return .Minimized
+	}
+	if r.stream.font.image == 0 && r.stream.next.texture.image == 0 {
+		abort_cache_bakes(r)
+		return .Error
 	}
 	begin_steps(r)
 	defer end_steps(r)

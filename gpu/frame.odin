@@ -94,6 +94,11 @@ queue_font :: proc(
 	width: u32,
 	pixels: []u8,
 ) -> bool {
+	if width == 0 do return false
+	if len(pixels) == 0 {
+		r.stream.width = width
+		return true
+	}
 	f: Font_Upload
 	if !prepare_font(r, &f, width, pixels) do return false
 	r.stream.width = width

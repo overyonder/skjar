@@ -460,6 +460,10 @@ draw_frame :: proc(
 		abort_cache_bakes(r)
 		return .Minimized
 	}
+	if r.stream.font == nil {
+		abort_cache_bakes(r)
+		return .Error
+	}
 	if len(quads) > r.quad_cap || len(clips) > r.clip_cap {
 		if !grow_ui_buffers(r, len(quads), len(clips)) {
 			abort_cache_bakes(r)
