@@ -1,5 +1,6 @@
 package skjar
 
+import "base:intrinsics"
 import "core:encoding/endian"
 import "core:math"
 import "core:mem"
@@ -588,8 +589,8 @@ Fallback_Pages :: [0x1100]u16le // One more than the block, or 0
 @(private)
 Fallback_Block :: struct #packed {
 	first:   u32le, // Its first glyph, in units of 16 bytes
-	present: [32]u8,
-	wide:    [32]u8, // These glyphs take two units
+	present: [4]u64le,
+	wide:    [4]u64le, // These glyphs take two units
 }
 
 // Add missing glyphs from a packed Unifont. The caller selects the
@@ -598,7 +599,7 @@ bake_fallback :: proc(
 	font: ^Font,
 	atlas: ^Atlas,
 	data: []u8,
-	used: []bool,
+	used: []u64,
 	scale: f32,
 ) {
 	pages := (^Fallback_Pages)(raw_data(data))
@@ -607,25 +608,46 @@ bake_fallback :: proc(
 	rest := data[size_of(Fallback_Pages):]
 	blocks := ([^]Fallback_Block)(raw_data(rest))[:count]
 	glyphs := rest[int(count) * size_of(Fallback_Block):]
+	// Latin has its own table. Don't visit empty pages or
+	// unpack the character set into individual bytes.
+	words := min(len(used), len(pages)*4)
 	wanted := 0
-	for page, high in pages do if page != 0 do for code in high<<8 ..< min(high<<8+256, len(used)) do wanted += int(used[code])
+	for i in 4 ..< words {
+		page := pages[i>>2]
+		if used[i] == 0 || page == 0 do continue
+		found := used[i] & u64(blocks[page-1].present[i&3])
+		wanted += int(intrinsics.count_ones(found))
+	}
 	reserve(&font.extended, len(font.extended)+wanted)
-	for page, high in pages {
+	for i in 4 ..< words {
+		if used[i] == 0 do continue
+		page := pages[i>>2]
 		if page == 0 do continue
-		block := &blocks[page - 1]
-		next := 16 * int(block.first)
-		for low in 0 ..< 256 {
-			bit := u8(1) << uint(low & 7)
-			if block.present[low >> 3] & bit == 0 do continue
-			w := block.wide[low >> 3] & bit != 0 ? 16 : 8
-			pixels := glyphs[next:][:2 * w]
-			next += len(pixels)
-			code := high << 8 | low
-			if code < 256 || code >= len(used) || !used[code] || rune(code) in font.extended do continue
-			font.extended[rune(code)] = bake_bitmap(
+		block := &blocks[page-1]
+		slot := i&3
+		present := u64(block.present[slot])
+		wide := u64(block.wide[slot])
+		mask := present & used[i]
+		if mask == 0 do continue
+		// Each earlier character takes one unit plus another
+		// for a wide glyph. Count both from the packed masks.
+		first := int(block.first)
+		for j in 0 ..< slot {
+			first += int(intrinsics.count_ones(u64(block.present[j])))
+			first += int(intrinsics.count_ones(u64(block.wide[j])))
+		}
+		for ; mask != 0; mask &= mask-1 {
+			bit := intrinsics.count_trailing_zeros(mask)
+			code := rune(i<<6 | int(bit))
+			if code in font.extended do continue
+			prior := (u64(1)<<bit)-1
+			at := first + int(intrinsics.count_ones(present & prior)) +
+			      int(intrinsics.count_ones(wide & prior))
+			units := 1 + int(wide>>bit & 1)
+			font.extended[code] = bake_bitmap(
 				atlas,
-				pixels,
-				unicode.is_nonspacing_mark(rune(code)),
+				glyphs[16*at:][:16*units],
+				unicode.is_nonspacing_mark(code),
 				scale,
 			)
 		}

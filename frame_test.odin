@@ -1424,11 +1424,10 @@ lines_fast_path_parity :: proc(t: ^testing.T) {
 	defer delete(atlas.mask.values)
 	font: Font
 	defer destroy_font(&font)
-	used := make([]bool, 0x2030)
-	defer delete(used)
-	used['á'] = true
-	used['…'] = true
-	bake_font(&font, &atlas, mono_bytes, 14, 1, used)
+	used: [1+'…'/64]u64
+	used['á'/64] |= 1 << ('á'%64)
+	used['…'/64] |= 1 << ('…'%64)
+	bake_font(&font, &atlas, mono_bytes, 14, 1, used[:])
 
 	win := platform.Window{width = 400, height = 300, scale = 120}
 	input: headless.Input

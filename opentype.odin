@@ -55,7 +55,7 @@ bake_script :: proc(
 	bytes: []u8,
 	scale: f32,
 	allocator: runtime.Allocator,
-	used: []bool,
+	used: []u64,
 	large: f32,
 ) -> ^Script {
 	s := new(Script, allocator)
@@ -102,7 +102,9 @@ bake_script :: proc(
 		defer delete(needed)
 		for forms, i in s.forms {
 			code := SCRIPT_START+i
-			if used != nil && (code >= len(used) || !used[code]) do continue
+			if used != nil && !uses_character(used, code) {
+				continue
+			}
 			for id in forms do if id != 0 do needed[id] = true
 		}
 		for pair, replacement in s.ligatures {

@@ -47,8 +47,15 @@ pair_adjustment :: #force_inline proc(
 	return kern ? font.adjustment : 0
 }
 
-// Select extended characters by Unicode code point. A nil
-// selection includes the whole face. Keep any fallback alive
+// Bit zero of the first word is U+0000.
+uses_character :: #force_inline proc(used: []u64, code: int) -> bool {
+	word := uint(code) >> 6
+	return word < uint(len(used)) &&
+	       used[word] >> (uint(code)&63) & 1 != 0
+}
+
+// Select extended characters with one bit per code point.
+// A nil slice includes the whole face. Keep any fallback alive
 // until the last line has been drawn. Pass a long-lived
 // script allocator to bake Arabic joins and Hebrew marks.
 // Keep the trusted face bytes alive through destroy_font.
@@ -57,7 +64,7 @@ bake_font :: proc(
 	atlas: ^Atlas,
 	bytes: []u8,
 	height, scale: f32,
-	used: []bool = nil,
+	used: []u64 = nil,
 	fallback: ^Font = nil,
 	fallback_scale: f32 = 1,
 	script_allocator: runtime.Allocator = {},
@@ -80,14 +87,19 @@ bake_font :: proc(
 	}
 	// Growing a map copies it, and the face says how many there are.
 	extended := 0
-	for id, code in face.index do if id != 0 && code >= 256 && (used == nil || code < len(used) && used[code]) do extended += 1
+	for id, code in face.index {
+		if id != 0 && code >= 256 &&
+		   (used == nil || uses_character(used, code)) {
+			extended += 1
+		}
+	}
 	reserve(&font.extended, extended+1)
 	for id, code in face.index {
 		if code < 32 || id == 0 do continue
 		if code >= 256 &&
 		   used != nil &&
 		   code != '…' &&
-		   (code >= len(used) || !used[code]) {
+		   !uses_character(used, code) {
 			continue
 		}
 		letter: Letter

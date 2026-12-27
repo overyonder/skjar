@@ -74,7 +74,7 @@ bake :: proc(root: string, scale, tile, density: f32) -> [dynamic]u8 {
 			n += 1
 			sizes[weight][i] = u8(n)
 			f := &faces[n]
-			ui.bake_font(&f.font, &atlas, b, em, density, []bool{})
+			ui.bake_font(&f.font, &atlas, b, em, density, []u64{})
 			height := f.font.ascent - f.font.descent
 			f.leading = max(1, math.round(height * density)) / density
 			if gauntlet && (index == 3 && weight == 0 || index == 6 && weight == 1) {
