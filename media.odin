@@ -150,17 +150,26 @@ transport :: proc(
 	if ctx.reader != nil {
 		headless.describe(ctx, .Slider, "Playback position")
 	}
+	seconds := min(5, s.duration * 0.05)
+	steps: int
 	dragged, hover := slider(
 		ctx,
 		bar,
 		&fraction,
 		&t.seeking,
 		quiet = true,
-		step = s.duration > 0 ? min(0.05, f32(5 / s.duration)) : 0,
+		step = s.duration > 0 ? f32(seconds / s.duration) : 0,
 		id = ids.seek,
+		steps = &steps,
 	)
 	if s.duration > 0 {
-		if dragged do s.elapsed, seek = f64(fraction) * s.duration, true
+		if dragged {
+			seek = true
+			if steps != 0 {
+				at := s.elapsed + f64(steps) * seconds
+				s.elapsed = clamp(at, 0, s.duration)
+			} else do s.elapsed = f64(fraction) * s.duration
+		}
 		if hover do preview = f64(headless.fraction(bar, .Horizontal, ctx.input.mouse_x, ctx.input.mouse_y)) * s.duration
 	}
 	if ctx.reader != nil {

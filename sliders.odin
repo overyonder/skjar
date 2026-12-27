@@ -39,24 +39,28 @@ slider_at :: proc(
 	quiet := false,
 	step := f32(0.05),
 	id: u64 = 0,
+	steps: ^int = nil,
 ) -> (
 	dragged, over: bool,
 ) {
+	if steps != nil do steps^ = 0
 	d := headless.drag(ctx, r, held)
 	if d.active do value^ = headless.fraction(r, axis, d.x, d.y)
 	if ctx.reader != nil {
 		d.active |= headless.read_slider(ctx, r, value, id)
 	}
-	focused := false
-	if id != 0 && headless.visible_rect(ctx, r.x, r.y, r.w, r.h) {
+	tabbable := id != 0 && headless.visible_rect(ctx, r.x, r.y, r.w, r.h)
+	if tabbable {
 		append(&ctx.tab_order, id)
 		if d.active do ctx.focus = id
-		focused = ctx.focus == id && ctx.directions == nil && ctx.traversal == nil
 	}
+	keyboard := tabbable && ctx.directions == nil && ctx.traversal == nil
+	focused := keyboard && ctx.focus == id
 	if step > 0 {
 		n := headless.direction_adjust(ctx, r, axis)
-		if focused {
-			for k in headless.input_keys(ctx.input) {
+		if focused || (keyboard && ctx.tab_count > 0) {
+			for k, i in headless.input_keys(ctx.input) {
+				if headless.key_focus(ctx, i) != id do continue
 				if axis == .Horizontal {
 					n += int(k == .Right) - int(k == .Left)
 				} else {
@@ -65,6 +69,8 @@ slider_at :: proc(
 			}
 		}
 		if n != 0 {
+			// Let a stepped control retain its native precision.
+			if steps != nil && !d.active do steps^ = n
 			value^ = clamp(value^ + f32(n) * step, 0, 1)
 			d.active = true
 			ctx.animating = true

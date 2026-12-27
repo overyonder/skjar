@@ -298,8 +298,7 @@ edit_field :: proc(
 	for i in 0 ..= f.tab_count {
 		owner, end := f.focus, len(input_keys(f.input))
 		if i < f.tab_count {
-			tab :=
-				i < len(f.tabs) ? f.tabs[i] : f.input.buffer.tabs[i - len(f.tabs)]
+			tab := tab_at(f, i)
 			owner, end = tab.id, tab.before
 		}
 		if owner == id {

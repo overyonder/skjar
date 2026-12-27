@@ -274,6 +274,22 @@ navigate :: proc(ctx: ^Frame) {
 	}
 }
 
+@(private)
+tab_at :: #force_inline proc(ctx: ^Frame, i: int) -> Tab {
+	if i < len(ctx.tabs) do return ctx.tabs[i]
+	return ctx.input.buffer.tabs[i - len(ctx.tabs)]
+}
+
+// Return the control that had focus when this key arrived, even
+// if Tab moved focus again before the frame was drawn.
+key_focus :: proc(ctx: ^Frame, index: int) -> u64 {
+	for i in 0 ..< ctx.tab_count {
+		tab := tab_at(ctx, i)
+		if index <= tab.before do return tab.id
+	}
+	return ctx.focus
+}
+
 // Give a control a stable, nonzero ID to include it in keyboard
 // navigation. ID zero leaves keyboard handling to the caller.
 pressable :: proc(
