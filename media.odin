@@ -3,6 +3,7 @@ package skjar
 import "core:math"
 import "core:strconv"
 import "headless"
+import "platform"
 
 // A player presents decoded frames and reports actions. The
 // stream, playback clock and decoder stay with the application.
@@ -40,6 +41,18 @@ timecode :: proc(buf: []u8, seconds: f64) -> string {
 	buf[at], buf[at + 1], buf[at + 2] =
 		':', u8(n / 10 % 6) + '0', u8(n % 10) + '0'
 	return string(buf[:at + 3])
+}
+
+// A screen reader can interpret 49:02 as 49 hours and two minutes.
+@(private = "file")
+spoken_duration :: proc(buf: []u8, seconds: f64) -> string {
+	n := max(0, int(seconds))
+	h, m, s := n / 3600, n / 60 % 60, n % 60
+	at := 0
+	if h > 0 do at = len(platform.write_text(buf, h, h == 1 ? " hour " : " hours "))
+	if m > 0 do at += len(platform.write_text(buf[at:], m, m == 1 ? " minute " : " minutes "))
+	at += len(platform.write_text(buf[at:], s, s == 1 ? " second" : " seconds"))
+	return string(buf[:at])
 }
 
 // Pass a poster as the frame while paused before the first play.
@@ -169,12 +182,13 @@ transport :: proc(
 				at := s.elapsed + f64(steps) * seconds
 				s.elapsed = clamp(at, 0, s.duration)
 			} else do s.elapsed = f64(fraction) * s.duration
+			if s.elapsed < s.duration do s.ended = false
 		}
 		if hover do preview = f64(headless.fraction(bar, .Horizontal, ctx.input.mouse_x, ctx.input.mouse_y)) * s.duration
 	}
 	if ctx.reader != nil {
-		clock: [24]u8 = ---
-		headless.read_level_text(ctx, timecode(clock[:], s.elapsed))
+		clock: [64]u8 = ---
+		headless.read_level_text(ctx, spoken_duration(clock[:], s.elapsed))
 	}
 	y := r.y + 38
 	title := s.ended ? "Replay" : s.paused ? "Play" : "Pause"
