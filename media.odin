@@ -147,7 +147,10 @@ transport :: proc(
 	compact := s.has_audio && ids.volume != 0 && w < 411
 	if compact do bar.w = max(w-124, w*0.48)
 	fraction := s.duration > 0 ? f32(s.elapsed / s.duration) : 0
-	if ctx.reader != nil do headless.describe(ctx, .Slider, "Playback position")
+	if ctx.reader != nil {
+		clock: [24]u8 = ---
+		headless.describe(ctx, .Slider, "Playback position", value = timecode(clock[:], s.elapsed))
+	}
 	dragged, hover := slider(
 		ctx,
 		bar,

@@ -101,6 +101,19 @@ put_level :: proc(w: ^Bus_Writer, v: f64) {
 	append(&w.bus.out, ..bytes[:])
 }
 
+// Keep whole percentages exact when widening the slider's fraction.
+// Orca reads the decimal value as well as the percentage.
+spi_level :: proc(level: f32) -> f64 {
+	percent := int(level * 100 + 0.5)
+	if f32(percent) / 100 == level do return f64(percent) / 100
+	return f64(level)
+}
+
+spi_description :: proc(s: ^headless.Scene, n: headless.Accessible) -> string {
+	if n.role == .Slider do return ""
+	return headless.description(s, n)
+}
+
 put_cache_item :: proc(w: ^Bus_Writer, win: ^Window, i: int) {
 	s := &win.reader.public
 	n := s.items[i]
@@ -112,7 +125,7 @@ put_cache_item :: proc(w: ^Bus_Writer, win: ^Window, i: int) {
 	put_interfaces(w, n)
 	put_string(w, headless.phrase(s, n.title))
 	put_u32(w, spi_role[n.role].id)
-	put_string(w, headless.description(s, n))
+	put_string(w, spi_description(s, n))
 	put_state(w, win, i)
 }
 
@@ -193,9 +206,15 @@ atspi_call :: proc(win: ^Window, m: ^Bus_Message) {
 			w = respond(b, m, "v")
 			switch prop {
 			case "Name": put_signature(&w, "s"); put_string(&w, title)
-			case "Description", "HelpText", "AccessibleId", "Version", "ToolkitVersion", "Text":
+			case "Description":
 				put_signature(&w, "s")
-				put_string(&w, prop == "Description" || prop == "HelpText" ? headless.description(s, n) : "")
+				put_string(&w, spi_description(s, n))
+			case "Text":
+				put_signature(&w, "s")
+				put_string(&w, iface == VALUE && n.role == .Slider ? value : "")
+			case "HelpText", "AccessibleId", "Version", "ToolkitVersion":
+				put_signature(&w, "s")
+				put_string(&w, "")
 			case "ToolkitName": put_signature(&w, "s"); put_string(&w, "Skjár")
 			case "AtspiVersion": put_signature(&w, "s"); put_string(&w, "2.1")
 			case "Locale": put_signature(&w, "s"); put_string(&w, "en")
@@ -211,7 +230,7 @@ atspi_call :: proc(win: ^Window, m: ^Bus_Message) {
 				put_u32(&w, u32(utf8.rune_count_in_string(part)))
 			case "MinimumValue", "MaximumValue", "MinimumIncrement", "CurrentValue":
 				put_signature(&w, "d")
-				put_level(&w, prop == "CurrentValue" ? f64(n.level) : prop == "MaximumValue" ? 1 : 0)
+				put_level(&w, prop == "CurrentValue" ? spi_level(n.level) : prop == "MaximumValue" ? 1 : 0)
 			case:
 				resize(&b.out, w.start)
 				spi_error(b, m, "org.freedesktop.DBus.Error.UnknownProperty")
