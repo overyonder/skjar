@@ -326,7 +326,9 @@ publish_access :: proc(win: ^Window) {
 		if n.disabled != prev.disabled {
 			reader_event(b, s, i, "StateChanged", "enabled", int(!n.disabled))
 		}
-		if i == s.adjusted && i == s.focus && n.level != prev.level {
+		// On first focus Orca reads the label and current value together.
+		// A second announcement would interrupt the label.
+		if i == s.adjusted && i == s.focus && i == old.focus && n.level != prev.level {
 			reader_event(b, s, i, "PropertyChange",
 				"accessible-value", 0)
 		}
