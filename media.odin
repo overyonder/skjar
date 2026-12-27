@@ -148,8 +148,7 @@ transport :: proc(
 	if compact do bar.w = max(w-124, w*0.48)
 	fraction := s.duration > 0 ? f32(s.elapsed / s.duration) : 0
 	if ctx.reader != nil {
-		clock: [24]u8 = ---
-		headless.describe(ctx, .Slider, "Playback position", value = timecode(clock[:], s.elapsed))
+		headless.describe(ctx, .Slider, "Playback position")
 	}
 	dragged, hover := slider(
 		ctx,
@@ -163,6 +162,10 @@ transport :: proc(
 	if s.duration > 0 {
 		if dragged do s.elapsed, seek = f64(fraction) * s.duration, true
 		if hover do preview = f64(headless.fraction(bar, .Horizontal, ctx.input.mouse_x, ctx.input.mouse_y)) * s.duration
+	}
+	if ctx.reader != nil {
+		clock: [24]u8 = ---
+		headless.read_level_text(ctx, timecode(clock[:], s.elapsed))
 	}
 	y := r.y + 38
 	title := s.ended ? "Replay" : s.paused ? "Play" : "Pause"

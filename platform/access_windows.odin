@@ -115,7 +115,8 @@ publish_access :: proc(win: ^Window) {
 			}
 			a.notify(provider(a, i), key, before, after)
 		}
-		if n.level != prev.level {
+		if n.level != prev.level &&
+		   (n.role != .Slider || i == s.adjusted && i == s.focus) {
 			before := Variant{kind = 5, data = {transmute(uintptr)(f64(prev.level)*100), 0}}
 			after := Variant{kind = 5, data = {transmute(uintptr)(f64(n.level)*100), 0}}
 			a.notify(provider(a, i), 30047, before, after)

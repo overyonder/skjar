@@ -32,7 +32,7 @@ Scene :: struct {
 	items: [dynamic]Accessible,
 	words: [dynamic]u8,
 	editors: [dynamic]Reader_Editor,
-	focus: int,
+	focus, adjusted: int,
 	scale: f32,
 	// The application identifies the active page, dialog and
 	// selection. Full input shields change the visible layer.
@@ -158,7 +158,8 @@ reader_frame :: proc(
 	clear(&s.items)
 	clear(&s.words)
 	clear(&s.editors)
-	s.focus, s.scale, s.scope, s.layer = 0, scale, {}, 0
+	s.focus, s.adjusted = 0, 0
+	s.scale, s.scope, s.layer = scale, {}, 0
 	name := remember(s, title)
 	bounds := Rect{0, 0, width, height}
 	append(&s.items,
@@ -396,17 +397,38 @@ read_focus :: proc(ctx: ^Frame, rect: Rect) {
 	}
 }
 
-read_slider :: proc(ctx: ^Frame, bounds: Rect, value: ^f32) -> bool {
+read_slider :: proc(
+	ctx: ^Frame, bounds: Rect, value: ^f32, id: u64 = 0,
+) -> bool {
 	r := ctx.reader
 	state: Interaction
 	describe(ctx, .Slider, "Level")
-	reader_control(ctx, bounds, 0, true, &state)
+	reader_control(ctx, bounds, id, true, &state)
 	if r.last == 0 do return false
-	n := &r.build.items[r.last]
-	changed := state.focused && r.request.action == .Set
-	if changed do value^ = clamp(r.request.value, 0, 1)
-	n.level = value^
-	return changed
+	if state.focused && id != 0 do ctx.focus = id
+	if !state.focused || r.request.action != .Set do return false
+	value^ = clamp(r.request.value, 0, 1)
+	return true
+}
+
+// Playback advances on its own. Update the value every frame,
+// but only announce a change the listener made.
+read_level :: proc(
+	ctx: ^Frame, level: f32, focused, adjusted: bool,
+) {
+	r := ctx.reader
+	if r.last == 0 do return
+	s := &r.build
+	s.items[r.last].level = level
+	if focused || adjusted do s.focus = r.last
+	if adjusted do s.adjusted = r.last
+}
+
+read_level_text :: proc(ctx: ^Frame, value: string) {
+	r := ctx.reader
+	if r.last == 0 do return
+	s := &r.build
+	s.items[r.last].value = remember(s, value)
 }
 
 // Non-client window controls have their own desktop shortcuts

@@ -44,7 +44,9 @@ slider_at :: proc(
 ) {
 	d := headless.drag(ctx, r, held)
 	if d.active do value^ = headless.fraction(r, axis, d.x, d.y)
-	if ctx.reader != nil do d.active |= headless.read_slider(ctx, r, value)
+	if ctx.reader != nil {
+		d.active |= headless.read_slider(ctx, r, value, id)
+	}
 	focused := false
 	if id != 0 && headless.visible_rect(ctx, r.x, r.y, r.w, r.h) {
 		append(&ctx.tab_order, id)
@@ -67,6 +69,9 @@ slider_at :: proc(
 			d.active = true
 			ctx.animating = true
 		}
+	}
+	if ctx.reader != nil {
+		headless.read_level(ctx, value^, focused, d.active)
 	}
 	track(
 		ctx,

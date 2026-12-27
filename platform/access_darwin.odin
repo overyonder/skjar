@@ -229,7 +229,18 @@ publish_access :: proc(win: ^Window) {
 			#partial switch n.role {
 			case .Check, .Radio, .Tab:
 				el->setAccessibilityValue(Foundation.Number.numberWithInt(i32(n.toggle)))
-			case .Slider, .Progress: el->setAccessibilityValue(Foundation.Number.numberWithDouble(f64(max(0, n.level))))
+			case .Slider, .Progress:
+				level := f64(max(0, n.level))
+				el->setAccessibilityValue(
+					Foundation.Number.numberWithDouble(level),
+				)
+				if value != headless.phrase(old, prev.value) {
+					if value != "" {
+						text := Foundation.to_ns_string(value)
+						el->setAccessibilityValueDescription(text)
+						text->release()
+					} else do el->setAccessibilityValueDescription(nil)
+				}
 			case .Field, .Search:
 				content := Foundation.to_ns_string(value)
 				el->setAccessibilityValue(content)
@@ -241,7 +252,12 @@ publish_access :: proc(win: ^Window) {
 					help->release()
 				} else if !variant do el->setAccessibilityHelp(nil)
 			}
-			if !variant do NS.AccessibilityPostNotification(el, auto_cast NS.AccessibilityValueChangedNotification)
+			if !variant && (n.role != .Slider ||
+			   i == s.adjusted && i == s.focus) {
+				NS.AccessibilityPostNotification(
+					el, auto_cast NS.AccessibilityValueChangedNotification,
+				)
+			}
 		}
 		if (n.role == .Field || n.role == .Search) && (variant || n.caret != prev.caret || n.mark != prev.mark) {
 			left := clamp(int(min(n.caret, n.mark)), 0, len(value))
