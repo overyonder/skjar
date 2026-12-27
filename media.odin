@@ -208,7 +208,13 @@ transport :: proc(
 			quiet = true,
 			id = ids.volume,
 		)
-		if change do s.volume, s.muted = int(math.round(v * 100)), false
+		if change {
+			s.volume, s.muted = int(math.round(v * 100)), false
+			if ctx.reader != nil {
+				level := f32(s.volume) / 100
+				headless.read_level(ctx, level, true, true)
+			}
+		}
 		if compact {
 			label(ctx, {left+bar.w+8, r.y+6, w-bar.w-8, 30}, string(buf[:n]), p[.Secondary], mono, .Right)
 			return

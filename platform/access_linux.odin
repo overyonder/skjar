@@ -229,7 +229,7 @@ reader_event :: proc(b: ^Bus, s: ^headless.Scene, i: int, event, detail: string,
 	put_u32(&w, u32(length))
 	if detail == "accessible-value" {
 		put_signature(&w, "d")
-		put_level(&w, spi_level(s.items[i].level))
+		put_level(&w, headless.accessible_level(s.items[i].level))
 	} else if event == "PropertyChange" || event == "TextChanged" {
 		put_signature(&w, "s")
 		put_string(&w, text)
@@ -347,7 +347,7 @@ publish_access :: proc(win: ^Window) {
 		a.active = win.focused
 		reader_event(b, s, 1, "StateChanged", "active", int(a.active))
 	}
-	if refresh || s.focus != old.focus || s.focus > 0 && s.items[s.focus].serial != old.items[old.focus].serial {
+	if refresh || headless.focus_changed(s, old) {
 		if !refresh && old.focus != 0 do reader_event(b, old, old.focus, "StateChanged", "focused", 0)
 		if s.focus != 0 do reader_event(b, s, s.focus, "StateChanged", "focused", 1)
 	}

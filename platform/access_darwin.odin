@@ -230,7 +230,7 @@ publish_access :: proc(win: ^Window) {
 			case .Check, .Radio, .Tab:
 				el->setAccessibilityValue(Foundation.Number.numberWithInt(i32(n.toggle)))
 			case .Slider, .Progress:
-				level := f64(max(0, n.level))
+				level := headless.accessible_level(max(0, n.level))
 				el->setAccessibilityValue(
 					Foundation.Number.numberWithDouble(level),
 				)
@@ -270,7 +270,7 @@ publish_access :: proc(win: ^Window) {
 		}
 	}
 	if changed do NS.AccessibilityPostNotification(win.native.view, auto_cast NS.AccessibilityLayoutChangedNotification)
-	if s.focus != 0 && (s.focus != old.focus || changed) {
+	if s.focus != 0 && headless.focus_changed(s, old) {
 		NS.AccessibilityPostNotification(ax_child(win, s.focus), auto_cast NS.AccessibilityFocusedUIElementChangedNotification)
 	}
 }

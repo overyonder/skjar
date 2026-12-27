@@ -194,6 +194,23 @@ publish_reader :: proc(r: ^Reader) {
 	sync.mutex_unlock(&r.guard)
 }
 
+// Content elsewhere can change while a control retains focus.
+focus_changed :: proc(s, old: ^Scene) -> bool {
+	i := s.focus
+	return i != old.focus ||
+	       i != 0 && s.items[i].serial != old.items[i].serial
+}
+
+// Widen whole percentages exactly. Keep the full resolution of
+// other values, such as a position in a long recording.
+accessible_level :: proc(level: f32, scale: f64 = 1) -> f64 {
+	percent := int(level * 100 + 0.5)
+	if f32(percent) / 100 == level {
+		return f64(percent) * scale / 100
+	}
+	return f64(level) * scale
+}
+
 readable_action :: proc(n: Accessible) -> bool {
 	return n.role >= .Button && n.role <= .Slider && !n.disabled
 }

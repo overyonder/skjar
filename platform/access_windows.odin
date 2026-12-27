@@ -117,8 +117,10 @@ publish_access :: proc(win: ^Window) {
 		}
 		if n.level != prev.level &&
 		   (n.role != .Slider || i == s.adjusted && i == s.focus) {
-			before := Variant{kind = 5, data = {transmute(uintptr)(f64(prev.level)*100), 0}}
-			after := Variant{kind = 5, data = {transmute(uintptr)(f64(n.level)*100), 0}}
+			x := headless.accessible_level(prev.level, 100)
+			y := headless.accessible_level(n.level, 100)
+			before := Variant{kind = 5, data = {transmute(uintptr)x, 0}}
+			after := Variant{kind = 5, data = {transmute(uintptr)y, 0}}
 			a.notify(provider(a, i), 30047, before, after)
 		}
 		if role_api(n.role) == .Value && s.focus == i {
@@ -134,7 +136,7 @@ publish_access :: proc(win: ^Window) {
 		}
 	}
 	if changed do a.change(provider(a, 1), 2, nil, 0) // ChildrenInvalidated
-	if s.focus != 0 && (s.focus != old.focus || changed) {
+	if s.focus != 0 && headless.focus_changed(s, old) {
 		a.event(provider(a, s.focus), 20005)
 	}
 }

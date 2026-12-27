@@ -173,7 +173,8 @@ ui_level :: proc "system" (p: ^Interface, out: ^f64) -> u32 {
 	sync.mutex_lock(&a.reader.guard)
 	defer sync.mutex_unlock(&a.reader.guard)
 	if !current(p.node) do return 0x80040201
-	out^ = f64(max(0, a.reader.public.items[i].level))*100
+	level := max(0, a.reader.public.items[i].level)
+	out^ = headless.accessible_level(level, 100)
 	return w.S_OK
 }
 
