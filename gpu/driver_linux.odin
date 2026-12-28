@@ -59,8 +59,13 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 	if list != "" {
 		// Files, whatever card they are for, or folders
 		for path in strings.split_iterator(&list, ":") {
-			if os.is_directory(path) do add_folder(path, wanted[:cards], found, &count)
-			else do add_driver(path, "", found, &count)
+			if os.is_directory(path) {
+				add_folder(path, wanted[:cards], found, &count)
+			} else {
+				slash := strings.last_index_byte(path, '/')
+				folder := slash < 0 ? "." : path[:slash]
+				add_driver(linux.AT_FDCWD, folder, strings.clone_to_cstring(path, temp), nil, found, &count)
+			}
 		}
 		return order_drivers(found[:count], cards)
 	}
@@ -83,28 +88,62 @@ find_drivers :: proc(found: ^[MOST_DRIVERS]string) -> []string {
 	return order_drivers(found[:count], cards)
 }
 
+// Borrow the names on each directory page. A manifest may be
+// a symlink. Open it by name and examine the file we actually got.
 @(private = "file")
 add_folder :: proc(folder: string, cards: []string, found: ^[MOST_DRIVERS]string, count: ^int) {
-	files, problem := os.read_all_directory_by_path(folder, context.temp_allocator)
-	if problem != nil do return
-	for file in files do if strings.has_suffix(file.name, ".json") {
-		for card in cards do add_driver(file.fullpath, card, found, count)
+	if len(cards) == 0 || count^ == len(found) do return
+	dir, err := linux.open(strings.clone_to_cstring(folder, context.temp_allocator), {.DIRECTORY, .CLOEXEC})
+	if err != .NONE do return
+	defer linux.close(dir)
+	page: [4096]u8 = ---
+	for count^ < len(found) {
+		size, issue := linux.getdents(dir, page[:])
+		if issue == .EINTR do continue
+		if issue != .NONE || size == 0 do return
+		at := 0
+		for entry in linux.dirent_iterate_buf(page[:size], &at) {
+			name := linux.dirent_name(entry)
+			if strings.has_suffix(name, ".json") {
+				add_driver(dir, folder, cstring(raw_data(name)), cards, found, count)
+			}
+		}
 	}
 }
 
-// Take the library from a driver's file, if its name says that it's for this
-// card.
+// Read each manifest once, even on a laptop with several cards.
 @(private = "file")
-add_driver :: proc(path, card: string, found: ^[MOST_DRIVERS]string, count: ^int) {
-	if count^ == len(found) || strings.contains(path, ".i686.") do return
-	file, problem := os.read_entire_file(path, context.temp_allocator)
-	if problem != nil do return
+add_driver :: proc(
+	dir: linux.Fd, folder: string, path: cstring, cards: []string,
+	found: ^[MOST_DRIVERS]string, count: ^int,
+) {
+	if count^ == len(found) || strings.contains(string(path), ".i686.") do return
+	fd, err := linux.openat(dir, path, {.CLOEXEC, .NONBLOCK})
+	if err != .NONE do return
+	defer linux.close(fd)
+	info: linux.Stat
+	if linux.fstat(fd, &info) != .NONE || info.mode & linux.S_IFMT != linux.S_IFREG || int(info.size) <= 0 do return
+	file := non_zero_make([]u8, int(info.size), context.temp_allocator)
+	for rest := file; len(rest) != 0; {
+		n, issue := linux.read(fd, rest)
+		if issue == .EINTR do continue
+		if issue != .NONE || n == 0 do return
+		rest = rest[n:]
+	}
 	text := string(file)
-	if value_of(text, "library_arch") == "32" do return
-	library := value_of(text, "library_path")
-	if library == "" || !strings.contains(library, card) do return
+	if value_of(text, `"library_arch"`) == "32" do return
+	library := value_of(text, `"library_path"`)
+	if library == "" do return
+	if len(cards) != 0 {
+		match := false
+		for card in cards do if strings.contains(library, card) {
+			match = true
+			break
+		}
+		if !match do return
+	}
 	if library[0] != '/' && strings.contains_rune(library, '/') {
-		library = strings.concatenate({path[:max(0, strings.last_index_byte(path, '/'))], "/", library}, context.temp_allocator)
+		library = strings.concatenate({folder, "/", library}, context.temp_allocator)
 	}
 	for known in found[:count^] do if known == library do return
 	found[count^] = library
@@ -114,11 +153,10 @@ add_driver :: proc(path, card: string, found: ^[MOST_DRIVERS]string, count: ^int
 // These files are JSON, but only two of their texts matter.
 @(private = "file")
 value_of :: proc(text, name: string) -> string {
-	at := strings.index(text, name)
-	if at < 0 do return ""
-	rest := text[at + len(name):]
-	parts := strings.split_n(rest, "\"", 4, context.temp_allocator)
-	return len(parts) == 4 && strings.contains_rune(parts[1], ':') ? parts[2] : ""
+	_, _, rest := strings.partition(text, name)
+	colon, _, quoted := strings.partition(rest, `"`)
+	value, end, _ := strings.partition(quoted, `"`)
+	return end != "" && strings.contains_rune(colon, ':') ? value : ""
 }
 
 // With several cards, as in many laptops, ask each driver what it has. That takes
