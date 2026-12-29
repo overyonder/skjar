@@ -20,7 +20,7 @@ Folder_Filter :: struct {
 Directory :: struct {
 	folder:  string,
 	entries: []os.File_Info,
-	rows:    []int,
+	rows:    []u32,
 	list:    headless.List,
 	issue:   string,
 	pending: bool,
@@ -36,7 +36,7 @@ Directory_Read :: struct {
 	dir:                  string,
 	filter:               Folder_Filter,
 	entries:              []os.File_Info,
-	order, matches, rows: []int,
+	order, matches, rows: []u32,
 	issue:                string,
 }
 
@@ -46,7 +46,7 @@ index_folder :: proc(src: ^Directory_Read, prefix: string) {
 		src.rows = src.order
 		return
 	}
-	if src.matches == nil do src.matches = make([]int, len(src.order), virtual.arena_allocator(&src.arena))
+	if src.matches == nil do src.matches = make([]u32, len(src.order), virtual.arena_allocator(&src.arena))
 	show := src.filter.hidden || strings.has_prefix(prefix, ".")
 	n := 0
 	for id in src.order {
@@ -73,7 +73,7 @@ read_directory :: proc(src: ^Directory_Read) {
 	src.entries = files
 	f := src.filter
 	// Discard ineligible entries before sorting just the indices.
-	order := make([]int, len(files), allocator)
+	order := make([]u32, len(files), allocator)
 	n := 0
 	for &item, i in files {
 		if item.name == "" do continue
@@ -81,11 +81,11 @@ read_directory :: proc(src: ^Directory_Read) {
 			if !f.files || item.type != .Regular do continue
 			if f.suffix != "" && item.name != f.preferred && !strings.has_suffix(item.name, f.suffix) do continue
 		}
-		order[n] = i
+		order[n] = u32(i)
 		n += 1
 	}
 	src.order = order[:n]
-	slice.sort_by_with_data(src.order, proc(i, j: int, data: rawptr) -> bool {
+	slice.sort_by_with_data(src.order, proc(i, j: u32, data: rawptr) -> bool {
 			s := (^Directory_Read)(data)
 			a, b := &s.entries[i], &s.entries[j]
 			prefer := s.filter.preferred

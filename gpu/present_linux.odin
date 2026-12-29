@@ -607,10 +607,8 @@ modifier_supports_dmabuf_export :: proc(
 		sType      = .PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
 		handleType = {.DMA_BUF_EXT},
 	}
-	mod_stype :=
-		vk.StructureType.PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT
 	mod_info := vk.PhysicalDeviceImageDrmFormatModifierInfoEXT {
-		sType             = mod_stype,
+		sType             = .PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
 		pNext             = &ext_info,
 		drmFormatModifier = mod,
 		sharingMode       = .EXCLUSIVE,
@@ -750,10 +748,8 @@ create_dmabuf_ring :: proc(
 		return false
 	}
 
-	list_stype :=
-		vk.StructureType.IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT
 	mod_create := vk.ImageDrmFormatModifierListCreateInfoEXT {
-		sType                  = list_stype,
+		sType                  = .IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT,
 		drmFormatModifierCount = u32(len(candidates)),
 		pDrmFormatModifiers    = raw_data(candidates),
 	}
