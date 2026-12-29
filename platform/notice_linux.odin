@@ -39,8 +39,14 @@ show_notice :: proc(win: ^Window, pixels: []u32, w, h: int, scale: f32) -> bool 
 	c.pixels = (cast([^]u32)addr)[:w*h]
 	copy(c.pixels, pixels)
 	c.extent = {u32(f32(w)/scale), u32(f32(h)/scale)}
-	pool, region := wl_alloc_id(wire), wl_alloc_id(wire)
-	c.surface, c.role, c.viewport, c.buffer = wl_alloc_id(wire), wl_alloc_id(wire), wl_alloc_id(wire), wl_alloc_id(wire)
+	// The compositor cuts us off if a new number arrives before the one below it,
+	// so take them in the order they're sent.
+	pool := wl_alloc_id(wire)
+	c.buffer = wl_alloc_id(wire)
+	c.surface = wl_alloc_id(wire)
+	c.role = wl_alloc_id(wire)
+	c.viewport = wl_alloc_id(wire)
+	region := wl_alloc_id(wire)
 	OVERLAY, BOTTOM, ARGB8888 :: 3, 2, 0
 	args: [32]u32
 	args[0], args[1], args[2], args[3] = c.role, c.surface, 0, OVERLAY
