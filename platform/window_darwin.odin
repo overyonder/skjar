@@ -326,6 +326,16 @@ _open_window :: proc(
 	return .None
 }
 
+// When a program closes, macOS can give the front to Finder instead of the one that started it.
+// Asking for the front may be refused, so put the window above the others as well.
+come_forward :: proc(win: ^Window) {
+	NS.scoped_autoreleasepool()
+	if win.native.window == nil do return
+	win.native.window->makeKeyAndOrderFront(nil)
+	win.native.window->orderFrontRegardless()
+	NS.Application.sharedApplication()->activate()
+}
+
 _close_window :: proc(win: ^Window) {
 	NS.scoped_autoreleasepool()
 	n := &win.native
