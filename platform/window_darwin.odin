@@ -217,7 +217,9 @@ view_class :: proc() -> ObjC.Class {
 		auto_cast mac_appearance,
 		"v@:",
 	)
-	for name in ([6]cstring{"windowDidResize:", "windowDidChangeScreen:", "windowDidChangeBackingProperties:", "windowDidMiniaturize:", "windowDidDeminiaturize:", "windowDidExpose:"}) {
+	// A picture drawn while the window is covered may never reach the screen,
+	// so draw again when any of it can be seen.
+	for name in ([7]cstring{"windowDidResize:", "windowDidChangeScreen:", "windowDidChangeBackingProperties:", "windowDidMiniaturize:", "windowDidDeminiaturize:", "windowDidExpose:", "windowDidChangeOcclusionState:"}) {
 		view_method(cls, name, auto_cast mac_change, "v@:@")
 	}
 	view_method(
@@ -416,12 +418,40 @@ _wake_dispatcher :: proc(d: ^Dispatcher) {post_wake(
 		&d.native.wake,
 	)}
 
+// macOS naps a program that looks idle, and can then stretch a wait of
+// milliseconds to many seconds. A short wait means that something is under
+// way, so hold the nap off until the next long one. Polling says nothing.
+@(private)
+hold_nap :: proc(timeout_ms: i32) {
+	@(static) activity: ^Foundation.Object
+	short := timeout_ms > 0 && timeout_ms < 1000
+	if timeout_ms == 0 || short == (activity != nil) do return
+	info := Foundation.ProcessInfo.processInfo()
+	if !short {
+		intrinsics.objc_send(nil, info, "endActivity:", activity)
+		activity->release()
+		activity = nil
+		return
+	}
+	// NSActivityUserInitiatedAllowingIdleSystemSleep
+	options :: u64(0xefffff)
+	activity = intrinsics.objc_send(
+		^Foundation.Object,
+		info,
+		"beginActivityWithOptions:reason:",
+		options,
+		Foundation.AT("Work in progress"),
+	)
+	if activity != nil do activity->retain()
+}
+
 @(private)
 app_events :: proc(
 	windows: []^Window,
 	timeout_ms: i32,
 ) -> bool {
 	NS.scoped_autoreleasepool()
+	hold_nap(timeout_ms)
 	app := NS.Application.sharedApplication()
 	until := NS.Date.distantFuture()
 	if timeout_ms >= 0 do until = NS.Date.dateWithTimeIntervalSinceNow(NS.TimeInterval(timeout_ms) / 1000)
@@ -449,7 +479,9 @@ _poll_events :: proc(
 
 _wait_events :: proc(win: ^Window, timeout_ms: i32) -> bool {
 	windows := [1]^Window{win}
-	return app_events(windows[:], timeout_ms)
+	// A dialog or a menu can take the event that wake_window sent.
+	woken := sync.atomic_load(&win.native.wake) != 0
+	return app_events(windows[:], woken ? 0 : timeout_ms)
 }
 
 _dispatch :: proc(d: ^Dispatcher, timeout_ms: i32) -> bool {
