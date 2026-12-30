@@ -195,9 +195,18 @@ show_modifiers :: proc(win: ^Window) {
 	i.command_down = keys.COMMAND <= mods
 }
 
-// The three rows of letters, from the first key of the upper one
-@(rodata)
-english := "qwertyuiop    asdfghjkl     zxcvbnm"
+_letter_key :: proc(win: ^Window, letter: rune) -> (place: u8, known: bool) {
+	if win == nil do return
+	k := &win.native.keyboard
+	for group in 0 ..< k.layout.count {
+		// The desktop's numbers are the PC's and eight more.
+		for code in u32(24) ..= 61 {
+			s, _ := keys.key_symbol(&k.layout, code, {}, k.group + group)
+			if keys.character(s) == letter do return u8(code - 8), true
+		}
+	}
+	return 0, k.layout.count > 0
+}
 
 // By the layout's own number for the key, which X11 uses as well
 press_key :: proc(win: ^Window, code: u32, down: bool) {

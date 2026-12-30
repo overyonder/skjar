@@ -160,6 +160,26 @@ buffer_size :: proc(win: ^Window) -> (width, height: u32) {
 	), pixels(win.height, win.scale)
 }
 
+// The three rows of letters, from the first key of the upper one
+@(private, rodata)
+english := "qwertyuiop    asdfghjkl     zxcvbnm"
+
+// Where the user has each letter from a to z, for a program that takes keys by
+// their place. These are a PC's numbers for them: Q is 16 on an English keyboard
+// and 30 on a French one. A layout without all the letters goes by the English
+// keyboard. They're all 0 when nothing has said what the layout is.
+letter_keys :: proc(win: ^Window = nil) -> (places: [26]u8) {
+	FIRST :: 16
+	for &place, i in places {
+		known: bool
+		place, known = _letter_key(win, 'a' + rune(i))
+		if !known do return {}
+		if place != 0 do continue
+		for letter, at in english do if letter != ' ' do places[int(letter - 'a')] = u8(FIRST + at)
+		return
+	}
+	return
+}
 
 /*
 Opens a native toplevel window and determines its initial size.

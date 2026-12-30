@@ -266,6 +266,11 @@ _output_size :: proc(win: ^Window) -> (width, height: int) {
 	return int(s.width * z), int(s.height * z)
 }
 
+// No program here takes keys by their place yet.
+_letter_key :: proc(_: ^Window, _: rune) -> (place: u8, known: bool) {
+	return
+}
+
 _open_window :: proc(
 	win: ^Window,
 	title, app_id: cstring,

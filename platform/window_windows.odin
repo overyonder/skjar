@@ -13,6 +13,7 @@ _VULKAN_SOFTWARE_LIB :: "vk_swiftshader.dll" // Ship SwiftShader beside the prog
 foreign import user32 "system:User32.lib"
 foreign user32 {
 	MsgWaitForMultipleObjectsEx :: proc(count: u32, handles: [^]w.HANDLE, ms, mask, flags: u32) -> u32 ---
+	VkKeyScanW                  :: proc(character: u16) -> i16 ---
 }
 
 Native_Window :: struct {
@@ -94,6 +95,12 @@ _output_size :: proc(win: ^Window) -> (width, height: int) {
 		return int(r.right - r.left), int(r.bottom - r.top)
 	}
 	return
+}
+
+_letter_key :: proc(_: ^Window, letter: rune) -> (place: u8, known: bool) {
+	key := VkKeyScanW(u16(letter))
+	if key == -1 do return 0, true
+	return u8(w.MapVirtualKeyW(u32(key & 0xff), w.MAPVK_VK_TO_VSC)), true
 }
 
 virtual_key :: proc(key: w.WPARAM) -> headless.Key {
