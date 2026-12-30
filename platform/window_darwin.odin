@@ -324,7 +324,7 @@ _open_window :: proc(
 	name->release()
 	n.window->center()
 	n.window->makeKeyAndOrderFront(nil)
-	app->activate()
+	app->activateIgnoringOtherApps(true)
 	geometry(win)
 	appearance(win)
 	win.focused = n.window->isKeyWindow()
@@ -334,12 +334,13 @@ _open_window :: proc(
 // When a program closes, macOS can give the front to Finder instead of the one that started it.
 // Asking for the front may be refused, so put the window above the others as well. macOS also
 // ignores it while a full-screen program's space is still closing, so app_events asks again.
+// macOS 15 can drop every plain activate, so use the older call, as OpenJFX and SDL do.
 come_forward :: proc(win: ^Window) {
 	NS.scoped_autoreleasepool()
 	if win.native.window == nil do return
 	win.native.window->makeKeyAndOrderFront(nil)
 	win.native.window->orderFrontRegardless()
-	NS.Application.sharedApplication()->activate()
+	NS.Application.sharedApplication()->activateIgnoringOtherApps(true)
 	win.native.forward = time.tick_now()
 	win.native.asked = win.native.forward
 }
@@ -354,7 +355,7 @@ ask_again :: proc(win: ^Window) {
 	if n.window == nil || bool(NS.RunningApplication.currentApplication()->isActive()) || time.tick_since(n.forward) > FRONT_LIMIT {
 		n.forward = {}
 	} else if time.tick_since(n.asked) >= FRONT_AGAIN {
-		NS.Application.sharedApplication()->activate()
+		NS.Application.sharedApplication()->activateIgnoringOtherApps(true)
 		n.asked = time.tick_now()
 	}
 }
