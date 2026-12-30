@@ -277,6 +277,13 @@ mac_key :: proc "c" (
 	}
 	// A composing input method gets first refusal on Return and arrows.
 	if w.native.marked == nil do key_event(w, k, true, event->isARepeat())
+	if .Command in flags || .Control in flags {
+		#partial switch k {
+		case .Plus:  w.input.zoom_steps += 1
+		case .Minus: w.input.zoom_steps -= 1
+		case .Num0:  w.input.zoom_reset, w.input.zoom_steps = true, 0
+		}
+	}
 	if .Command in flags {
 		if k == .W || k == .Q do close_request(w)
 		return
