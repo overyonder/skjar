@@ -31,23 +31,9 @@ clear_side_strip :: proc(s: ^Side_Strip, title: string) {
 	s.looked = time.tick_now()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	d := &s.wire
-	if !s.asked {
-		s.asked = true
-		if !open_x11_display(d) do return
-		if !x11_atoms(d, {"_NET_CLIENT_LIST", "_NET_WM_NAME"}, s.atoms[:]) do close_x11_display(d)
-	}
-	if !d.open do return
-
 	over: u32
 	defer s.over = over
-	list, listed := get_property(d, d.root, s.atoms[0], 4096)
-	if !listed do return
-	windows := property_words(list)
-	first: u32
-	for id in windows {
-		name := get_property(d, id, s.atoms[1], 256) or_continue
-		if string(name.bytes) == title do first = id
-	}
+	windows, first := titled_window(s, title)
 	if first == 0 do return
 	area, placed := x11_area(d, first)
 	if !placed do return
@@ -59,7 +45,8 @@ clear_side_strip :: proc(s: ^Side_Strip, title: string) {
 		if strip.h < 3 * strip.w do continue // A message or a dialogue
 		across := min(strip.x + strip.w, area.x + area.w) - max(strip.x, area.x)
 		down := min(strip.y + strip.h, area.y + area.h) - max(strip.y, area.y)
-		if 2 * across > strip.w && 2 * down > strip.h do over = id
+		// Centred on the edge between two windows, it covers half its own width of each.
+		if 4 * across > strip.w && 2 * down > strip.h do over = id
 	}
 	if over == 0 || over != s.over do return
 	UNMAP_WINDOW :: 10
@@ -67,8 +54,45 @@ clear_side_strip :: proc(s: ^Side_Strip, title: string) {
 	flush_x11(d)
 }
 
+// Some programs draw at the size they asked for, and miss the one a tiling desktop
+// gave them if it came before they had anything to draw. Send it again. Nobody acts
+// on the size they already have, so a slightly narrower one goes first.
+// A window that still has the shape of `w` by `h` got what it asked for.
+repeat_size :: proc(s: ^Side_Strip, title: string, w, h: i32) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	_, window := titled_window(s, title)
+	if window == 0 do return
+	area, placed := x11_area(&s.wire, window)
+	if !placed || area.w < 2 || abs(area.w * h - area.h * w) < 4 * max(w, h) do return
+	for width in ([?]i32{area.w - 1, area.w}) {
+		e := X11_Event{configure = {event = window, window = window, x = i16(area.x), y = i16(area.y), width = u16(width), height = u16(area.h)}}
+		e.kind = .Configure
+		send_event(&s.wire, window, 0, &e)
+	}
+	flush_x11(&s.wire)
+}
+
 close_side_strip :: proc(s: ^Side_Strip) {
 	close_x11_display(&s.wire)
+}
+
+// Every window on the desktop, and the one with this title
+@(private = "file")
+titled_window :: proc(s: ^Side_Strip, title: string) -> (windows: []u32, found: u32) {
+	d := &s.wire
+	if !s.asked {
+		s.asked = true
+		if !open_x11_display(d) do return
+		if !x11_atoms(d, {"_NET_CLIENT_LIST", "_NET_WM_NAME"}, s.atoms[:]) do close_x11_display(d)
+	}
+	if !d.open do return
+	list, _ := get_property(d, d.root, s.atoms[0], 4096)
+	windows = property_words(list)
+	for id in windows {
+		name := get_property(d, id, s.atoms[1], 256) or_continue
+		if string(name.bytes) == title do found = id
+	}
+	return
 }
 
 // Where a window is on the screen, without its frame
