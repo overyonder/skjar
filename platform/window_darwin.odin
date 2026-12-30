@@ -4,6 +4,7 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:strings"
 import "core:sync"
+import "core:time"
 import Foundation "core:sys/darwin/Foundation"
 import ObjC "core:sys/darwin/ObjectiveC"
 import NS "vendor:darwin/AppKit"
@@ -23,6 +24,8 @@ Native_Window :: struct {
 	marquee:   Marquee_Output,
 	notice:    Notice,
 	access:    ^Foundation.MutableArray,
+	forward:   time.Tick, // When it began to ask for the front
+	asked:     time.Tick,
 }
 
 Native_Dispatcher :: struct {
@@ -329,13 +332,31 @@ _open_window :: proc(
 }
 
 // When a program closes, macOS can give the front to Finder instead of the one that started it.
-// Asking for the front may be refused, so put the window above the others as well.
+// Asking for the front may be refused, so put the window above the others as well. macOS also
+// ignores it while a full-screen program's space is still closing, so app_events asks again.
 come_forward :: proc(win: ^Window) {
 	NS.scoped_autoreleasepool()
 	if win.native.window == nil do return
 	win.native.window->makeKeyAndOrderFront(nil)
 	win.native.window->orderFrontRegardless()
 	NS.Application.sharedApplication()->activate()
+	win.native.forward = time.tick_now()
+	win.native.asked = win.native.forward
+}
+
+FRONT_AGAIN :: 100 * time.Millisecond
+FRONT_LIMIT :: 2 * time.Second
+
+@(private)
+ask_again :: proc(win: ^Window) {
+	n := &win.native
+	if n.forward == {} do return
+	if n.window == nil || bool(NS.RunningApplication.currentApplication()->isActive()) || time.tick_since(n.forward) > FRONT_LIMIT {
+		n.forward = {}
+	} else if time.tick_since(n.asked) >= FRONT_AGAIN {
+		NS.Application.sharedApplication()->activate()
+		n.asked = time.tick_now()
+	}
 }
 
 _close_window :: proc(win: ^Window) {
@@ -451,6 +472,8 @@ app_events :: proc(
 	timeout_ms: i32,
 ) -> bool {
 	NS.scoped_autoreleasepool()
+	timeout_ms := timeout_ms
+	for w in windows do if w.native.forward != {} && (timeout_ms < 0 || timeout_ms > 100) do timeout_ms = 100
 	hold_nap(timeout_ms)
 	app := NS.Application.sharedApplication()
 	until := NS.Date.distantFuture()
@@ -468,6 +491,7 @@ app_events :: proc(
 	}
 	app->updateWindows()
 	for w in windows {
+		ask_again(w)
 		if sync.atomic_exchange(&w.native.wake, 0) != 0 && w.redraw_on_wake do w.needs_redraw = true
 	}
 	return true
