@@ -125,6 +125,7 @@ commit_rune :: proc(win: ^Window, ch: rune) {
 @(private)
 keyboard_focus :: proc(win: ^Window, focused: bool) {
 	win.focused = focused
+	if !focused do cancel_touch(win)
 	when ODIN_OS == .Linux {
 		if !focused do abort_paste(win)
 	}

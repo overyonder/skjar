@@ -342,6 +342,7 @@ scroll_axis :: proc(
 		bar_area.h,
 	)
 	press := vertical ? inp.press_y : inp.press_x
+	if hover && inp.touch_drag != nil do inp.touch_drag^ = true
 	if inp.mouse_pressed do s.dragging = hit
 	if hit {
 		offset := f64(press) - start - position

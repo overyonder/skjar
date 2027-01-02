@@ -12,6 +12,7 @@ _VULKAN_SOFTWARE_LIB :: "vk_swiftshader.dll" // Ship SwiftShader beside the prog
 
 foreign import user32 "system:User32.lib"
 foreign user32 {
+	GetPointerType :: proc(id: u32, kind: ^w.POINTER_INPUT_TYPE) -> w.BOOL ---
 	MsgWaitForMultipleObjectsEx :: proc(count: u32, handles: [^]w.HANDLE, ms, mask, flags: u32) -> u32 ---
 	VkKeyScanW                  :: proc(character: u16) -> i16 ---
 }
@@ -280,6 +281,35 @@ window_proc :: proc "system" (
 	case w.WM_SETTINGCHANGE, w.WM_THEMECHANGED:
 		read_appearance(win)
 		win.needs_redraw = true
+	case w.WM_POINTERCAPTURECHANGED:
+		if win.touch.active && win.touch.id == u32(u16(wp)) {
+			cancel_touch(win)
+			return 0
+		}
+	case w.WM_POINTERDOWN, w.WM_POINTERUPDATE, w.WM_POINTERUP:
+		id := u32(u16(wp))
+		kind: w.POINTER_INPUT_TYPE
+		if !GetPointerType(id, &kind) || kind != .PT_TOUCH do break
+		flags := u16(wp >> 16)
+		if flags & 0x2000 == 0 do return 0 // POINTER_MESSAGE_FLAG_PRIMARY
+		if flags & 0x8000 != 0 { // POINTER_MESSAGE_FLAG_CANCELED
+			cancel_touch(win)
+			return 0
+		}
+		at := w.POINT{i32(i16(u16(lp))), i32(i16(u16(lp >> 16)))}
+		if !w.ScreenToClient(hwnd, &at) {
+			cancel_touch(win)
+			return 0
+		}
+		point := [2]f32{f32(at.x), f32(at.y)} / pixel_scale(win)
+		if msg == w.WM_POINTERDOWN {
+			begin_touch(win, id, point)
+		} else {
+			move_touch(win, id, point)
+			if msg == w.WM_POINTERUP do end_touch(win, id)
+		}
+		// Returning here also stops DefWindowProc promoting this tap to a click.
+		return 0
 	case w.WM_MOUSEMOVE,
 	     w.WM_LBUTTONDOWN,
 	     w.WM_LBUTTONUP,

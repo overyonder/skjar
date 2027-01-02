@@ -12,6 +12,7 @@ Drag :: struct {
 drag :: proc(ctx: ^Frame, r: Rect, held: ^bool) -> (d: Drag) {
 	d.over, d.started = hit_rect(ctx, r.x, r.y, r.w, r.h)
 	inp := ctx.input
+	if d.over && inp.touch_drag != nil do inp.touch_drag^ = true
 	d.active = d.started || held^
 	if !d.active do return
 	d.ended = inp.mouse_released || !inp.mouse_down

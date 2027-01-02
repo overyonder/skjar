@@ -158,6 +158,7 @@ Input :: struct {
 	scroll_x:               f32,
 	scroll_y:               f32,     // vertical scroll delta (+down)
 	direct_scroll:          bool,    // Finger and continuous axis events already carry precise movement
+	touch_drag:             ^bool,
 	keys:                   [16]Key,
 	text_buf:               [64]u8,  // short UTF-8 commits
 	strokes:                [16]Stroke,

@@ -63,6 +63,7 @@ Native_Window :: struct {
 	seat_ver:        u32,
 	pointer_id:            u32,
 	keyboard_id:           u32,
+	touch_id:              u32,
 	cursor_shape_mgr_name: u32,
 	cursor_shape_mgr_id:   u32,
 	cursor_shape_dev_id:   u32,
@@ -356,6 +357,9 @@ _close_window :: proc(win: ^Window) {
 				WP_CURSOR_SHAPE_MGR_REQ_DESTROY,
 				nil,
 			)
+		}
+		if n.touch_id != 0 && n.seat_ver >= 3 {
+			wl_send_words(w, n.touch_id, WL_TOUCH_REQ_RELEASE, nil)
 		}
 		if n.pointer_id != 0 && n.seat_ver >= 3 {
 			wl_send_words(
@@ -1113,6 +1117,10 @@ dispatch_event :: proc(
 		handle_pointer_event(win, opcode, payload)
 		return
 	}
+	if obj_id == n.touch_id && n.touch_id != 0 {
+		handle_touch_event(win, opcode, payload)
+		return
+	}
 	if obj_id == n.keyboard_id && n.keyboard_id != 0 {
 		handle_keyboard_event(win, opcode, payload)
 		return
@@ -1533,6 +1541,15 @@ handle_seat_event :: proc(
 	n := &win.native
 	w := &n.wire
 
+	has_touch := caps & WL_SEAT_CAPABILITY_TOUCH != 0
+	if has_touch && n.touch_id == 0 {
+		n.touch_id = wl_alloc_id(w)
+		wl_send_words(w, n.seat_id, WL_SEAT_REQ_GET_TOUCH, {n.touch_id})
+	} else if !has_touch && n.touch_id != 0 {
+		cancel_touch(win)
+		if n.seat_ver >= 3 do wl_send_words(w, n.touch_id, WL_TOUCH_REQ_RELEASE, nil)
+		n.touch_id = 0
+	}
 	has_ptr := (caps & WL_SEAT_CAPABILITY_POINTER) != 0
 	if has_ptr && n.pointer_id == 0 {
 		n.pointer_id = wl_alloc_id(w)
@@ -1657,6 +1674,36 @@ send_wayland_cursor :: proc(win: ^Window, cursor: headless.Cursor) {
 		args[:],
 	)
 	wl_wire_flush(w)
+}
+
+@(private = "file")
+handle_touch_event :: proc(win: ^Window, opcode: u32, payload: []u8) {
+	off := 0
+	switch opcode {
+	case WL_TOUCH_EVT_DOWN:
+		if len(payload) < 24 do return
+		serial, _ := wl_read_u32(payload, &off)
+		_, _ = wl_read_u32(payload, &off)
+		surface, _ := wl_read_u32(payload, &off)
+		if surface != win.native.surface_id || win.touch.active do return
+		win.native.transfer.serial = serial
+		id, _ := wl_read_u32(payload, &off)
+		x, _ := wl_read_i32(payload, &off)
+		y, _ := wl_read_i32(payload, &off)
+		begin_touch(win, id, {f32(x)/256, f32(y)/256})
+	case WL_TOUCH_EVT_MOTION:
+		if len(payload) < 16 do return
+		off = 4
+		id, _ := wl_read_u32(payload, &off)
+		x, _ := wl_read_i32(payload, &off)
+		y, _ := wl_read_i32(payload, &off)
+		move_touch(win, id, {f32(x)/256, f32(y)/256})
+	case WL_TOUCH_EVT_UP:
+		off = 8
+		if id, ok := wl_read_u32(payload, &off); ok do end_touch(win, id)
+	case WL_TOUCH_EVT_CANCEL:
+		cancel_touch(win)
+	}
 }
 
 @(private = "file")

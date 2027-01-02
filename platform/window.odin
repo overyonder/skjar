@@ -92,6 +92,7 @@ Window :: struct {
 	native:             Native_Window, // OS-specific private state
 	input:              ^headless.Input,
 	input_storage:      headless.Input_Buffer,
+	touch:              Contact,
 	paste:              [dynamic]u8,
 	listener:           Listener,
 	owner:              rawptr,
