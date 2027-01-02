@@ -164,6 +164,7 @@ text_area :: proc(
 	numbers := false,
 	read_only := false,
 	token: Token = nil,
+	title := "Text",
 ) -> (
 	result: headless.Edit,
 ) {
@@ -172,7 +173,7 @@ text_area :: proc(
 	c := &area.caret
 	text := string(buf[:used^])
 	if len(area.starts) == 0 || area.size != used^ do index_text(area, text)
-	if ctx.reader != nil do headless.describe(ctx, read_only ? .Text : .Field, read_only ? text : "Text")
+	if ctx.reader != nil do headless.describe(ctx, read_only ? .Text : .Field, read_only ? text : title)
 	control := headless.pressable(ctx, r.x, r.y, r.w, r.h)
 	if ctx.reader != nil && !read_only {
 		headless.read_editor(ctx, c, raw_data(buf), .Multiline, len(buf))
@@ -224,6 +225,7 @@ text_area :: proc(
 		)
 	}
 	if ctx.reader != nil && !read_only do headless.read_edit(ctx, text, c.at, c.mark, area.focus)
+	if !read_only do headless.direction_field(ctx, text, c.at, area.focus, hit, .Multiline)
 	when ODIN_OS == .Linux {
 		if area.focus && !read_only do ctx.text_target = uintptr(c)
 	}
